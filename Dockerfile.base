@@ -9,6 +9,10 @@
 # GTK3 + WebKitGTK 4.1 headers are part of that toolchain, so `make build` inside
 # the container picks -tags webkitgtk_41 instead of falling back to nogui.
 
+# A tag built from ARG must be its own stage; --from does not expand variables.
+ARG UV_VERSION=0.13.10
+FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
+
 FROM debian:trixie-slim
 
 RUN apt-get update \
@@ -48,8 +52,7 @@ RUN apt-get update \
 COPY --from=golang:1.26-trixie /usr/local/go /usr/local/go
 
 # uv/uvx for Python tooling; the official image ships static binaries in /usr/local/bin.
-ARG UV_VERSION=0.13.10
-COPY --from=ghcr.io/astral-sh/uv:${UV_VERSION} /uv /uvx /usr/local/bin/
+COPY --from=uv /uv /uvx /usr/local/bin/
 
 # Sessions under $HOME=/data; toolchain caches intentionally ephemeral under /tmp.
 ENV HOME=/data \
