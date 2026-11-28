@@ -6382,9 +6382,9 @@
       fold.className = "thinking-fold";
       var sum = document.createElement("summary");
       sum.textContent = "Thinking";
-      var body = document.createElement("pre");
-      body.className = "thinking-body";
-      body.textContent = m.text || "";
+      var body = document.createElement("div");
+      body.className = "thinking-body md-body";
+      body.innerHTML = renderAssistantHTML(m.text || "");
       fold.appendChild(sum);
       fold.appendChild(body);
       thought.appendChild(fold);
@@ -6437,7 +6437,7 @@
           return "<li>" + esc(name) + "</li>";
         }).join("") + "</ul>";
       }
-      el.innerHTML = '<p class="who">' + esc(peerWho) + '</p><div class="body">' + esc(m.text || "") + peerFiles + "</div>";
+      el.innerHTML = '<p class="who">' + esc(peerWho) + '</p><div class="body md-body">' + renderAssistantHTML(m.text || "") + peerFiles + "</div>";
       stampMessageEl(el, m, role);
       parent.appendChild(el);
       return role;
@@ -6447,6 +6447,7 @@
     el.className = "msg " + role + (continuation ? " continuation" : "") + (m.streaming ? " streaming" : "");
     var who = role === "user" ? "You" : role === "system" ? "System" : "Keimling";
     var body;
+    var bodyClass = role === "assistant" ? "body md-body" : "body";
     if (role === "user") {
       body = '<span class="msg-text">' + esc(m.text || "") + "</span>";
       if (m.files && m.files.length) {
@@ -6458,9 +6459,9 @@
       body = role === "assistant" ? renderAssistantHTML(m.text) : esc(m.text || "");
     }
     if (continuation) {
-      el.innerHTML = '<div class="body">' + body + "</div>";
+      el.innerHTML = '<div class="' + bodyClass + '">' + body + "</div>";
     } else {
-      el.innerHTML = '<p class="who">' + esc(who) + '</p><div class="body">' + body + "</div>";
+      el.innerHTML = '<p class="who">' + esc(who) + '</p><div class="' + bodyClass + '">' + body + "</div>";
     }
     if (role === "user" && m.line) attachBranchControls(el, m);
     stampMessageEl(el, m, role);
@@ -6683,21 +6684,21 @@
     wrap.appendChild(head);
 
     if (ch.intro) {
-      var intro = document.createElement("p");
-      intro.className = "chapter-overview-intro";
-      intro.textContent = ch.intro;
+      var intro = document.createElement("div");
+      intro.className = "chapter-overview-intro md-body";
+      intro.innerHTML = renderAssistantHTML(ch.intro);
       wrap.appendChild(intro);
     }
     if (ch.summary) {
-      var sum = document.createElement("p");
-      sum.className = "chapter-overview-summary";
-      sum.textContent = ch.summary;
+      var sum = document.createElement("div");
+      sum.className = "chapter-overview-summary md-body";
+      sum.innerHTML = renderAssistantHTML(ch.summary);
       wrap.appendChild(sum);
     }
     if (ch.conclusion) {
-      var concl = document.createElement("p");
-      concl.className = "chapter-overview-conclusion";
-      concl.textContent = ch.conclusion;
+      var concl = document.createElement("div");
+      concl.className = "chapter-overview-conclusion md-body";
+      concl.innerHTML = renderAssistantHTML(ch.conclusion);
       wrap.appendChild(concl);
     }
 
@@ -6925,8 +6926,8 @@
       target.innerHTML = "";
       var head = document.createElement("div");
       head.className = "msg system";
-      var sum = activeChapter.summary ? "\n\n" + activeChapter.summary : "";
-      head.innerHTML = '<p class="who">Chapter</p><div class="body">' + esc(activeChapter.title + sum) + "</div>";
+      head.innerHTML = '<p class="who">Chapter</p><div class="body">' + esc(activeChapter.title || "") + "</div>" +
+        (activeChapter.summary ? '<div class="body md-body">' + renderAssistantHTML(activeChapter.summary) + "</div>" : "");
       target.appendChild(head);
       appendMessageList(target, messages.filter(inChapter));
       heldOpen = prevHeld;
@@ -7026,7 +7027,7 @@
       return;
     }
     var follow = followWanted();
-    body.textContent = last.text || "";
+    body.innerHTML = renderAssistantHTML(last.text || "");
     if (follow) scrollTranscript(true);
     if (followThinking && last.streaming && followDismissedKey !== ensureDomKey(last)) {
       var fold = el.querySelector(".thinking-fold");
@@ -10576,8 +10577,9 @@
       when.textContent = e.created_at ? new Date(e.created_at).toLocaleString() : "";
       head.appendChild(who);
       head.appendChild(when);
-      var body = document.createElement("p");
-      body.textContent = e.text || "";
+      var body = document.createElement("div");
+      body.className = "escalation-body md-body";
+      body.innerHTML = renderAssistantHTML(e.text || "");
       open.appendChild(head);
       open.appendChild(body);
       open.addEventListener("click", function () {
@@ -10766,8 +10768,9 @@
       when.textContent = msg.created_at ? new Date(msg.created_at).toLocaleString() : "";
       head.appendChild(who);
       head.appendChild(when);
-      var body = document.createElement("p");
-      body.textContent = msg.text || "";
+      var body = document.createElement("div");
+      body.className = "escalation-body md-body";
+      body.innerHTML = renderAssistantHTML(msg.text || "");
       var actions = document.createElement("div");
       actions.className = "escalation-actions";
       var block = document.createElement("button");

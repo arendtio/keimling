@@ -377,6 +377,7 @@ label.color-field input[type="color"] {
   gap: 0.5rem;
 }
 .escalation-item p { margin: 0; font-size: 0.85rem; white-space: pre-wrap; }
+.escalation-body { margin: 0; font-size: 0.85rem; }
 .escalation-empty { color: var(--muted, inherit); font-size: 0.85rem; }
 .escalation-done { opacity: 0.6; }
 .escalation-actions { display: flex; justify-content: flex-end; gap: 0.35rem; }
@@ -1672,9 +1673,7 @@ button.wide { width: 100%; max-width: 100%; }
 .msg.thinking .thinking-fold[open] > summary::before { content: "▾ "; }
 .msg.thinking .thinking-body {
   margin: 0.35rem 0 0;
-  font-family: var(--font-mono);
   font-size: 0.8rem;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--muted);
 }
@@ -1704,46 +1703,50 @@ button.wide { width: 100%; max-width: 100%; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.msg.assistant .body {
-  white-space: normal;
-  line-height: 1.55;
+/* Rendered Markdown: assistant replies, Thinking, peer and gateway messages,
+   chapter notes. One rule set so every surface reads the same. */
+.md-body {
   display: grid;
   gap: 0.55rem;
+  white-space: normal;
+  line-height: 1.55;
   min-width: 0;
   max-width: 100%;
 }
-.msg.assistant .body > :first-child { margin-top: 0; }
-.msg.assistant .body > :last-child { margin-bottom: 0; }
-.msg.assistant .body p { margin: 0; }
-.msg.assistant .body h1,
-.msg.assistant .body h2,
-.msg.assistant .body h3,
-.msg.assistant .body h4 {
+/* A peer body also carries .body, whose pre-wrap would flatten the Markdown. */
+.msg .body.md-body { white-space: normal; }
+.md-body > :first-child { margin-top: 0; }
+.md-body > :last-child { margin-bottom: 0; }
+.md-body p { margin: 0; }
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4 {
   margin: 0.2rem 0 0;
   font-family: var(--font-brand);
   font-weight: 600;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
-.msg.assistant .body h1 { font-size: 1.25rem; }
-.msg.assistant .body h2 { font-size: 1.12rem; }
-.msg.assistant .body h3,
-.msg.assistant .body h4 { font-size: 1.02rem; }
-.msg.assistant .body ul,
-.msg.assistant .body ol {
+.md-body h1 { font-size: 1.25rem; }
+.md-body h2 { font-size: 1.12rem; }
+.md-body h3,
+.md-body h4 { font-size: 1.02rem; }
+.md-body ul,
+.md-body ol {
   margin: 0;
   padding-left: 1.25rem;
 }
-.msg.assistant .body li { margin: 0.15rem 0; }
-.msg.assistant .body a { color: var(--accent); }
-.msg.assistant .body code {
+.md-body li { margin: 0.15rem 0; }
+.md-body a { color: var(--accent); }
+.md-body code {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.9em;
   background: color-mix(in srgb, var(--chrome) 70%, var(--panel));
   padding: 0.1em 0.35em;
   border-radius: 0.25rem;
 }
-.msg.assistant .body pre {
+.md-body pre {
   max-width: 100%;
   min-width: 0;
   margin: 0;
@@ -1753,7 +1756,7 @@ button.wide { width: 100%; max-width: 100%; }
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
-.msg.assistant .body .md-table {
+.md-body .md-table {
   box-sizing: border-box;
   width: calc(100cqw - 2rem);
   max-width: calc(100cqw - 2rem);
@@ -1761,39 +1764,39 @@ button.wide { width: 100%; max-width: 100%; }
   margin-left: calc(50% - 50cqw + 1rem);
   overflow-x: auto;
 }
-.msg.assistant .body .md-table table {
+.md-body .md-table table {
   width: max-content;
   max-width: none;
   margin-inline: auto;
   border-collapse: collapse;
 }
-.msg.assistant .body .md-table th,
-.msg.assistant .body .md-table td {
+.md-body .md-table th,
+.md-body .md-table td {
   white-space: nowrap;
   padding: 0.28rem 0.7rem;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
 }
-.msg.assistant .body .md-table th {
+.md-body .md-table th {
   font-weight: 600;
   color: var(--muted);
 }
 .msg .body img,
-.msg.assistant .body img {
+.md-body img {
   max-width: 100%;
   height: auto;
 }
-.msg.assistant .body pre code {
+.md-body pre code {
   background: transparent;
   padding: 0;
   font-size: 0.84rem;
   white-space: pre;
 }
-.msg.assistant .body pre code.hljs {
+.md-body pre code.hljs {
   background: transparent;
   padding: 0;
 }
-.msg.assistant .body blockquote {
+.md-body blockquote {
   margin: 0;
   padding-left: 0.75rem;
   border-left: 3px solid var(--line);
