@@ -311,11 +311,9 @@ func (s *appServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := "idle"
-	s.mu.Lock()
-	if s.busy {
+	if s.anyBusy() {
 		state = "running"
 	}
-	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":         true,
@@ -424,6 +422,7 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 		"thread_id":             threadID,
 		"low_context":           s.threadLowContext(threadID),
 		"running_thread":        runningID,
+		"running_threads":       s.threadIDsRunning(),
 		"background_busy":       s.otherBusy(threadID),
 		"approval":              s.pendingApproval(threadID),
 		"agent_instance_id":     s.agent.Cfg.AgentInstanceID,
@@ -1272,14 +1271,14 @@ func (s *appServer) handleCompact(w http.ResponseWriter, r *http.Request) {
 	s.cancel = cancel
 	s.mu.Unlock()
 
-	s.hub.Broadcast("status", map[string]string{"state": "compacting"})
+	s.hub.Broadcast("status", map[string]string{"state": "compacting", "thread_id": s.agent.Cfg.ThreadID})
 	go func() {
 		defer func() {
 			s.mu.Lock()
 			s.busy = false
 			s.cancel = nil
 			s.mu.Unlock()
-			s.hub.Broadcast("status", map[string]string{"state": "idle"})
+			s.hub.Broadcast("status", map[string]string{"state": "idle", "thread_id": s.agent.Cfg.ThreadID})
 		}()
 		if err := s.agent.compactContext(ctx, "hard", body.Guidance); err != nil && ctx.Err() == nil {
 			s.hub.Broadcast("compaction", map[string]any{
@@ -2128,7 +2127,7 @@ func (s *appServer) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.hub.Broadcast("status", map[string]string{"state": "idle"})
+	s.hub.Broadcast("status", map[string]string{"state": "idle", "thread_id": s.agent.Cfg.ThreadID})
 	s.hub.Broadcast("line", map[string]string{"text": "\n[session] New chat started.\n"})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
@@ -3786,6 +3785,23 @@ func (s *appServer) threadBusy(id string) bool {
 	return ok
 }
 
+// threadIDsRunning lists every thread a run holds right now. The sidebar lamp
+// follows this, so a run in a thread the shell is not on still shows green.
+func (s *appServer) threadIDsRunning() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []string{}
+	if s.agent != nil && s.busy {
+		out = append(out, s.agent.Cfg.ThreadID)
+	}
+	for id := range s.runs {
+		if len(out) == 0 || out[0] != id {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func (s *appServer) otherBusy(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -4405,6 +4421,13 @@ func (s *appServer) isBusy() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.busy
+}
+
+// anyBusy is true while any thread runs, the shell thread or a forked one.
+func (s *appServer) anyBusy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.busy || len(s.runs) > 0
 }
 
 func (s *appServer) requireSecret(next http.Handler) http.Handler {

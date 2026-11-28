@@ -685,6 +685,9 @@ func TestBusyWorkspaceStartsTheViewedThread(t *testing.T) {
 	if body["thread_id"] != other.ID || body["running_thread"] != running.ID || body["background_busy"] != true || body["busy"] != false {
 		t.Fatalf("session view: %#v", body)
 	}
+	if ids, ok := body["running_threads"].([]any); !ok || len(ids) != 1 || ids[0] != running.ID {
+		t.Fatalf("running threads: %#v", body["running_threads"])
+	}
 	if !strings.Contains(rec.Body.String(), "hold this") {
 		t.Fatalf("queued text missing: %s", rec.Body.String())
 	}

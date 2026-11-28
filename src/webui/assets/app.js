@@ -431,6 +431,7 @@
   var chapters = [];
   var activeChapter = null;
   var runningThreadID = "";
+  var runningThreadIDs = [];
   var backgroundBusy = false;
   var transcriptSeq = 0;
   var heldOpen = null;
@@ -4152,7 +4153,7 @@
     var query = threadSearchEl ? String(threadSearchEl.value || "").trim() : "";
     var threads = visibleThreads(threadsCache, currentThreadID);
     var sig = [
-      query, currentThreadID, currentAgentInstanceID, runningThreadID, stoppingThreadID,
+      query, currentThreadID, currentAgentInstanceID, runningThreadIDs.join(","), stoppingThreadID,
       callLive ? 1 : 0, threadsShowAll ? 1 : 0, threadsCache.length,
       threads.map(function (th) { return th.id + "\t" + (th.title || ""); }).join("\n")
     ].join("\u0001");
@@ -4176,7 +4177,7 @@
     threads.forEach(function (th) {
       var row = document.createElement("div");
       var isActive = !currentAgentInstanceID && th.id === currentThreadID;
-      var showRun = !currentAgentInstanceID && runningThreadID && th.id === runningThreadID;
+      var showRun = !currentAgentInstanceID && runningThreadIDs.indexOf(th.id) >= 0;
       var showStop = stoppingThreadID && th.id === stoppingThreadID;
       row.className = "thread-item" + (isActive ? " active" : "");
       row.title = th.id;
@@ -4295,6 +4296,15 @@
       }
     }
     renderThreadListFromCache();
+  }
+
+  // The sidebar lamp follows the threads a run holds, not the shell's thread
+  // id, so a run in another thread still shows green there.
+  function noteThreadRunning(id, on) {
+    if (!id) return;
+    var i = runningThreadIDs.indexOf(id);
+    if (on && i < 0) runningThreadIDs.push(id);
+    else if (!on && i >= 0) runningThreadIDs.splice(i, 1);
   }
 
   function eventsForThisView() {
@@ -7701,6 +7711,10 @@
     if (j.workspace_id) currentWorkspaceID = j.workspace_id;
     if (j.background_busy || j.busy) runningThreadID = j.running_thread || j.thread_id || runningThreadID;
     else if (!j.busy) runningThreadID = "";
+    // Every thread a run holds right now; the sidebar lamp follows this, not
+    // the shell's thread id, so a run in another thread still shows green.
+    runningThreadIDs = (j.running_threads || []).filter(function (id) { return !!id; });
+    if (!runningThreadIDs.length && (j.background_busy || j.busy) && runningThreadID) runningThreadIDs = [runningThreadID];
     backgroundBusy = !!j.background_busy;
     if (j.thread_id) currentThreadID = j.thread_id;
     if (j.thread_id && !j.agent_instance_id && j.thread_id !== "main") workspaceThreadID = j.thread_id;
@@ -7812,11 +7826,15 @@
               if (ev === "compaction") updateCompactionProgress(payload);
               if (ev === "thread") updateThreadTitle(payload);
               if (ev === "status" && payload.state) {
+                if (payload.thread_id) {
+                  noteThreadRunning(payload.thread_id, payload.state !== "idle");
+                  renderThreadListFromCache();
+                }
                 var foreignStatus = payload.thread_id && currentThreadID && payload.thread_id !== currentThreadID && !currentAgentInstanceID;
                 if (foreignStatus) {
                   if (payload.state === "idle") {
                     if (payload.thread_id === stoppingThreadID) stoppingThreadID = "";
-                    if (runningThreadID === payload.thread_id) runningThreadID = "";
+                    if (runningThreadID === payload.thread_id) runningThreadID = runningThreadIDs[0] || "";
                     backgroundBusy = !!runningThreadID && runningThreadID !== currentThreadID;
                     loadThreads();
                   } else {

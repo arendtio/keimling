@@ -83,6 +83,52 @@ func TestIsProvisionalThreadTitle(t *testing.T) {
 	}
 }
 
+func TestThreadGetsASeedTitleWhenTheModelFails(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, session, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"Insufficient balance"}`, http.StatusPaymentRequired)
+	}))
+	defer srv.Close()
+	a := &Agent{
+		Cfg:    Config{WorkspaceID: ws.ID, ThreadID: th.ID, SessionPath: session, DelegateFast: "fast-model"},
+		Client: &Client{BaseURL: srv.URL + "/v1", HTTP: srv.Client()},
+	}
+	a.maybeGenerateThreadTitle(context.Background(), "WTF ist da schiefgelaufen? Bitte ganz klar die Ursache ausmachen:\n\nchat:ws/1")
+	meta, err := readThreadMeta(ws.ID, th.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isProvisionalThreadTitle(meta.Title) || !strings.HasPrefix(meta.Title, "WTF ist da schiefgelaufen") {
+		t.Fatalf("title %q", meta.Title)
+	}
+}
+
+func TestThreadWithoutModelStillGetsASeedTitle(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, session, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: th.ID, SessionPath: session}}
+	a.maybeGenerateThreadTitle(context.Background(), "User: alte Threads zeigen New thread")
+	meta, _ := readThreadMeta(ws.ID, th.ID)
+	if isProvisionalThreadTitle(meta.Title) || !strings.Contains(meta.Title, "New thread") {
+		t.Fatalf("title %q", meta.Title)
+	}
+}
+
 func TestCreateThreadDefaultTitle(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	ws, err := ensureWorkspaceForRoot(t.TempDir())

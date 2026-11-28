@@ -25,22 +25,26 @@ func (a *Agent) maybeGenerateThreadTitle(ctx context.Context, seed string) {
 	if model == "" {
 		model = a.compactionModel()
 	}
-	if a.Client == nil || model == "" {
-		return
+	title := ""
+	if a.Client != nil && model != "" {
+		askCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		block := "User request:\n" + truncate(seed, 800)
+		if strings.HasPrefix(seed, "User: ") {
+			block = "Conversation:\n" + truncate(seed, 1200)
+		}
+		raw, err := a.sideAsk(askCtx, model,
+			`Write a short thread title for this chat (3–8 words). Do NOT copy or lightly paraphrase the user message. Prefer a topic label (e.g. "PTY deadlock fix"). Title only — no quotes, no punctuation fluff.`,
+			block, 64)
+		if err == nil {
+			title = cleanGeneratedTitle(raw)
+		}
 	}
-	askCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	block := "User request:\n" + truncate(seed, 800)
-	if strings.HasPrefix(seed, "User: ") {
-		block = "Conversation:\n" + truncate(seed, 1200)
+	if title == "" || isProvisionalThreadTitle(title) {
+		// A model that fails, is not set, or answers with junk must not leave a
+		// real chat named "New thread". The first line of the first message names it.
+		title = cleanGeneratedTitle(seedTitle(seed))
 	}
-	raw, err := a.sideAsk(askCtx, model,
-		`Write a short thread title for this chat (3–8 words). Do NOT copy or lightly paraphrase the user message. Prefer a topic label (e.g. "PTY deadlock fix"). Title only — no quotes, no punctuation fluff.`,
-		block, 64)
-	if err != nil {
-		return
-	}
-	title := cleanGeneratedTitle(raw)
 	if title == "" || isProvisionalThreadTitle(title) {
 		return
 	}
@@ -61,6 +65,18 @@ func (a *Agent) maybeGenerateThreadTitle(ctx context.Context, seed string) {
 		"title":        title,
 		"workspace_id": a.Cfg.WorkspaceID,
 	})
+}
+
+// seedTitle is the fallback name when no model titles the thread: the first
+// user line of the seed, stripped of the "User: " label the call seed adds.
+func seedTitle(seed string) string {
+	for _, line := range strings.Split(seed, "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "User: "))
+		if line != "" {
+			return line
+		}
+	}
+	return ""
 }
 
 // A live call has no typed first message. Wait until the conversation has
