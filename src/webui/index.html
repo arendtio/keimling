@@ -952,15 +952,40 @@
           </div>
           <p class="hint">Empty adds nothing. A disconnected server does not send the note.</p>
           <div id="mcp-edit" hidden>
+            <div class="skills-row">
+              <select id="mcp-edit-kind" aria-label="How to reach the server">
+                <option value="stdio">Local command</option>
+                <option value="url">Remote URL</option>
+              </select>
+            </div>
             <div class="skills-row" id="mcp-edit-stdio">
               <input id="mcp-edit-command" type="text" placeholder="command and args" autocomplete="off" spellcheck="false">
             </div>
             <div class="skills-row" id="mcp-edit-cwd-row">
               <input id="mcp-edit-cwd" type="text" placeholder="Directory the command starts in" autocomplete="off" spellcheck="false">
             </div>
+            <div id="mcp-edit-env-row">
+              <div id="mcp-edit-env-list"></div>
+              <button type="button" id="mcp-edit-env-add" class="ghost">Add variable</button>
+            </div>
             <div class="skills-row" id="mcp-edit-url-row" hidden>
               <input id="mcp-edit-url" type="text" placeholder="https://…" autocomplete="off" spellcheck="false">
             </div>
+            <div class="skills-row" id="mcp-edit-auth-row" hidden>
+              <select id="mcp-edit-auth" aria-label="How the server checks you">
+                <option value="none">No auth</option>
+                <option value="bearer">Bearer token</option>
+                <option value="headers">Headers</option>
+              </select>
+            </div>
+            <div class="skills-row" id="mcp-edit-token-row" hidden>
+              <input id="mcp-edit-token" type="password" autocomplete="off" spellcheck="false" placeholder="Bearer token" aria-label="Bearer token">
+            </div>
+            <div id="mcp-edit-headers-row" hidden>
+              <div id="mcp-edit-header-list"></div>
+              <button type="button" id="mcp-edit-header-add" class="ghost">Add header</button>
+            </div>
+            <p class="hint">An empty value keeps the stored one.</p>
             <div class="skills-row">
               <button type="button" id="mcp-edit-save">Save</button>
             </div>

@@ -426,3 +426,23 @@ func TestKeepUserMCPFieldsLeavesEnv(t *testing.T) {
 		t.Fatalf("%#v", next)
 	}
 }
+
+func TestKeepEmptyPairValueKeepsStoredEnv(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := UpsertUserMCPServer("demo", MCPServerConfig{
+		Command: "echo",
+		Env:     map[string]string{"TOKEN": "secret", "DROP": "gone"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next := keepUserMCPFields("demo", MCPServerConfig{
+		Command: "echo",
+		Env:     map[string]string{"TOKEN": "", "ADDED": "new"},
+	}, true, false, false, false)
+	if next.Env["TOKEN"] != "secret" || next.Env["ADDED"] != "new" {
+		t.Fatalf("%#v", next.Env)
+	}
+	if _, ok := next.Env["DROP"]; ok {
+		t.Fatalf("unlisted key kept: %#v", next.Env)
+	}
+}

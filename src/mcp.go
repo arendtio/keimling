@@ -43,6 +43,10 @@ type MCPServerStatus struct {
 	OAuth      string   `json:"oauth,omitempty"`
 	Source     string   `json:"source,omitempty"`      // user, config, project, cursor, plugin
 	SourceName string   `json:"source_name,omitempty"` // plugin name when Source is plugin
+	// EnvKeys and HeaderKeys are names only; an edit form shows them without
+	// the stored secrets, and an empty value keeps what is stored.
+	EnvKeys    []string `json:"env_keys,omitempty"`
+	HeaderKeys []string `json:"header_keys,omitempty"`
 }
 
 type mcpSession struct {
@@ -497,6 +501,19 @@ func (m *MCPManager) noteAllow(name string, tools []string) {
 	}
 }
 
+// sortedKeys lists map keys so a status carries names but no secrets.
+func sortedKeys(m map[string]string) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 func (m *MCPManager) Status() []MCPServerStatus {
 	if m == nil {
 		return nil
@@ -532,6 +549,8 @@ func (m *MCPManager) Status() []MCPServerStatus {
 		for _, t := range s.tools {
 			st.Tools = append(st.Tools, mcpExposedName(name, t.Name))
 		}
+		st.EnvKeys = sortedKeys(s.cfg.Env)
+		st.HeaderKeys = sortedKeys(s.cfg.Headers)
 		st.Allow = append([]string(nil), s.cfg.AllowTools...)
 		out = append(out, st)
 	}

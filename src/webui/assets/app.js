@@ -9083,7 +9083,7 @@
       el.textContent = msg;
     });
   }
-  function mcpAddPair(list, namePh, valuePh) {
+  function mcpAddPair(list, namePh, valuePh, key) {
     if (!list) return;
     var row = document.createElement("div");
     row.className = "mcp-pair";
@@ -9092,14 +9092,21 @@
     name.placeholder = namePh;
     name.autocomplete = "off";
     name.spellcheck = false;
+    if (key) name.value = key;
     var value = document.createElement("input");
     value.type = "password";
     value.placeholder = valuePh;
     value.autocomplete = "off";
     value.spellcheck = false;
+    if (key) value.placeholder = "kept";
     row.appendChild(name);
     row.appendChild(value);
     list.appendChild(row);
+  }
+  function mcpFillPairs(list, keys) {
+    if (!list) return;
+    list.innerHTML = "";
+    (keys || []).forEach(function (key) { mcpAddPair(list, "", "value", key); });
   }
   function mcpQuoteArg(s) {
     s = String(s || "");
@@ -9137,14 +9144,14 @@
     if (cur) out.push(cur);
     return out;
   }
-  function mcpReadPairs(list) {
+  function mcpReadPairs(list, keepEmpty) {
     var out = {};
     if (!list) return out;
     list.querySelectorAll(".mcp-pair").forEach(function (row) {
       var inputs = row.querySelectorAll("input");
       var k = (inputs[0] && inputs[0].value || "").trim();
       var v = inputs[1] ? inputs[1].value : "";
-      if (k && v) out[k] = v;
+      if (k && (v || keepEmpty)) out[k] = v;
     });
     return out;
   }
@@ -9450,19 +9457,35 @@
       });
     });
   }
+  function syncMcpEditUI() {
+    var kindEl = document.getElementById("mcp-edit-kind");
+    var authEl = document.getElementById("mcp-edit-auth");
+    var stdio = !kindEl || kindEl.value !== "url";
+    var auth = (authEl && authEl.value) || "none";
+    ["mcp-edit-stdio", "mcp-edit-cwd-row", "mcp-edit-env-row"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.hidden = !stdio;
+    });
+    ["mcp-edit-url-row", "mcp-edit-auth-row"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.hidden = stdio;
+    });
+    var tokenRow = document.getElementById("mcp-edit-token-row");
+    if (tokenRow) tokenRow.hidden = stdio || auth !== "bearer";
+    var headerRow = document.getElementById("mcp-edit-headers-row");
+    if (headerRow) headerRow.hidden = stdio || auth !== "headers";
+  }
   function showMcpEdit(s) {
     var box = document.getElementById("mcp-edit");
-    var stdioBox = document.getElementById("mcp-edit-stdio");
-    var urlBox = document.getElementById("mcp-edit-url-row");
-    var cwdBox = document.getElementById("mcp-edit-cwd-row");
+    var kindEl = document.getElementById("mcp-edit-kind");
+    var authEl = document.getElementById("mcp-edit-auth");
     var command = document.getElementById("mcp-edit-command");
     var cwd = document.getElementById("mcp-edit-cwd");
     var url = document.getElementById("mcp-edit-url");
+    var token = document.getElementById("mcp-edit-token");
     if (!box || !s) return;
     var stdio = s.transport === "stdio" || (!s.url && !!s.command);
-    if (stdioBox) stdioBox.hidden = !stdio;
-    if (cwdBox) cwdBox.hidden = !stdio;
-    if (urlBox) urlBox.hidden = stdio;
+    if (kindEl) kindEl.value = stdio ? "stdio" : "url";
     if (stdio) {
       var bits = [];
       if (s.command) bits.push(s.command);
@@ -9472,6 +9495,12 @@
     } else if (url) {
       url.value = s.url || "";
     }
+    // Stored secrets never reach the browser: names only, empty value keeps it.
+    mcpFillPairs(document.getElementById("mcp-edit-env-list"), s.env_keys);
+    mcpFillPairs(document.getElementById("mcp-edit-header-list"), s.header_keys);
+    if (authEl) authEl.value = s.auth === "bearer" || s.auth === "headers" ? s.auth : "none";
+    if (token) token.value = "";
+    syncMcpEditUI();
     box.hidden = false;
   }
   function saveMcpStart() {
@@ -9534,8 +9563,8 @@
   function saveMcpEdit() {
     var name = mcpToolName;
     if (!name) return;
-    var stdioBox = document.getElementById("mcp-edit-stdio");
-    var stdio = !stdioBox || !stdioBox.hidden;
+    var kindEl = document.getElementById("mcp-edit-kind");
+    var stdio = !kindEl || kindEl.value !== "url";
     var body = { name: name, update: true };
     if (stdio) {
       var line = ((document.getElementById("mcp-edit-command") || {}).value || "").trim();
@@ -9547,12 +9576,25 @@
       body.command = parts[0];
       body.args = parts.slice(1);
       body.cwd = ((document.getElementById("mcp-edit-cwd") || {}).value || "").trim();
+      body.env = mcpReadPairs(document.getElementById("mcp-edit-env-list"), true);
+      // A server switched back to a command has no HTTP auth left to keep.
+      body.auth = "none";
+      body.headers = {};
     } else {
       body.url = ((document.getElementById("mcp-edit-url") || {}).value || "").trim();
       if (!body.url) {
         showMcpErr("URL required.");
         return;
       }
+      var auth = ((document.getElementById("mcp-edit-auth") || {}).value) || "none";
+      body.auth = auth;
+      if (auth === "bearer") {
+        var token = ((document.getElementById("mcp-edit-token") || {}).value || "").trim();
+        if (token) body.bearer = token;
+      }
+      if (auth === "headers") body.headers = mcpReadPairs(document.getElementById("mcp-edit-header-list"), true);
+      // "No auth" must also drop a stored Authorization header.
+      if (auth === "none") body.headers = {};
     }
     var noteEl = document.getElementById("mcp-note");
     body.note = noteEl ? noteEl.value.trim() : "";
@@ -9766,6 +9808,18 @@
   if (mcpEditSave) mcpEditSave.addEventListener("click", saveMcpEdit);
   var mcpStartSave = document.getElementById("mcp-start-save");
   if (mcpStartSave) mcpStartSave.addEventListener("click", saveMcpStart);
+  var mcpEditKind = document.getElementById("mcp-edit-kind");
+  if (mcpEditKind) mcpEditKind.addEventListener("change", syncMcpEditUI);
+  var mcpEditAuth = document.getElementById("mcp-edit-auth");
+  if (mcpEditAuth) mcpEditAuth.addEventListener("change", syncMcpEditUI);
+  var mcpEditEnvAdd = document.getElementById("mcp-edit-env-add");
+  if (mcpEditEnvAdd) mcpEditEnvAdd.addEventListener("click", function () {
+    mcpAddPair(document.getElementById("mcp-edit-env-list"), "NAME", "value");
+  });
+  var mcpEditHeaderAdd = document.getElementById("mcp-edit-header-add");
+  if (mcpEditHeaderAdd) mcpEditHeaderAdd.addEventListener("click", function () {
+    mcpAddPair(document.getElementById("mcp-edit-header-list"), "Header", "value");
+  });
   var mcpBeforeSave = document.getElementById("mcp-before-save");
   if (mcpBeforeSave) mcpBeforeSave.addEventListener("click", saveMcpBefore);
   function saveMcpNote() {

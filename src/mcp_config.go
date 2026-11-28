@@ -333,8 +333,25 @@ func UpsertUserMCPServer(name string, cfg MCPServerConfig) error {
 	return writeMCPFile(path, servers)
 }
 
+// mergeMCPPairs keeps a stored secret when the form sends the name with an
+// empty value; keys the form no longer lists are dropped.
+func mergeMCPPairs(sent, stored map[string]string) map[string]string {
+	if sent == nil {
+		return stored
+	}
+	for k, v := range sent {
+		if strings.TrimSpace(v) == "" {
+			if old, ok := stored[k]; ok {
+				sent[k] = old
+			}
+		}
+	}
+	return sent
+}
+
 // keepUserMCPFields copies secrets the edit form does not send. replaceEnv and
-// replaceHeaders mean the request included those maps and they should win.
+// replaceHeaders mean the request included those maps and they should win,
+// except for names sent with an empty value.
 func keepUserMCPFields(name string, cfg MCPServerConfig, replaceEnv, replaceHeaders, replaceBefore, replaceNote bool) MCPServerConfig {
 	path := defaultUserMCPPath()
 	if path == "" {
@@ -348,10 +365,14 @@ func keepUserMCPFields(name string, cfg MCPServerConfig, replaceEnv, replaceHead
 	if !ok {
 		return cfg
 	}
-	if !replaceEnv {
+	if replaceEnv {
+		cfg.Env = mergeMCPPairs(cfg.Env, old.Env)
+	} else {
 		cfg.Env = old.Env
 	}
-	if !replaceHeaders {
+	if replaceHeaders {
+		cfg.Headers = mergeMCPPairs(cfg.Headers, old.Headers)
+	} else {
 		cfg.Headers = old.Headers
 	}
 	if cfg.OAuth == nil {
