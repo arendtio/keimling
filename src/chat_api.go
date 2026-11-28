@@ -171,6 +171,9 @@ type chatCall struct {
 	ID        string
 	Name      string
 	Arguments string
+	// Signature is the provider's opaque continuation token for this call
+	// (Gemini's thoughtSignature). It is replayed with the call.
+	Signature string
 }
 
 type chatResult struct {
@@ -195,6 +198,7 @@ type chatTurn struct {
 // Consecutive assistant items share a turn, so text plus tool calls stay in one
 // message.
 func historyTurns(history []json.RawMessage) (string, []chatTurn, error) {
+	signatures := callSignatures(history)
 	input, err := normalizeResponseInput(history)
 	if err != nil {
 		return "", nil, err
@@ -249,7 +253,7 @@ func historyTurns(history []json.RawMessage) (string, []chatTurn, error) {
 		case "function_call":
 			t := open("assistant")
 			callNames[item.CallID] = item.Name
-			t.Calls = append(t.Calls, chatCall{ID: item.CallID, Name: item.Name, Arguments: item.Args})
+			t.Calls = append(t.Calls, chatCall{ID: item.CallID, Name: item.Name, Arguments: item.Args, Signature: signatures[item.CallID]})
 		case "function_call_output":
 			var out string
 			if json.Unmarshal(item.Output, &out) != nil {
@@ -266,6 +270,25 @@ func historyTurns(history []json.RawMessage) (string, []chatTurn, error) {
 		kept = append(kept, turn)
 	}
 	return strings.Join(system, "\n\n"), kept, nil
+}
+
+// callSignatures reads the opaque per-call tokens stored beside a history
+// function call. Normalization strips them from the wire body, so Gemini reads
+// them from the journal item instead.
+func callSignatures(history []json.RawMessage) map[string]string {
+	out := map[string]string{}
+	for _, raw := range history {
+		var item struct {
+			Type      string `json:"type"`
+			CallID    string `json:"call_id"`
+			Signature string `json:"thought_signature"`
+		}
+		if json.Unmarshal(raw, &item) != nil || item.Type != "function_call" || item.CallID == "" || item.Signature == "" {
+			continue
+		}
+		out[item.CallID] = item.Signature
+	}
+	return out
 }
 
 // chatParts reads a content value that is either a string or a part array.
@@ -331,11 +354,15 @@ func chatMessageItem(text string) map[string]any {
 	}
 }
 
-func chatCallItem(callID, name, args string) map[string]any {
+func chatCallItem(callID, name, args, signature string) map[string]any {
 	if strings.TrimSpace(args) == "" {
 		args = "{}"
 	}
-	return map[string]any{"type": "function_call", "call_id": callID, "name": name, "arguments": args}
+	item := map[string]any{"type": "function_call", "call_id": callID, "name": name, "arguments": args}
+	if signature != "" {
+		item["thought_signature"] = signature
+	}
+	return item
 }
 
 func newCallID() string {
@@ -362,7 +389,7 @@ func (c *Client) finishChatResponse(model, text string, calls []chatCall, inToke
 		if id == "" {
 			id = newCallID()
 		}
-		b, _ := json.Marshal(chatCallItem(id, call.Name, call.Arguments))
+		b, _ := json.Marshal(chatCallItem(id, call.Name, call.Arguments, call.Signature))
 		out.Output = append(out.Output, b)
 	}
 	out.Usage.InputTokens = inTokens

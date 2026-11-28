@@ -162,7 +162,16 @@ func geminiContents(turns []chatTurn) []map[string]any {
 				if strings.TrimSpace(call.Arguments) != "" {
 					_ = json.Unmarshal([]byte(call.Arguments), &args)
 				}
-				parts = append(parts, map[string]any{"functionCall": map[string]any{"name": call.Name, "args": args}})
+				part := map[string]any{"functionCall": map[string]any{"name": call.Name, "args": args}}
+				// Gemini requires a thought signature per call. A call recorded
+				// before signatures were kept replays with the documented
+				// placeholder, which bypasses validation for that part.
+				if call.Signature != "" {
+					part["thoughtSignature"] = call.Signature
+				} else {
+					part["thoughtSignature"] = "skip_thought_signature_validator"
+				}
+				parts = append(parts, part)
 			}
 			if len(parts) == 0 {
 				parts = append(parts, map[string]any{"text": ""})
@@ -184,6 +193,7 @@ type geminiChunk struct {
 					Name string          `json:"name"`
 					Args json.RawMessage `json:"args"`
 				} `json:"functionCall"`
+				ThoughtSignature string `json:"thoughtSignature"`
 			} `json:"parts"`
 		} `json:"content"`
 		FinishReason string `json:"finishReason"`
@@ -241,7 +251,7 @@ func (c *Client) consumeGeminiChunk(chunk *geminiChunk, text, thinking *strings.
 				if len(part.FunctionCall.Args) > 0 {
 					args = string(part.FunctionCall.Args)
 				}
-				*calls = append(*calls, chatCall{Name: part.FunctionCall.Name, Arguments: args})
+				*calls = append(*calls, chatCall{Name: part.FunctionCall.Name, Arguments: args, Signature: part.ThoughtSignature})
 				c.streamProgress(start, args, "tool")
 				continue
 			}

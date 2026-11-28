@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAPIFamilyFromBaseURL(t *testing.T) {
@@ -133,6 +134,54 @@ func TestOneShotOnChatCompletions(t *testing.T) {
 	}
 	if got != "summary" {
 		t.Fatalf("summary %q", got)
+	}
+}
+
+func TestGeminiReplaysThoughtSignature(t *testing.T) {
+	history := []json.RawMessage{
+		json.RawMessage(`{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}`),
+		json.RawMessage(`{"type":"function_call","name":"exec","call_id":"c1","arguments":"{}","thought_signature":"sig-1"}`),
+		json.RawMessage(`{"type":"function_call_output","call_id":"c1","output":"ok"}`),
+		json.RawMessage(`{"type":"function_call","name":"exec","call_id":"c2","arguments":"{}"}`),
+		json.RawMessage(`{"type":"function_call_output","call_id":"c2","output":"ok"}`),
+	}
+	_, turns, err := historyTurns(history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := geminiContents(turns)
+	raw, _ := json.Marshal(contents)
+	if !strings.Contains(string(raw), `"thoughtSignature":"sig-1"`) {
+		t.Fatalf("stored signature not replayed: %s", raw)
+	}
+	if !strings.Contains(string(raw), "skip_thought_signature_validator") {
+		t.Fatalf("placeholder for a call without a signature missing: %s", raw)
+	}
+}
+
+func TestGeminiCapturesThoughtSignature(t *testing.T) {
+	c := &Client{}
+	var text, thinking strings.Builder
+	var calls []chatCall
+	var in, out int64
+	visible := false
+	chunk := &geminiChunk{}
+	if err := json.Unmarshal([]byte(`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"exec","args":{}},"thoughtSignature":"sig-9"}]}}]}`), chunk); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.consumeGeminiChunk(chunk, &text, &thinking, &calls, &in, &out, &visible, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0].Signature != "sig-9" {
+		t.Fatalf("calls %#v", calls)
+	}
+	resp := c.finishChatResponse("gemini-4-argon", "", calls, 1, 1, false)
+	var item map[string]any
+	if err := json.Unmarshal(resp.Output[0], &item); err != nil {
+		t.Fatal(err)
+	}
+	if item["thought_signature"] != "sig-9" {
+		t.Fatalf("journal item lost the signature: %v", item)
 	}
 }
 
