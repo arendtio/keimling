@@ -1,5 +1,6 @@
 BINARY := keimling
 PKG    := ./src
+BASE_IMAGE ?= keimling-base:latest
 GIT_VERSION := $(shell git rev-parse --short HEAD 2>/dev/null)
 ifeq ($(GIT_VERSION),)
   GIT_VERSION := dev
@@ -47,10 +48,15 @@ endif
 TAGS_FLAG := $(if $(BUILD_TAGS),-tags $(BUILD_TAGS),)
 
 .DEFAULT_GOAL := build
-.PHONY: build build-nogui test vet fmt check run clean detect scenario scenario-list scenario-checkpoint scenario-check
+.PHONY: build build-nogui test vet fmt check run clean detect base scenario scenario-list scenario-checkpoint scenario-check
 
 detect:
 	@echo "UNAME=$(UNAME_S) CGO_BUILD=$(CGO_BUILD) TAGS=$(BUILD_TAGS)"
+
+# Toolchain base for the server image; reuse the cached layers, so this is quick
+# unless the apt list or Go version changed.
+base:
+	docker build -f Dockerfile.base -t $(BASE_IMAGE) .
 
 build:
 	@echo "build CGO_ENABLED=$(CGO_BUILD) $(TAGS_FLAG)"

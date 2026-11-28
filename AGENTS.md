@@ -30,6 +30,7 @@ There is **one UI** (`src/webui/`, embedded via `//go:embed`). Remote and local 
 | `docs/` | Product/architecture docs (`concept.md`, `agent-loop.md`, …) |
 | `requirements/` | Specs: `features/`, `technical/`, `user-stories/` |
 | `Dockerfile` | Static `nogui` server image + exec toolchain |
+| `Dockerfile.base` | Toolchain base image for it (`make base`) |
 
 ## Commands (use these)
 
