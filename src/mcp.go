@@ -356,6 +356,16 @@ func connectMCP(ctx context.Context, cfg MCPServerConfig, stderr io.Writer) (*mc
 	initReq.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
 	initReq.Params.ClientInfo = mcp.Implementation{Name: "keimling", Version: "1.0.0"}
 	res, err := cli.Initialize(ctx, initReq)
+	var unsupported mcp.UnsupportedProtocolVersionError
+	if errors.As(err, &unsupported) {
+		// A server that is still booting misses the discover probe, so the client
+		// falls back to the legacy handshake a modern server rejects. Retry with
+		// the version the server names, which also reaches an older server.
+		if v := mcp.NegotiateMutuallySupportedVersion(unsupported.Supported); v != "" {
+			initReq.Params.ProtocolVersion = v
+		}
+		res, err = cli.Initialize(ctx, initReq)
+	}
 	if err != nil {
 		_ = cli.Close()
 		return nil, "", fmt.Errorf("initialize: %w", err)

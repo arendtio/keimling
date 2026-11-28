@@ -16,6 +16,10 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("KEIMLING_FAKE_MCP") == "1" {
+		fakeMCPServer()
+		os.Exit(0)
+	}
 	dir, err := os.MkdirTemp("", "keimling-test-data-")
 	if err != nil {
 		panic(err)
