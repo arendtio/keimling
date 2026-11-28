@@ -134,6 +134,47 @@ func TestPresentFinish(t *testing.T) {
 	}
 }
 
+// Every history entry moves the plant, and so does a checkpoint that shrinks it.
+func TestGrowthFollowsHistoryAndCheckpoint(t *testing.T) {
+	j, err := OpenJournal(filepath.Join(t.TempDir(), "session.jsonl"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pcts []float64
+	a := &Agent{
+		Journal: j,
+		History: j.History,
+		Cfg:     Config{ContextLimit: 100000},
+		runChat: &chatTarget{ContextLimit: 100000},
+		Emit: func(kind, text string) {
+			if kind != "growth" {
+				return
+			}
+			var m map[string]any
+			if json.Unmarshal([]byte(text), &m) != nil {
+				t.Fatalf("growth %s", text)
+			}
+			pct, ok := m["used_pct"].(float64)
+			if !ok {
+				t.Fatalf("growth %v", m)
+			}
+			pcts = append(pcts, pct)
+		},
+	}
+	if err := a.add(map[string]any{"role": "user", "content": strings.Repeat("word ", 8000)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(pcts) != 1 {
+		t.Fatalf("growth events %v", pcts)
+	}
+	if err := a.checkpoint(nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if len(pcts) != 2 || pcts[1] >= pcts[0] {
+		t.Fatalf("checkpoint growth %v", pcts)
+	}
+}
+
 func TestToolResultPublishesContextGrowth(t *testing.T) {
 	j, err := OpenJournal(filepath.Join(t.TempDir(), "session.jsonl"), false)
 	if err != nil {

@@ -170,6 +170,7 @@ func (a *Agent) checkpoint(next []json.RawMessage, level string) error {
 	if a.Client != nil {
 		a.Client.LastMainUsage = MainUsage{}
 	}
+	a.presentContextGrowth()
 	return nil
 }
 

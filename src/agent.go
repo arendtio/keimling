@@ -149,6 +149,7 @@ func (a *Agent) add(item any) error {
 		return err
 	}
 	a.History = a.Journal.History
+	a.presentContextGrowth()
 	return nil
 }
 

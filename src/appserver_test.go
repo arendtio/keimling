@@ -1106,3 +1106,20 @@ func TestBranchForceNeedsAnAgentInstance(t *testing.T) {
 		t.Fatalf("force on a workspace thread: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// The plant needs its own event type; the pre-existing stream dropped it.
+func TestGrowthReachesEventStream(t *testing.T) {
+	a := &Agent{Cfg: Config{Model: "m", ContextLimit: 1000}}
+	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
+	ch := srv.hub.Subscribe(4)
+	defer srv.hub.Unsubscribe(ch)
+	a.presentContextGrowth()
+	select {
+	case ev := <-ch:
+		if ev.Type != "growth" {
+			t.Fatalf("event %q", ev.Type)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no growth event")
+	}
+}

@@ -211,10 +211,12 @@ func (a *Agent) presentFinish(status, summary string) {
 	a.cliWrite(out)
 }
 
-// presentContextGrowth tells the sidebar plant the context fill now, so it
-// can move while tools are still running.
+// presentContextGrowth tells the sidebar plant the context fill now. It runs
+// after every history entry and after a checkpoint, so the plant follows the
+// chat while a run is still going.
 func (a *Agent) presentContextGrowth() {
-	if a == nil {
+	// No GUI attached: skip the estimate, it walks the whole history.
+	if a == nil || a.Emit == nil {
 		return
 	}
 	a.emitJSON("growth", map[string]any{"used_pct": a.contextBudget().UsedPct})

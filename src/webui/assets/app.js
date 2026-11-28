@@ -7754,6 +7754,7 @@
   }
 
   function handleGrowth(payload) {
+    if (payload && payload.thread_id && payload.thread_id !== currentThreadID) return;
     if (!eventsForThisView()) return;
     if (!payload || typeof payload.used_pct !== "number") return;
     syncGrowthLogo(payload.used_pct, false);
