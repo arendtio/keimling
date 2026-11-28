@@ -7272,9 +7272,11 @@
     if (prov.supported) {
       if (prov.account_remaining_usd != null) parts.push("account " + formatUSD(prov.account_remaining_usd));
       else if (prov.account_error) parts.push("account ?");
-      if (prov.go_monthly) {
-        parts.push("Go " + prov.go_monthly.percent + "%" +
-          (prov.go_monthly.status === "rate-limited" ? " used up" : ""));
+      var go = [prov.go_rolling, prov.go_weekly, prov.go_monthly].filter(Boolean);
+      if (go.length) {
+        // Order is 5-hour / week / month, same as the Go counters.
+        parts.push("Go " + go.map(function (m) { return m.percent; }).join("/") + "%" +
+          (go.some(function (m) { return m.status === "rate-limited"; }) ? " used up" : ""));
       }
       if (prov.error) parts.push(prov.error.indexOf("403") === 0 ? "no Go plan" : "key budget ?");
       else if (prov.remaining_usd != null) {
