@@ -158,6 +158,13 @@ set with `--auxiliary-model`.
 - Agent instances and workspace threads read the same setting from
   `config.json`; a worker has no flags, so its side tasks use the auxiliary
   model or that worker's chat model.
+- The model decides the endpoint, not the process. Each side task resolves the
+  client for the model it names (`sideClient`), then speaks that endpoint's wire
+  format (`respondFamily` for a chat call, `oneShot` for an instruction with one
+  answer). A side model on a provider with a different URL or format is
+  therefore reached at its own URL in its own format. Voice transcription is
+  the one exception: it uses the vendor's `/audio/transcriptions` path, chosen
+  by the voice provider profile.
 
 ## Peer messages
 
