@@ -36,8 +36,8 @@ func TestCopyConfigSkipsTheVault(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "keimling", "credentials.vault")); !os.IsNotExist(err) {
 		t.Fatal("vault was copied")
 	}
-	if _, err := os.Stat(filepath.Join(home, "keimling", "mcp.json")); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(home, "keimling", "mcp.json")); !os.IsNotExist(err) {
+		t.Fatal("mcp.json was copied: a scenario must not reach real MCP servers")
 	}
 	if err := os.WriteFile(cfg, []byte("{\"model\":\"changed\"}\n"), 0o600); err != nil {
 		t.Fatal(err)

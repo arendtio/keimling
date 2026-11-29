@@ -25,6 +25,21 @@ func userConfigDir() string {
 	return filepath.Join(configHome(), "keimling")
 }
 
+// leftBehind names are not copied into the sandbox. A scenario must not reach
+// real systems or real peers: no MCP servers, no plugin installs, no agents, no
+// spend counters, no GUI or dispatch state, and no credential vault.
+var leftBehind = map[string]bool{
+	"credentials.vault":      true,
+	"mcp.json":               true,
+	"plugins.json":           true,
+	"agents":                 true,
+	"agent-teams":            true,
+	"dispatch":               true,
+	"spend":                  true,
+	"gui-prefs.json":         true,
+	"gui-prefs.json.corrupt": true,
+}
+
 // copyUserConfig copies the user's keimling configuration into dstData.
 // The credential vault stays behind. configFile is the copy's config.json.
 // configHome is the value for XDG_CONFIG_HOME so other files resolve beside it.
@@ -44,11 +59,17 @@ func copyUserConfig(dstData string) (configFile, configHome string, err error) {
 			if relErr != nil {
 				return relErr
 			}
+			if rel != "." && leftBehind[strings.SplitN(rel, string(filepath.Separator), 2)[0]] {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
 			target := filepath.Join(dst, rel)
 			if d.IsDir() {
 				return os.MkdirAll(target, 0o700)
 			}
-			if d.Name() == "credentials.vault" || !d.Type().IsRegular() {
+			if !d.Type().IsRegular() {
 				return nil
 			}
 			b, readErr := os.ReadFile(path)
