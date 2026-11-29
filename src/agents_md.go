@@ -174,8 +174,15 @@ func (a *Agent) agentsMarkdownBlock() string {
 	if a == nil {
 		return ""
 	}
-	cwd, err := os.Getwd()
-	if err != nil || cwd == "" {
+	// The thread keeps its own shell directory; a cd in the chat must widen the
+	// hierarchy, the same way workspacePrompt follows it.
+	cwd := strings.TrimSpace(a.threadDir())
+	if cwd == "" {
+		if wd, err := os.Getwd(); err == nil {
+			cwd = wd
+		}
+	}
+	if cwd == "" {
 		cwd = strings.TrimSpace(a.Cfg.WorkspaceRoot)
 	}
 	global := ""

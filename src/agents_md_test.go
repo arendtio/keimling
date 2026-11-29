@@ -121,4 +121,19 @@ func TestAgentAgentsMarkdownBlock(t *testing.T) {
 	if !strings.Contains(block, "keep binary small") {
 		t.Fatalf("%q", block)
 	}
+	// A cd inside the chat reaches one level deeper, like the workspace prompt.
+	if err := os.MkdirAll(filepath.Join(dir, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pkg", "AGENTS.md"), []byte("pkg rules"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.resetThreadDir(filepath.Join(dir, "pkg"))
+	deep := a.agentsMarkdownBlock()
+	if !strings.Contains(deep, "keep binary small") || !strings.Contains(deep, "pkg rules") {
+		t.Fatalf("the thread directory must widen the hierarchy: %q", deep)
+	}
+	if i, j := strings.Index(deep, "keep binary small"), strings.Index(deep, "pkg rules"); i > j {
+		t.Fatalf("root must come first: %q", deep)
+	}
 }
