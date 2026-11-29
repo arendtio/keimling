@@ -8,3 +8,6 @@ scenarios/runs/
 scenarios/checkpoint.json
 .gomod
 .gocache
+src/.charter.json
+src/.charters.jsonl
+src/.branches.json
