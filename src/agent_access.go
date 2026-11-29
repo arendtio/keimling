@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -394,11 +395,34 @@ func (a *Agent) agentToolPrompt() string {
 		list = strings.Join(names, ", ")
 	}
 	fmt.Fprintf(&b, "Tools this agent instance may use: %s. Other tools are not available. When the user asks which tools you have, answer in text with these names. For a later or repeating wake, call create_watch when it is in the list. Do not invent a shell script or a file for that.", list)
-	if a.instanceToolGranted("message_agent") {
+	// The reply rules describe the turn in front of the model. A watch wake or a
+	// human line must not be read as a message from another agent.
+	if a.instanceToolGranted("message_agent") && a.lastUserTurnFromPeer() {
 		b.WriteString("\n")
 		b.WriteString(agentReplyRules(a.instanceToolGranted("list_agents")))
 	}
 	return b.String()
+}
+
+// lastUserTurnFromPeer reports whether the newest user turn was delivered by
+// message_agent. A [Watch] wake and a human line are not.
+func (a *Agent) lastUserTurnFromPeer() bool {
+	if a == nil {
+		return false
+	}
+	for i := len(a.History) - 1; i >= 0; i-- {
+		var item struct {
+			Role    string `json:"role"`
+			Content any    `json:"content"`
+		}
+		if json.Unmarshal(a.History[i], &item) != nil || !strings.EqualFold(item.Role, "user") {
+			continue
+		}
+		text, _ := item.Content.(string)
+		_, _, ok := parsePeerUserText(text)
+		return ok
+	}
+	return false
 }
 
 // workspacePrompt tells the model which workspace it is in and the directory

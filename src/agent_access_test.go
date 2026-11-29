@@ -246,7 +246,9 @@ func TestAgentPromptNamesItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &Agent{Cfg: Config{AgentInstanceID: ada.ID, AgentInstructions: "Watch the alarm."}}
+	a := &Agent{Cfg: Config{AgentInstanceID: ada.ID, AgentInstructions: "Watch the alarm."}, History: []json.RawMessage{
+		rawItem(map[string]any{"role": "user", "content": "[From thread_id=thread-1 via message_agent] Are you awake?"}),
+	}}
 	block := a.modelInstructions()
 	for _, want := range []string{"You are an agent instance", ada.Name, ada.ID, "Your task:\nWatch the alarm.", "not the workspace assistant", "message_agent", "own context", "create_watch wakes only you", "[Watch]", "via message_agent", "It is not the human.", "text is a joke you invent", "text is not the request sentence.", "call list_agents"} {
 		if !strings.Contains(block, want) {
@@ -273,6 +275,13 @@ func TestAgentPromptNamesItself(t *testing.T) {
 	}
 	if strings.Contains(thread, "You are an agent instance") || strings.Contains(thread, "text is a joke you invent") {
 		t.Fatal("workspace thread was given an agent identity")
+	}
+	woken := &Agent{Cfg: a.Cfg, History: []json.RawMessage{
+		rawItem(map[string]any{"role": "user", "content": "[From thread_id=thread-1 via message_agent] Start the watch."}),
+		rawItem(map[string]any{"role": "user", "content": "[Watch]\nA direct message arrived."}),
+	}}
+	if wokenBlock := woken.modelInstructions(); strings.Contains(wokenBlock, "The last message arrived via message_agent") {
+		t.Fatalf("a watch wake was announced as the last peer message\n%s", wokenBlock)
 	}
 }
 

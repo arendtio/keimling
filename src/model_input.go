@@ -83,9 +83,21 @@ func peerReplyHint(items []json.RawMessage, selfID string) string {
 			if strings.EqualFold(role, "user") {
 				content := fmtArg(item["content"])
 				if _, body, ok := parsePeerUserText(content); ok {
+					if lastKind == "assistant" {
+						peers = nil
+						lastCall, lastCallID, lastOutID, listOut = "", "", "", ""
+						sawList = false
+					}
 					peers = append(peers, peerTurn{id: peerIDFromLabel(content), body: body})
 					lastKind = "peer"
+				} else {
+					peers = nil
+					lastCall, lastCallID, lastOutID, listOut = "", "", "", ""
+					sawList = false
+					lastKind = "user"
 				}
+			} else if strings.EqualFold(role, "assistant") && item["phase"] != "commentary" {
+				lastKind = "assistant"
 			}
 		}
 	}
