@@ -86,7 +86,9 @@ clean:
 # Scenarios live outside the shipping binary. scenario builds the current source first.
 SCENARIO ?=
 RUNS ?= 3
-PARALLEL ?= 0
+# The model provider queues above ~3 concurrent runs: past that per-run times
+# balloon (6 parallel was 5x slower, all 48 at once 10x), so keep this small.
+PARALLEL ?= 3
 scenario: build-nogui
 	cd scenarios/runner && go run . -repo ../.. -binary ../../keimling -scenario "$(SCENARIO)" -runs "$(RUNS)" -parallel "$(PARALLEL)"
 
