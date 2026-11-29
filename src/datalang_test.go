@@ -873,7 +873,7 @@ func TestHeldResultMarksATruncatedPreview(t *testing.T) {
 	if !env.Truncated || env.Bytes <= len(env.Preview) {
 		t.Fatalf("a clipped head must say it is truncated and how long the value is: %q", out)
 	}
-	short, err := a.toolResults().hold("json", "BIN-4419", "BIN-4419")
+	short, err := a.toolResults().hold("json", "SHORT-VALUE", "SHORT-VALUE")
 	if err != nil {
 		t.Fatal(err)
 	}
