@@ -28,7 +28,7 @@ Time alarms stay. A watch is an additional way for an agent to be woken.
 - **Statement:** A watch shall compare the result with a condition. Two conditions are a result that equals a given value, and a result that changed.
 - **Origin:** User, 2026-11-07 (quote: "wenn der einen Rückgabewert X hat. Dann bitte, ja, starte mich" and "wenn er sich ändert, dann sag mir Bescheid" and "es muss natürlich irgendwie eine Form von Rückgabewertprüfung geben").
 - **Rationale:** Without a comparison, every interval would wake the model, which is the cost this watch exists to avoid.
-- **Fit criterion:** A watch waiting for a value X wakes the agent on every run whose result is X, including when X was already the result last time. A watch waiting for a change wakes the agent when the result differs from the previous result. A result that does not match does not wake the agent.
+- **Fit criterion:** A watch waiting for a value X wakes the agent on every run whose result is X, including when X was already the result last time. A watch waiting for a change wakes the agent when the result differs from the previous result. A result that does not match does not wake the agent. When the last step's answer is a result envelope such as `{"ref":"r2","type":"bool","value":true}`, the condition sees the value (`true`), so a data processing step that returns a boolean is the condition. The wake delivers the last step's value; a step marked `keep: true` delivers that step's value instead, so a check and its payload can come from different steps of the same run, and the payload's result reference is resolved back to its value.
 - **Priority:** shall
 - **Status:** confirmed
 

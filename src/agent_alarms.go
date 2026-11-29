@@ -37,6 +37,9 @@ type AgentWatch struct {
 type WatchStep struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
+	// Keep marks the step whose result a wake delivers, so a check and its
+	// payload can come from different steps. Without it the last result is sent.
+	Keep bool `json:"keep,omitempty"`
 }
 
 // AgentAlarm is the old name of a time watch.
@@ -97,9 +100,6 @@ func (p watchPlace) enqueue(message, body string) {
 			text += "\n\n"
 		}
 		text += message
-	}
-	if len(text) > 4000 {
-		text = text[:4000]
 	}
 	if text == "" {
 		return

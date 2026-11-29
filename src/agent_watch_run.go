@@ -245,7 +245,7 @@ func (h *watchHub) ensureFile(a *Agent, p watchPlace, w AgentWatch) {
 	if err := watcher.Add(w.Path); err != nil {
 		_ = watcher.Close()
 		h.mu.Unlock()
-		deliverWatchResult(a, p, w.ID, err.Error())
+		deliverWatchResult(a, p, w.ID, watchChainResult{check: err.Error(), shown: err.Error()})
 		return
 	}
 	h.files[w.ID] = watcher
@@ -354,11 +354,11 @@ func (h *watchHub) onSource(a *Agent, p watchPlace, id, text string) {
 	defer cancel()
 	result, runErr := a.runWatchChain(ctx, w.Steps, text)
 	if runErr != nil {
-		deliverWatchResult(a, p, id, runErr.Error())
+		deliverWatchResult(a, p, id, watchChainResult{check: runErr.Error(), shown: runErr.Error()})
 		return
 	}
 	if len(w.Steps) == 0 {
-		result = text
+		result = watchChainResult{check: text, shown: text}
 	}
 	deliverWatchResult(a, p, id, result)
 }

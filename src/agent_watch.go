@@ -15,12 +15,13 @@ func watchToolDefs() []map[string]any {
 		"properties": map[string]any{
 			"name":      map[string]any{"type": "string", "description": "Tool name"},
 			"arguments": map[string]any{"type": "string", "description": "JSON object for that tool, as text"},
+			"keep":      map[string]any{"type": "boolean", "description": "Deliver this step's result when the watch fires. Without keep the last step is delivered."},
 		},
 		"required":             []string{"name", "arguments"},
 		"additionalProperties": false,
 	}
 	return []map[string]any{
-		toolDef("create_watch", "A watch ends the wait: set it instead of sleeping or polling, then end the turn. Create a watch that wakes only you. Another agent cannot create it, and it does not wake them. when: \"in 2m\", \"every 30s\", \"at 15:04\", or RFC3339. Leave when empty for a file or a long-running command. message is a reminder for yourself, shown as [Watch]. It is not sent to the user or to another agent. condition is empty, equals, or changed. Empty, with no steps and no source, wakes on the time. equals wakes on every result equal to value, including when that value stays. changed remembers the first result and wakes when a later result differs. steps run in order without the model; a data_processing step receives the previous result as input. Pass an empty array when there are no steps. source is empty, file, or command. path is the file or directory for source file. command is a long-running shell command for source command; each stdout line is a result, and you are told once if it exits. A directory watch sees that directory, not its subdirectories. The watch stays until you cancel_watch it.", map[string]any{
+		toolDef("create_watch", "A watch ends the wait: set it instead of sleeping or polling, then end the turn. Create a watch that wakes only you, and only when its condition matches. Another agent cannot create it, and it does not wake them. when: \"in 2m\", \"every 30s\", \"at 15:04\", or RFC3339. Leave when empty for a file or a long-running command. message is a reminder for yourself, shown as [Watch]. It is not sent to the user or to another agent. To wake only on a condition, add steps: they run in order without the model, a data_processing step receives the previous result as input_ref, and the last step's result is the condition's value. A data_processing step that returns true or false therefore decides the wake; its envelope value counts, so equals \"true\" matches return true. condition: empty (every run wakes), equals (wakes when the condition value equals value, including when it stays), or changed (remembers the first value and wakes only on a later difference). Mark one step keep: true to deliver that step's result instead of the last one, for a check whose payload comes from an earlier step such as getMessages. The delivered result is the full value behind its ref when that ref is still in the result store. source: empty, file, or command. path is the file or directory for source file. command is a long-running shell command for source command; each stdout line is a result, and you are told once if it exits. A directory watch sees that directory, not its subdirectories. The watch stays until you cancel_watch it.", map[string]any{
 			"when":      map[string]any{"type": "string"},
 			"message":   map[string]any{"type": "string"},
 			"condition": map[string]any{"type": "string", "description": "Empty string for a time such as every 30s or in 2m. equals or changed only when comparing a step result."},
@@ -107,7 +108,7 @@ func (a *Agent) prepareWatch(req watchRequest, now time.Time) (AgentWatch, error
 		if json.Unmarshal([]byte(args), &obj) != nil {
 			return AgentWatch{}, fmt.Errorf("arguments for %s must be a JSON object", name)
 		}
-		steps[i] = WatchStep{Name: name, Arguments: args}
+		steps[i] = WatchStep{Name: name, Arguments: args, Keep: step.Keep}
 	}
 	w := AgentWatch{
 		ID:        newStampedID("watch"),
@@ -316,19 +317,71 @@ func watchDecide(w AgentWatch, body string) (match bool, last string, seen bool)
 	}
 }
 
-func (a *Agent) runWatchChain(ctx context.Context, steps []WatchStep, input string) (string, error) {
+// watchChainResult is what one run of a watch chain produced: check is the
+// value the condition sees, and shown is what a wake delivers.
+type watchChainResult struct {
+	check string
+	shown string
+}
+
+// watchEnvelope is a dataModelLimit answer such as {"ref":"r2","type":"bool","value":true}.
+type watchEnvelope struct {
+	Ref   string          `json:"ref"`
+	Type  string          `json:"type"`
+	Value json.RawMessage `json:"value"`
+}
+
+// watchCheckBody is the text a condition compares. A DataLang answer has its
+// value pulled out of the envelope, so equals "true" matches a program that
+// returns true instead of the whole JSON line.
+func watchCheckBody(result string) string {
+	var env watchEnvelope
+	if json.Unmarshal([]byte(strings.TrimSpace(result)), &env) == nil && env.Ref != "" && env.Value != nil {
+		var s string
+		if json.Unmarshal(env.Value, &s) == nil {
+			return s
+		}
+		return strings.TrimSpace(string(env.Value))
+	}
+	return watchResultBody(result)
+}
+
+// deliverBody is the text a wake carries: the full value when the ref is still
+// in the result store, otherwise the held envelope, so the agent still has a ref.
+func (a *Agent) deliverBody(result string) string {
+	result = strings.TrimSpace(result)
+	if strings.HasPrefix(result, "{") {
+		var env watchEnvelope
+		if json.Unmarshal([]byte(result), &env) == nil && env.Ref != "" {
+			if a != nil {
+				if it, err := a.toolResults().get(env.Ref); err == nil {
+					if s, ok := it.value.(string); ok {
+						return s
+					}
+					if b, err := json.Marshal(it.value); err == nil {
+						return string(b)
+					}
+				}
+			}
+			return result
+		}
+	}
+	return watchResultBody(result)
+}
+
+func (a *Agent) runWatchChain(ctx context.Context, steps []WatchStep, input string) (watchChainResult, error) {
 	if len(steps) == 0 {
-		return input, nil
+		return watchChainResult{check: input, shown: input}, nil
 	}
 	ref := ""
 	if strings.TrimSpace(input) != "" {
 		held, err := a.toolResults().hold("text", input, input)
 		if err != nil {
-			return "", err
+			return watchChainResult{}, err
 		}
 		ref = watchRef(held)
 	}
-	var last string
+	var last, kept string
 	for _, step := range steps {
 		name := strings.TrimSpace(step.Name)
 		args := step.Arguments
@@ -339,7 +392,7 @@ func (a *Agent) runWatchChain(ctx context.Context, steps []WatchStep, input stri
 			args = withWatchInputRef(args, ref)
 		}
 		if !a.instanceToolGranted(name) {
-			return "", fmt.Errorf("tool %s is not granted", name)
+			return watchChainResult{}, fmt.Errorf("tool %s is not granted", name)
 		}
 		var result string
 		if name == "exec" {
@@ -349,11 +402,18 @@ func (a *Agent) runWatchChain(ctx context.Context, steps []WatchStep, input stri
 		}
 		result = a.attachDataRef(name, result)
 		last = result
+		if step.Keep {
+			kept = result
+		}
 		if next := watchRef(result); next != "" {
 			ref = next
 		}
 	}
-	return last, nil
+	chosen := last
+	if kept != "" {
+		chosen = kept
+	}
+	return watchChainResult{check: watchCheckBody(last), shown: a.deliverBody(chosen)}, nil
 }
 
 func withWatchInputRef(args, ref string) string {
@@ -414,7 +474,7 @@ func scheduleIntervalWatch(path, id string, next time.Time) error {
 	return writeWatches(path, list)
 }
 
-func deliverWatchResult(a *Agent, p watchPlace, id, result string) {
+func deliverWatchResult(a *Agent, p watchPlace, id string, res watchChainResult) {
 	if a == nil || p.path == "" {
 		return
 	}
@@ -434,13 +494,12 @@ func deliverWatchResult(a *Agent, p watchPlace, id, result string) {
 	if !found || w.Exited != "" {
 		return
 	}
-	body := watchResultBody(result)
-	match, last, seen := watchDecide(w, body)
+	match, last, seen := watchDecide(w, res.check)
 	_ = saveWatchProgress(p.path, id, last, seen, "")
 	if !match || p.held() {
 		return
 	}
-	p.enqueue(w.Message, body)
+	p.enqueue(w.Message, res.shown)
 }
 
 func (a *Agent) runDueIntervalWatches(ctx context.Context, now time.Time) {
@@ -478,7 +537,7 @@ func (a *Agent) runDueIntervalWatchesAt(ctx context.Context, now time.Time, p wa
 		result, runErr := a.runWatchChain(ctx, w.Steps, "")
 		hub.finish(w.ID)
 		if runErr != nil {
-			deliverWatchResult(a, p, w.ID, runErr.Error())
+			deliverWatchResult(a, p, w.ID, watchChainResult{check: runErr.Error(), shown: runErr.Error()})
 			continue
 		}
 		deliverWatchResult(a, p, w.ID, result)
