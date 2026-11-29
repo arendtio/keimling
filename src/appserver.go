@@ -4046,6 +4046,8 @@ const wakeThreadRetryLimit = 2
 // pumpThreadWakes fires the due watches of every thread in this workspace and
 // starts one pending thread run per tick. A restart runs the same path, so a
 // wake that arrived while the process was gone is queued once and handled.
+// A chat arms its file, command, and interval watches through a forked agent,
+// which carries the thread's journal and directory.
 func (s *appServer) pumpThreadWakes(now time.Time) {
 	ws := strings.TrimSpace(s.agent.Cfg.WorkspaceID)
 	if ws == "" {
@@ -4057,6 +4059,7 @@ func (s *appServer) pumpThreadWakes(now time.Time) {
 	}
 	started := false
 	for _, th := range threads {
+		s.armThreadWatches(ws, th.ID, now)
 		if _, err := fireDueThreadWatches(ws, th.ID, now); err != nil {
 			continue
 		}
@@ -4067,6 +4070,50 @@ func (s *appServer) pumpThreadWakes(now time.Time) {
 			started = true
 		}
 	}
+}
+
+// armThreadWatches keeps the live processes and file watchers of one chat in
+// step with its watch file, exactly as an agent instance does.
+func (s *appServer) armThreadWatches(ws, threadID string, now time.Time) {
+	place := threadWatchPlace(ws, threadID)
+	list, err := readWatches(place.path)
+	if err != nil || len(list) == 0 {
+		watchHubFor(place.key).stopMissing(map[string]bool{})
+		return
+	}
+	a := s.threadWatchAgent(ws, threadID)
+	if a == nil {
+		return
+	}
+	a.ensureLiveWatchesAt(place)
+	// A chain runs off the pump: a step that asks a human, or one that takes a
+	// while, must not stall every other watch. tryStart keeps one run per watch.
+	go a.runDueIntervalWatchesAt(context.Background(), now, place)
+}
+
+// threadWatchAgent builds a short-lived agent for the watch chain of one chat.
+// It uses that thread's working directory and its tools, but writes no journal
+// and starts no run of its own: a watch reports through its wake.
+func (s *appServer) threadWatchAgent(ws, threadID string) *Agent {
+	if s.agent == nil {
+		return nil
+	}
+	a := &Agent{
+		Cfg:         s.agent.Cfg,
+		Client:      s.agent.Client,
+		Skills:      s.agent.Skills,
+		MCP:         s.agent.MCP,
+		Credentials: s.agent.Credentials,
+		SessionCtx:  s.agent.SessionCtx,
+		Shares:      s.agent.Shares,
+		Artifacts:   s.agent.Artifacts,
+		dirs:        s.agent.dirTable(),
+	}
+	a.Cfg.AgentInstanceID = ""
+	a.Cfg.WorkspaceID = ws
+	a.Cfg.ThreadID = threadID
+	a.Cfg.SessionPath = threadSessionPath(ws, threadID)
+	return a
 }
 
 // drainThreadQueueFor starts the head wake of one thread queue. It reports

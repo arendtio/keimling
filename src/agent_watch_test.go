@@ -163,7 +163,7 @@ func TestFileWatchWakesOnAChange(t *testing.T) {
 	watchHubFor(inst.ID).stop(strings.Fields(strings.TrimPrefix(a.listWatchesTool(""), "- "))[0])
 }
 
-func TestWorkspaceChatHasNoWatch(t *testing.T) {
+func TestWorkspaceChatWithoutWakeLoopHasNoWatch(t *testing.T) {
 	a := &Agent{Cfg: Config{WorkspaceID: "ws", ThreadID: "th"}}
 	for _, tool := range a.agentExtraTools() {
 		name, _ := tool["name"].(string)
@@ -175,7 +175,7 @@ func TestWorkspaceChatHasNoWatch(t *testing.T) {
 		t.Fatal(a.createWatch(`{}`))
 	}
 	text := a.modelInstructions()
-	for _, want := range []string{"not an agent", "create_watch", "save_agent", "spawn_agent", "This thread's id is th", "not specific enough", "message_agent recipient", "stop_agent", "delete_agent"} {
+	for _, want := range []string{"create_watch", "save_agent", "spawn_agent", "This thread's id is th", "not specific enough", "message_agent recipient", "stop_agent", "delete_agent"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("workspace prompt missing %q\n%s", want, text)
 		}
@@ -227,10 +227,11 @@ func TestDeleteInstanceRemovesOnlyItsWatches(t *testing.T) {
 	}
 	t.Cleanup(func() { stopInstanceWatches(first.ID) })
 	a.ensureLiveWatches()
+	place, _ := a.watchPlace()
 	var pid int
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		for _, n := range readWatchPIDs(first.ID) {
+		for _, n := range readWatchPIDs(place) {
 			if n > 0 {
 				pid = n
 			}

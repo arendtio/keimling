@@ -54,6 +54,17 @@ func threadWatchesPath(workspaceID, threadID string) string {
 	return filepath.Join(threadDir(workspaceID, threadID), "watches.json")
 }
 
+// threadWatchPlace is the watch place of one workspace chat. A chat keeps the
+// same watches an agent instance does.
+func threadWatchPlace(workspaceID, threadID string) watchPlace {
+	return watchPlace{
+		key:    "thread:" + workspaceID + "/" + threadID,
+		path:   threadWatchesPath(workspaceID, threadID),
+		ws:     workspaceID,
+		thread: threadID,
+	}
+}
+
 // watchPlace is where one chat stores its watches and where a match is delivered.
 type watchPlace struct {
 	key      string
@@ -75,12 +86,7 @@ func (a *Agent) watchPlace() (watchPlace, bool) {
 	if ws == "" || thread == "" || !isWorkspaceThreadID(thread) {
 		return watchPlace{}, false
 	}
-	return watchPlace{
-		key:    "thread:" + ws + "/" + thread,
-		path:   threadWatchesPath(ws, thread),
-		ws:     ws,
-		thread: thread,
-	}, true
+	return threadWatchPlace(ws, thread), true
 }
 
 func (p watchPlace) held() bool {

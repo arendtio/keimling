@@ -31,13 +31,13 @@ func TestThreadOffersWatchToolsWhenAWakeLoopRuns(t *testing.T) {
 	}
 	for _, want := range []string{"create_watch", "list_watches", "cancel_watch"} {
 		if !names[want] {
-			t.Fatalf("thread with a wake loop is missing %s: %v", want, names)
+			t.Fatalf("chat is missing %s: %v", want, names)
 		}
 	}
 	off := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: th.ID}}
 	for _, tool := range off.agentExtraTools() {
 		if name, _ := tool["name"].(string); strings.HasSuffix(name, "_watch") {
-			t.Fatalf("thread without a wake loop offered %s", name)
+			t.Fatalf("process without a wake loop offered %s", name)
 		}
 	}
 }
@@ -55,14 +55,16 @@ func TestThreadWatchPromptMatchesTheTools(t *testing.T) {
 	live := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: th.ID, WatchesLive: true}}
 	text := live.modelInstructions()
 	if strings.Contains(text, "This chat cannot do that") {
-		t.Fatalf("live thread still says it cannot watch:\n%s", text)
+		t.Fatalf("chat still says it cannot watch:\n%s", text)
 	}
 	if !strings.Contains(text, "create_watch wakes this chat") {
-		t.Fatalf("live thread prompt does not name its watch:\n%s", text)
+		t.Fatalf("chat prompt does not name its watch:\n%s", text)
 	}
+	// A process without a wake loop keeps the tools off; the prompt is the same
+	// because the split is about the running process, not about the chat.
 	off := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: th.ID}}
-	if !strings.Contains(off.modelInstructions(), "This chat cannot do that") {
-		t.Fatal("thread without a wake loop lost its agent offer")
+	if !strings.Contains(off.modelInstructions(), "create_watch wakes this chat") {
+		t.Fatal("prompt still splits chat and agent")
 	}
 }
 
@@ -88,10 +90,19 @@ func TestThreadWatchIsStoredInTheThread(t *testing.T) {
 	if !strings.Contains(a.listWatchesTool(""), "check the build") {
 		t.Fatal(a.listWatchesTool(""))
 	}
-	bad := a.createWatch(`{"when":"every 30s","message":"x","steps":[{"name":"exec","arguments":"{}"}],"source":"file","path":"/tmp"}`)
-	if !strings.Contains(bad, "wakes on the clock only") {
-		t.Fatal(bad)
+	// A chat keeps the same sources an agent instance does.
+	file := a.createWatch(`{"when":"","message":"file","source":"file","path":"` + t.TempDir() + `"}`)
+	if !strings.Contains(file, "file") {
+		t.Fatal(file)
 	}
+	cmd := a.createWatch(`{"when":"","message":"cmd","source":"command","command":"sleep 30"}`)
+	if !strings.Contains(cmd, "command") {
+		t.Fatal(cmd)
+	}
+	if left, _ := readWatches(threadWatchesPath(ws.ID, th.ID)); len(left) != 3 {
+		t.Fatalf("%+v", left)
+	}
+	t.Cleanup(func() { stopThreadWatches(ws.ID, th.ID) })
 }
 
 func TestDueThreadWatchQueuesOnce(t *testing.T) {

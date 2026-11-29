@@ -208,6 +208,23 @@ func closeWorker(w *hostWorker) {
 		if w.Agent.Journal != nil {
 			_ = w.Agent.Journal.Close()
 		}
+		// A watch of this worker has no owner once the worker is gone.
+		if id := strings.TrimSpace(w.Agent.Cfg.AgentInstanceID); id != "" {
+			stopInstanceWatches(id)
+		} else if id := strings.TrimSpace(w.Agent.Cfg.WorkspaceID); id != "" {
+			if threads, err := listThreads(id); err == nil {
+				for _, th := range threads {
+					stopThreadWatches(id, th.ID)
+				}
+			}
+			watchHubs.Range(func(k, v any) bool {
+				if key, _ := k.(string); strings.HasPrefix(key, "thread:"+id+"/") {
+					v.(*watchHub).stopAll()
+					watchHubs.Delete(k)
+				}
+				return true
+			})
+		}
 	}
 }
 

@@ -145,6 +145,11 @@ func (a *Agent) add(item any) error {
 	if err != nil {
 		return err
 	}
+	// A watch chain runs without a journal: it reports through the watch wake,
+	// not through the transcript.
+	if a.Journal == nil {
+		return nil
+	}
 	if err := a.Journal.AppendItem(b); err != nil {
 		return err
 	}
@@ -672,6 +677,8 @@ func (a *Agent) DeleteThread(threadID string) error {
 			a.Journal = nil
 		}
 	}
+	// Watches end before the directory goes: the process list lives inside it.
+	stopThreadWatches(a.Cfg.WorkspaceID, threadID)
 	if err := deleteThreadDir(a.Cfg.WorkspaceID, threadID); err != nil {
 		return err
 	}

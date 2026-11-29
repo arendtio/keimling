@@ -56,13 +56,10 @@ func (a *Agent) createWatch(argsJSON string) string {
 	if err := json.Unmarshal([]byte(argsJSON), &req); err != nil {
 		return "create_watch error: invalid arguments"
 	}
-	if place.threadPlace() {
-		if !a.Cfg.WatchesLive {
-			return "create_watch error: this chat has no wake loop, so a watch would never fire"
-		}
-		if len(req.Steps) > 0 || strings.TrimSpace(req.Source) != "" {
-			return "create_watch error: a thread watch wakes on the clock only; steps and a file or command source need an agent instance"
-		}
+	// A chat keeps the same watches an agent instance does. The only split
+	// that stays is a process without a wake loop, where nothing could fire.
+	if place.threadPlace() && !a.Cfg.WatchesLive {
+		return "create_watch error: this process has no wake loop, so a watch would never fire"
 	}
 	w, err := a.prepareWatch(req, time.Now())
 	if err != nil {

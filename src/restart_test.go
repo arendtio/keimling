@@ -69,7 +69,8 @@ func TestReapStaleWatchesKillsTheWatchOfTheOldProcess(t *testing.T) {
 		t.Skipf("no sleep: %v", err)
 	}
 	pid := cmd.Process.Pid
-	rememberWatchPID(inst.ID, "w1", pid)
+	place := watchPlace{key: inst.ID, path: agentInstanceWatchesPath(inst.ID), instance: inst.ID}
+	rememberWatchPID(place, "w1", pid)
 
 	reapStaleWatches()
 
@@ -81,8 +82,8 @@ func TestReapStaleWatchesKillsTheWatchOfTheOldProcess(t *testing.T) {
 	if processGroupAlive(pid) {
 		t.Fatal("watch process group of the previous run survived")
 	}
-	if len(readWatchPIDs(inst.ID)) != 0 {
-		t.Fatalf("stored pids: %+v", readWatchPIDs(inst.ID))
+	if len(readWatchPIDs(place)) != 0 {
+		t.Fatalf("stored pids: %+v", readWatchPIDs(place))
 	}
 }
 

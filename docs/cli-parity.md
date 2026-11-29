@@ -88,7 +88,7 @@ Routes live on the host mux: `host.go:495-507`. UI: instance list
 
 | Feature | Web UI | CLI | Backend / route | Gap |
 | --- | --- | --- | --- | --- |
-| Create/list/cancel watches | Rendered as watch messages only (`app.js:5386-5387`); no management UI | Tools `create_watch`, `list_watches`, `cancel_watch` (`agent_watch.go:12`) - but a *thread* watch needs a wake loop (`agent_watch.go:57-66`) | `agent_alarms.go:63-92`, loop started at `appserver.go:131-136` | CLI missing (thread watches only exist under `--server`; instance watches need the host) |
+| Create/list/cancel watches | Rendered as watch messages only (`app.js:5386-5387`); no management UI | Tools `create_watch`, `list_watches`, `cancel_watch` (`agent_watch.go:12`) with every watch kind, for a thread and an instance alike; a process without a wake loop is not offered them (`agent_watch.go:57-66`) | `agent_alarms.go:63-92`, loop started at `appserver.go:131-136` | CLI missing (thread watches only exist under `--server`; instance watches need the host) |
 | Watch wake notices | Banner in chat (`appserver.go:3386`) | Local CLI: printed when the loop runs; remote CLI ignores `message` events | `agent_watch_run.go` | Rendering (remote) |
 | Autopilot toggle | Settings switch (`app.js:226-253`, `POST /api/threads/autopilot`) | `/autopilot on\|off` (`main.go:705-707`, `main.go:915-928`) | `appserver.go:173`, `autopilot.go` | - (local). Remote: CLI missing |
 | Autopilot instructions | Editor + save (`app.js:2283-2350`) | - (config file only, `features.autopilot_instructions`) | `appserver.go:222` (`/api/settings`), `autopilot_instructions.go` | CLI missing |

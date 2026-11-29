@@ -15,19 +15,20 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
-// watchHub keeps the processes and file watches for one agent instance.
+// watchHub keeps the processes and file watches of one watch place: an agent
+// instance or a workspace chat. Both use the same rules.
 type watchHub struct {
-	mu       sync.Mutex
-	instance string
-	busy     map[string]bool
-	cmds     map[string]*exec.Cmd
-	files    map[string]*fsnotify.Watcher
+	mu    sync.Mutex
+	place watchPlace
+	busy  map[string]bool
+	cmds  map[string]*exec.Cmd
+	files map[string]*fsnotify.Watcher
 }
 
 var watchHubs sync.Map
 
-func watchHubFor(instanceID string) *watchHub {
-	v, _ := watchHubs.LoadOrStore(strings.TrimSpace(instanceID), &watchHub{})
+func watchHubFor(key string) *watchHub {
+	v, _ := watchHubs.LoadOrStore(strings.TrimSpace(key), &watchHub{})
 	return v.(*watchHub)
 }
 
@@ -52,17 +53,30 @@ func (h *watchHub) finish(id string) {
 	}
 }
 
+// bind remembers where this hub runs, so a stop can forget the stored pid even
+// when the caller only knows the watch id.
+func (h *watchHub) bind(p watchPlace) {
+	if p.path == "" {
+		return
+	}
+	h.mu.Lock()
+	if h.place.path == "" {
+		h.place = p
+	}
+	h.mu.Unlock()
+}
+
 func (h *watchHub) stop(id string) {
 	h.mu.Lock()
 	cmd := h.cmds[id]
 	watcher := h.files[id]
-	inst := h.instance
+	place := h.place
 	delete(h.cmds, id)
 	delete(h.files, id)
 	h.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
 		killProcessGroup(cmd.Process.Pid)
-		forgetWatchPID(inst, id)
+		forgetWatchPID(place, id)
 	}
 	if watcher != nil {
 		_ = watcher.Close()
@@ -88,25 +102,50 @@ func (h *watchHub) stopAll() {
 	}
 }
 
+// stopPlaceWatches ends every watch of one place and kills its processes.
+func stopPlaceWatches(p watchPlace) {
+	if p.key == "" {
+		return
+	}
+	if v, ok := watchHubs.LoadAndDelete(p.key); ok {
+		v.(*watchHub).stopAll()
+	}
+	killStoredWatchPIDs(p)
+}
+
 func stopInstanceWatches(instanceID string) {
 	instanceID = strings.TrimSpace(instanceID)
 	if instanceID == "" {
 		return
 	}
-	if v, ok := watchHubs.LoadAndDelete(instanceID); ok {
-		v.(*watchHub).stopAll()
+	stopPlaceWatches(watchPlace{key: instanceID, path: agentInstanceWatchesPath(instanceID), instance: instanceID})
+}
+
+// stopThreadWatches ends every watch of one workspace chat.
+func stopThreadWatches(workspaceID, threadID string) {
+	if strings.TrimSpace(workspaceID) == "" || strings.TrimSpace(threadID) == "" {
+		return
 	}
-	killStoredWatchPIDs(instanceID)
+	stopPlaceWatches(threadWatchPlace(workspaceID, threadID))
 }
 
 var watchPIDMu sync.Mutex
 
-func watchPIDPath(instanceID string) string {
-	return filepath.Join(agentInstanceDir(instanceID), "watch-pids.json")
+// watchPIDPath sits beside the watches of one place, so a thread keeps its own
+// process list next to its thread directory.
+func watchPIDPath(place watchPlace) string {
+	if place.path == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(place.path), "watch-pids.json")
 }
 
-func readWatchPIDs(instanceID string) map[string]int {
-	b, err := os.ReadFile(watchPIDPath(instanceID))
+func readWatchPIDs(place watchPlace) map[string]int {
+	path := watchPIDPath(place)
+	if path == "" {
+		return map[string]int{}
+	}
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return map[string]int{}
 	}
@@ -117,8 +156,11 @@ func readWatchPIDs(instanceID string) map[string]int {
 	return m
 }
 
-func writeWatchPIDs(instanceID string, m map[string]int) {
-	path := watchPIDPath(instanceID)
+func writeWatchPIDs(place watchPlace, m map[string]int) {
+	path := watchPIDPath(place)
+	if path == "" {
+		return
+	}
 	if len(m) == 0 {
 		_ = os.Remove(path)
 		return
@@ -135,38 +177,37 @@ func writeWatchPIDs(instanceID string, m map[string]int) {
 	_ = os.Rename(tmp, path)
 }
 
-func rememberWatchPID(instanceID, watchID string, pid int) {
-	instanceID = strings.TrimSpace(instanceID)
+func rememberWatchPID(place watchPlace, watchID string, pid int) {
 	watchID = strings.TrimSpace(watchID)
-	if instanceID == "" || watchID == "" || pid <= 0 {
+	if watchPIDPath(place) == "" || watchID == "" || pid <= 0 {
 		return
 	}
 	watchPIDMu.Lock()
 	defer watchPIDMu.Unlock()
-	m := readWatchPIDs(instanceID)
+	m := readWatchPIDs(place)
 	m[watchID] = pid
-	writeWatchPIDs(instanceID, m)
+	writeWatchPIDs(place, m)
 }
 
-func forgetWatchPID(instanceID, watchID string) {
-	instanceID = strings.TrimSpace(instanceID)
+func forgetWatchPID(place watchPlace, watchID string) {
 	watchID = strings.TrimSpace(watchID)
-	if instanceID == "" || watchID == "" {
+	if watchPIDPath(place) == "" || watchID == "" {
 		return
 	}
 	watchPIDMu.Lock()
 	defer watchPIDMu.Unlock()
-	m := readWatchPIDs(instanceID)
+	m := readWatchPIDs(place)
 	if _, ok := m[watchID]; !ok {
 		return
 	}
 	delete(m, watchID)
-	writeWatchPIDs(instanceID, m)
+	writeWatchPIDs(place, m)
 }
 
-func killStoredWatchPIDs(instanceID string) {
+func killStoredWatchPIDs(place watchPlace) {
 	watchPIDMu.Lock()
-	m := readWatchPIDs(instanceID)
+	m := readWatchPIDs(place)
+	writeWatchPIDs(place, nil)
 	watchPIDMu.Unlock()
 	for _, pid := range m {
 		if pid > 0 {
@@ -182,18 +223,23 @@ func reapStaleWatches() {
 	if isWorkerRole() {
 		return
 	}
-	all, err := listAgentInstances()
-	if err != nil {
-		return
-	}
-	for _, m := range all {
-		if len(readWatchPIDs(m.ID)) == 0 {
-			continue
+	var places []watchPlace
+	if all, err := listAgentInstances(); err == nil {
+		for _, m := range all {
+			places = append(places, watchPlace{key: m.ID, path: agentInstanceWatchesPath(m.ID), instance: m.ID})
 		}
-		killStoredWatchPIDs(m.ID)
-		watchPIDMu.Lock()
-		writeWatchPIDs(m.ID, nil)
-		watchPIDMu.Unlock()
+	}
+	if all, err := listWorkspaces(); err == nil {
+		for _, ws := range all {
+			for _, th := range threadsWithWatches(ws.ID) {
+				places = append(places, threadWatchPlace(ws.ID, th))
+			}
+		}
+	}
+	for _, p := range places {
+		if len(readWatchPIDs(p)) > 0 {
+			killStoredWatchPIDs(p)
+		}
 	}
 }
 
@@ -214,6 +260,7 @@ func (a *Agent) ensureLiveWatchesAt(p watchPlace) {
 		return
 	}
 	hub := watchHubFor(p.key)
+	hub.bind(p)
 	live := map[string]bool{}
 	for _, w := range list {
 		if w.Exited != "" {
@@ -271,6 +318,7 @@ func (h *watchHub) ensureFile(a *Agent, p watchPlace, w AgentWatch) {
 		return
 	}
 	h.files[w.ID] = watcher
+	h.place = p
 	h.mu.Unlock()
 	go func() {
 		for {
@@ -317,11 +365,9 @@ func (h *watchHub) ensureCommand(a *Agent, p watchPlace, w AgentWatch) {
 		return
 	}
 	h.cmds[w.ID] = cmd
-	if p.instance != "" {
-		h.instance = p.instance
-	}
-	rememberWatchPID(p.instance, w.ID, cmd.Process.Pid)
+	h.place = p
 	h.mu.Unlock()
+	rememberWatchPID(p, w.ID, cmd.Process.Pid)
 	go func() {
 		readWatchLines(h, a, p, w.ID, stdout)
 		_ = cmd.Wait()
@@ -334,7 +380,7 @@ func (h *watchHub) ensureCommand(a *Agent, p watchPlace, w AgentWatch) {
 		if !still {
 			return
 		}
-		forgetWatchPID(p.instance, w.ID)
+		forgetWatchPID(p, w.ID)
 		note := "command ended"
 		_ = saveWatchProgress(p.path, w.ID, "", false, note)
 		if !p.held() {
