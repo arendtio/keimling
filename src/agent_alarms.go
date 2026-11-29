@@ -256,12 +256,13 @@ func dueWatches(path string, now time.Time) ([]AgentWatch, error) {
 	}
 	var due []AgentAlarm
 	remain := make([]AgentAlarm, 0, len(list))
+	changed := false
 	for _, a := range list {
 		if !watchIsTime(a) || a.FireAt.After(now) {
 			remain = append(remain, a)
 			continue
 		}
-		due = append(due, a)
+		expired := now.Sub(a.FireAt) > missedWakeMaxAge
 		every := a.Every
 		if every <= 0 && a.EveryRaw != "" {
 			every, _ = time.ParseDuration(a.EveryRaw)
@@ -271,9 +272,20 @@ func dueWatches(path string, now time.Time) ([]AgentWatch, error) {
 			next.FireAt = now.Add(every).UTC()
 			next.Every = every
 			remain = append(remain, next)
+			changed = true
+			if !expired {
+				due = append(due, a)
+			}
+			continue
+		}
+		// A one-shot wake older than missedWakeMaxAge is dropped like a thread
+		// watch, instead of starting a run for work that is long past.
+		changed = true
+		if !expired {
+			due = append(due, a)
 		}
 	}
-	if len(due) > 0 {
+	if changed {
 		if err := writeWatches(path, remain); err != nil {
 			return nil, err
 		}
@@ -283,6 +295,20 @@ func dueWatches(path string, now time.Time) ([]AgentWatch, error) {
 
 func watchIsTime(w AgentWatch) bool {
 	return w.Kind == "" || w.Kind == "time"
+}
+
+// threadWakeDue reports a due time watch of one thread without touching it.
+func threadWakeDue(workspaceID, threadID string, now time.Time) bool {
+	list, err := readWatches(threadWatchesPath(workspaceID, threadID))
+	if err != nil {
+		return false
+	}
+	for _, w := range list {
+		if watchIsTime(w) && !w.FireAt.After(now) {
+			return true
+		}
+	}
+	return false
 }
 
 // missedWakeMaxAge bounds a startup replay: a wake older than this is dropped

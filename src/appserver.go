@@ -84,8 +84,18 @@ type appServer struct {
 // pendingPeer is one peer message that arrived during a run of the attached
 // thread and has not reached a run yet.
 type pendingPeer struct {
-	name string
-	text string
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// workerPending survives a restart: the questions a run asked and the peer
+// messages no run has seen. The journal holds neither.
+type workerPending struct {
+	Approvals map[string]map[string]any `json:"approvals,omitempty"`
+	Peers     []pendingPeer             `json:"peers,omitempty"`
+	// PeerWoken keeps the agent-to-agent brake: one peer wake until the human
+	// writes again.
+	PeerWoken bool `json:"peer_woken,omitempty"`
 }
 
 func newAppServer(opts appServerOpts) *appServer {
@@ -162,6 +172,9 @@ func newAppServer(opts appServerOpts) *appServer {
 		if s.agent.ApprovalCh == nil {
 			s.agent.ApprovalCh = make(chan bool, 1)
 		}
+		// A restart drops the run, not the question it was waiting on or the
+		// peer messages no run has seen yet.
+		s.restorePending()
 		if strings.TrimSpace(s.agent.Cfg.AgentInstanceID) != "" {
 			go s.agentWakeLoop()
 		} else if strings.TrimSpace(s.agent.Cfg.WorkspaceID) != "" {
@@ -3611,7 +3624,8 @@ func (s *appServer) queuePendingPeer(name, text string) {
 		return
 	}
 	s.mu.Lock()
-	s.peerPending = append(s.peerPending, pendingPeer{name: name, text: text})
+	s.peerPending = append(s.peerPending, pendingPeer{Name: name, Text: text})
+	s.savePendingLocked()
 	s.mu.Unlock()
 }
 
@@ -3619,7 +3633,7 @@ func (s *appServer) queuePendingPeer(name, text string) {
 func peerWakeText(peers []pendingPeer) string {
 	lines := make([]string, 0, len(peers))
 	for _, p := range peers {
-		lines = append(lines, formatPeerUserText(p.name, p.text))
+		lines = append(lines, formatPeerUserText(p.Name, p.Text))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -3640,6 +3654,7 @@ func (s *appServer) pumpPeerWakes() bool {
 	s.mu.Lock()
 	peers := s.peerPending
 	s.peerPending = nil
+	s.savePendingLocked()
 	s.mu.Unlock()
 	if len(peers) == 0 {
 		return false
@@ -3651,6 +3666,7 @@ func (s *appServer) pumpPeerWakes() bool {
 	// messages for the next idle moment after a human turn.
 	s.mu.Lock()
 	s.peerPending = append(peers, s.peerPending...)
+	s.savePendingLocked()
 	s.mu.Unlock()
 	return false
 }
@@ -3668,6 +3684,7 @@ func (s *appServer) wakeAttachedThread(text, ws, threadID string) bool {
 		return false
 	}
 	s.peerWoken = true
+	s.savePendingLocked()
 	wake := s.startPeerRun
 	s.mu.Unlock()
 	if wake == nil {
@@ -3680,6 +3697,7 @@ func (s *appServer) wakeAttachedThread(text, ws, threadID string) bool {
 	// the next peer message to wake the thread again instead of swallowing it.
 	s.mu.Lock()
 	s.peerWoken = false
+	s.savePendingLocked()
 	s.mu.Unlock()
 	fmt.Fprintf(os.Stderr, "keimling: peer message for thread %s stored, no run started\n", threadID)
 	return false
@@ -3690,6 +3708,7 @@ func (s *appServer) wakeAttachedThread(text, ws, threadID string) bool {
 func (s *appServer) noteUserTurn() {
 	s.mu.Lock()
 	s.peerWoken = false
+	s.savePendingLocked()
 	s.mu.Unlock()
 }
 
@@ -4206,15 +4225,22 @@ func (s *appServer) handleApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target, threadID := s.approvalTarget(strings.TrimSpace(body.ThreadID))
-	if target == nil || target.ApprovalCh == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
-		return
-	}
 	s.mu.Lock()
 	stopping := s.stopRequested
 	s.mu.Unlock()
 	if stopping {
 		http.Error(w, "no pending approval", http.StatusConflict)
+		return
+	}
+	// A question restored after a restart has no run waiting for it. Sending
+	// its answer into ApprovalCh would auto-approve the next run.
+	if s.dropInterruptedApproval(strings.TrimSpace(body.ThreadID)) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "interrupted": true})
+		return
+	}
+	if target == nil || target.ApprovalCh == nil {
+		http.Error(w, "no agent", http.StatusServiceUnavailable)
 		return
 	}
 	select {
@@ -4225,6 +4251,24 @@ func (s *appServer) handleApprove(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "no pending approval", http.StatusConflict)
 	}
+}
+
+// dropInterruptedApproval clears a question whose run a restart ended. It
+// reports whether such a question was there.
+func (s *appServer) dropInterruptedApproval(threadID string) bool {
+	threadID = strings.TrimSpace(threadID)
+	s.mu.Lock()
+	if threadID == "" {
+		threadID = "main"
+	}
+	p := s.approvals[threadID]
+	interrupted, _ := p["interrupted"].(bool)
+	s.mu.Unlock()
+	if !interrupted {
+		return false
+	}
+	s.clearApproval(threadID)
+	return true
 }
 
 // approvalTarget is the agent whose ApprovalCh should receive a decision.
@@ -4275,10 +4319,12 @@ func (s *appServer) noteApproval(threadID string, payload map[string]any) {
 	}
 	if payload == nil {
 		delete(s.approvals, threadID)
+		s.savePendingLocked()
 		return
 	}
 	if clear, _ := payload["clear"].(bool); clear {
 		delete(s.approvals, threadID)
+		s.savePendingLocked()
 		return
 	}
 	cp := map[string]any{}
@@ -4292,6 +4338,7 @@ func (s *appServer) noteApproval(threadID string, payload map[string]any) {
 		}
 	}
 	s.approvals[threadID] = cp
+	s.savePendingLocked()
 }
 
 func (s *appServer) clearApproval(threadID string) {
@@ -4305,6 +4352,89 @@ func (s *appServer) clearApproval(threadID string) {
 	if run := s.runs[threadID]; run != nil {
 		run.approval = nil
 	}
+	s.savePendingLocked()
+}
+
+// pendingPath is where one worker keeps what a restart must not forget.
+func (s *appServer) pendingPath() string {
+	if s == nil || s.agent == nil {
+		return ""
+	}
+	if id := strings.TrimSpace(s.agent.Cfg.AgentInstanceID); id != "" {
+		return filepath.Join(agentInstanceDir(id), "pending.json")
+	}
+	if id := strings.TrimSpace(s.agent.Cfg.WorkspaceID); id != "" {
+		return filepath.Join(workspaceDir(id), "pending.json")
+	}
+	return ""
+}
+
+// savePendingLocked writes the questions and peer messages that no journal
+// holds. Callers hold s.mu.
+func (s *appServer) savePendingLocked() {
+	path := s.pendingPath()
+	if path == "" {
+		return
+	}
+	st := workerPending{Peers: s.peerPending, PeerWoken: s.peerWoken}
+	if len(s.approvals) > 0 {
+		st.Approvals = s.approvals
+	}
+	if len(st.Approvals) == 0 && len(st.Peers) == 0 && !st.PeerWoken {
+		_ = os.Remove(path)
+		return
+	}
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, append(b, '\n'), 0o600) != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
+}
+
+// restorePending loads what the previous process asked and could not finish.
+// It reports whether an interrupted question was found.
+func (s *appServer) restorePending() bool {
+	path := s.pendingPath()
+	if path == "" {
+		return false
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var st workerPending
+	if json.Unmarshal(b, &st) != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(st.Peers) > 0 {
+		s.peerPending = st.Peers
+	}
+	s.peerWoken = st.PeerWoken
+	if len(st.Approvals) == 0 {
+		return false
+	}
+	if s.approvals == nil {
+		s.approvals = map[string]map[string]any{}
+	}
+	for tid, p := range st.Approvals {
+		if p == nil {
+			continue
+		}
+		// The run that asked is gone. The call it waited for is not replayed,
+		// so the question stays only as a notice until the user answers it.
+		p["interrupted"] = true
+		s.approvals[tid] = p
+	}
+	return true
 }
 
 func (s *appServer) approvalList() []map[string]any {

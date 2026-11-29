@@ -693,8 +693,86 @@ func (h *Host) wakeQueuedAgentsLoop(stop <-chan struct{}) {
 			return
 		case <-ticker.C:
 			h.wakeQueuedAgentsOnce()
+			h.wakeDueThreadWatchesOnce()
 		}
 	}
+}
+
+// wakeDueThreadWatchesOnce starts the worker of a workspace whose thread holds
+// a due watch. Without it a thread watch fires only after somebody opens that
+// chat again.
+func (h *Host) wakeDueThreadWatchesOnce() {
+	now := time.Now()
+	all, err := listWorkspaces()
+	if err != nil {
+		return
+	}
+	var ids []string
+	h.mu.Lock()
+	if h.waking == nil {
+		h.waking = map[string]bool{}
+	}
+	for _, ws := range all {
+		key := workspaceWorkerKey(ws.ID)
+		if h.waking[key] {
+			continue
+		}
+		due := false
+		for _, th := range threadsWithWatches(ws.ID) {
+			if threadWakeDue(ws.ID, th, now) || threadQueueHasItems(ws.ID, th) {
+				due = true
+				break
+			}
+		}
+		if !due {
+			continue
+		}
+		h.waking[key] = true
+		ids = append(ids, ws.ID)
+	}
+	h.mu.Unlock()
+	for _, id := range ids {
+		go func(id string) {
+			defer func() {
+				h.mu.Lock()
+				delete(h.waking, workspaceWorkerKey(id))
+				h.mu.Unlock()
+			}()
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			_, _ = h.EnsureWorker(ctx, id)
+		}(id)
+	}
+}
+
+// threadsWithWatches lists the thread ids of one workspace that still hold a
+// watch or a queued wake. Reading the directory is cheaper than an agent for
+// every thread.
+func threadsWithWatches(workspaceID string) []string {
+	entries, err := os.ReadDir(workspaceThreadsDir(workspaceID))
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, e := range entries {
+		if !e.IsDir() || !isWorkspaceThreadID(e.Name()) {
+			continue
+		}
+		if _, err := os.Stat(threadWatchesPath(workspaceID, e.Name())); err == nil {
+			ids = append(ids, e.Name())
+			continue
+		}
+		if threadQueueHasItems(workspaceID, e.Name()) {
+			ids = append(ids, e.Name())
+		}
+	}
+	return ids
+}
+
+// threadQueueHasItems reports a queued wake a restart left behind.
+func threadQueueHasItems(workspaceID, threadID string) bool {
+	st, err := os.Stat(threadQueuePath(workspaceID, threadID))
+	return err == nil && st.Size() > 0
 }
 
 func (h *Host) wakeQueuedAgentsOnce() {

@@ -125,6 +125,9 @@ func (h *Host) workerApprovals(ctx context.Context, w *hostWorker) []approvalIte
 		if item.Tool == "" {
 			item.Tool = "tool"
 		}
+		if interrupted, _ := p["interrupted"].(bool); interrupted && item.Reason == "" {
+			item.Reason = "the run was interrupted by a restart"
+		}
 		out = append(out, item)
 	}
 	return out

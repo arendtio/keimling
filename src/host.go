@@ -82,6 +82,9 @@ func newHost(secret, configPath string) (*Host, error) {
 		}
 		secret = s
 	}
+	// Watch processes of the previous run are nobody's child now. Kill them
+	// before a resumed watch starts a second copy of the same command.
+	reapStaleWatches()
 	return &Host{
 		secret:  secret,
 		config:  configPath,

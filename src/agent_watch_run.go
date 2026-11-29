@@ -175,6 +175,28 @@ func killStoredWatchPIDs(instanceID string) {
 	}
 }
 
+// reapStaleWatches kills the watch processes a previous process left behind.
+// Nothing else owns those process groups after a restart, and ensureCommand
+// would otherwise start a second copy of every command watch.
+func reapStaleWatches() {
+	if isWorkerRole() {
+		return
+	}
+	all, err := listAgentInstances()
+	if err != nil {
+		return
+	}
+	for _, m := range all {
+		if len(readWatchPIDs(m.ID)) == 0 {
+			continue
+		}
+		killStoredWatchPIDs(m.ID)
+		watchPIDMu.Lock()
+		writeWatchPIDs(m.ID, nil)
+		watchPIDMu.Unlock()
+	}
+}
+
 func (a *Agent) ensureLiveWatches() {
 	p, ok := a.watchPlace()
 	if !ok {
