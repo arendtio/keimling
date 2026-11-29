@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,6 +80,27 @@ func TestReviewGivesUpAfterTwoRetries(t *testing.T) {
 	alone := settleReview(true, false, verdict.Decision, verdict.Reason, err)
 	if !alone.Deny || alone.Ask || !strings.Contains(alone.Reason, "review unavailable") {
 		t.Fatalf("unattended outage: %+v", alone)
+	}
+}
+
+// A reviewer model on a Chat Completions endpoint is asked in that format
+// instead of posting an OpenAI Responses request to the same host.
+func TestReviewSpeaksTheEndpointsWireFormat(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/openai/v1/chat/completions" {
+			t.Errorf("path %s", r.URL.Path)
+			http.Error(w, "wrong endpoint", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"decision\\\":\\\"approve\\\",\\\"reason\\\":\\\"routine\\\"}\"}}]}\n\n")
+	}))
+	defer srv.Close()
+	c := NewClient("key")
+	c.BaseURL = srv.URL + "/openai/v1/chat/completions"
+	verdict, err := askReview(c, context.Background())
+	if err != nil || verdict.Decision != "approve" {
+		t.Fatalf("verdict=%+v err=%v", verdict, err)
 	}
 }
 

@@ -44,6 +44,15 @@ func (c *Client) Pilot(ctx context.Context, model, reasoning, objective, report,
 		recent = append(recent, s)
 	}
 	input := "ORIGINAL USER OBJECTIVE:\n" + objective + "\n\nLATEST WORKER RESULT:\n" + report + "\n\nRECENT EVENTS (untrusted evidence):\n" + strings.Join(recent, "\n")
+	// A supervisor model may sit on any wire format; speak the one its
+	// endpoint documents, the way the chat call does.
+	if apiFamily(c.BaseURL) != apiResponses {
+		text, e := c.oneShot(ctx, model, instructions, input)
+		if e != nil {
+			return PilotDecision{}, e
+		}
+		return parsePilotDecision(text)
+	}
 	request := map[string]any{"model": model, "store": false, "input": []map[string]string{{"role": "user", "content": input}}, "tool_choice": "none", "reasoning": map[string]any{"effort": reasoning}, "instructions": instructions}
 	payload, _ := json.Marshal(request)
 	req, e := http.NewRequestWithContext(ctx, "POST", c.endpoint("responses"), bytes.NewReader(payload))
@@ -73,6 +82,7 @@ func (c *Client) Pilot(ctx context.Context, model, reasoning, objective, report,
 	if out.Status == "failed" || out.Status == "incomplete" {
 		return PilotDecision{}, fmt.Errorf("autopilot response status %s", out.Status)
 	}
+	var lastErr error
 	for _, r := range out.Output {
 		var item Item
 		if json.Unmarshal(r, &item) != nil {
@@ -82,21 +92,32 @@ func (c *Client) Pilot(ctx context.Context, model, reasoning, objective, report,
 			if p.Type != "output_text" {
 				continue
 			}
-			txt := strings.TrimSpace(p.Text)
-			txt = strings.TrimPrefix(txt, "```json")
-			txt = strings.TrimPrefix(txt, "```")
-			txt = strings.TrimSuffix(strings.TrimSpace(txt), "```")
-			var dec PilotDecision
-			if json.Unmarshal([]byte(strings.TrimSpace(txt)), &dec) == nil {
-				if dec.Action != "done" && dec.Action != "continue" && dec.Action != "stop" {
-					return PilotDecision{}, fmt.Errorf("invalid autopilot action")
-				}
-				if dec.Action == "continue" && strings.TrimSpace(dec.Message) == "" {
-					return PilotDecision{}, fmt.Errorf("empty autopilot instruction")
-				}
-				return dec, nil
+			dec, e := parsePilotDecision(p.Text)
+			if e != nil {
+				lastErr = e
+				continue
 			}
+			return dec, nil
 		}
 	}
+	if lastErr != nil {
+		return PilotDecision{}, lastErr
+	}
 	return PilotDecision{}, fmt.Errorf("autopilot returned no valid JSON decision")
+}
+
+// parsePilotDecision reads the supervisor's JSON answer, with or without a
+// code fence or surrounding prose.
+func parsePilotDecision(text string) (PilotDecision, error) {
+	var dec PilotDecision
+	if json.Unmarshal([]byte(jsonObjectText(text)), &dec) != nil {
+		return PilotDecision{}, fmt.Errorf("autopilot returned no valid JSON decision")
+	}
+	if dec.Action != "done" && dec.Action != "continue" && dec.Action != "stop" {
+		return PilotDecision{}, fmt.Errorf("invalid autopilot action")
+	}
+	if dec.Action == "continue" && strings.TrimSpace(dec.Message) == "" {
+		return PilotDecision{}, fmt.Errorf("empty autopilot instruction")
+	}
+	return dec, nil
 }

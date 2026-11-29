@@ -724,6 +724,19 @@ func (c *Client) reviewJSONDecision(ctx context.Context, model, instructions, us
 	if strings.TrimSpace(model) == "" {
 		model = "gpt-5"
 	}
+	// A reviewer model may sit on any wire format; speak the one its endpoint
+	// documents, the way the chat call does.
+	if family := apiFamily(c.BaseURL); family != apiResponses {
+		text, err := c.oneShot(ctx, model, instructions, userContent)
+		if err != nil {
+			return Verdict{}, err
+		}
+		var v Verdict
+		if json.Unmarshal([]byte(jsonObjectText(text)), &v) == nil && (v.Decision == "approve" || v.Decision == "ask") {
+			return v, nil
+		}
+		return Verdict{}, fmt.Errorf("invalid reviewer response")
+	}
 	payload := map[string]any{
 		"model": model, "store": false, "instructions": instructions,
 		"input": []map[string]any{{"role": "user", "content": userContent}},

@@ -17,7 +17,7 @@ func watchToolDefs() []map[string]any {
 			"arguments": map[string]any{"type": "string", "description": "JSON object for that tool, as text"},
 			"keep":      map[string]any{"type": "boolean", "description": "Deliver this step's result when the watch fires. Without keep the last step is delivered."},
 		},
-		"required":             []string{"name", "arguments"},
+		"required":             []string{"name", "arguments", "keep"},
 		"additionalProperties": false,
 	}
 	return []map[string]any{

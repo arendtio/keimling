@@ -44,9 +44,21 @@ func checkStrictSchema(path string, schema any, out *[]string) {
 	}
 }
 
+// everyToolDefinition is the widest tool list a run can be offered: the base
+// definitions plus every extra batch. A schema bug in an extra batch reaches
+// the provider exactly like one in the base list, so the guard must see them.
+func everyToolDefinition() []map[string]any {
+	extra := append([]map[string]any{}, threadAgentTools()...)
+	extra = append(extra, watchToolDefs()...)
+	extra = append(extra, (&Agent{}).credentialToolDefs()...)
+	extra = append(extra, escalationToolDefs()...)
+	extra = append(extra, findToolsDef())
+	return definitions(true, extra)
+}
+
 func TestToolDefinitionsAreStrictComplete(t *testing.T) {
 	var all []string
-	for _, tool := range definitions(true) {
+	for _, tool := range everyToolDefinition() {
 		name, _ := tool["name"].(string)
 		if strict, ok := tool["strict"].(bool); !ok || !strict {
 			all = append(all, name+" is not strict")
@@ -64,7 +76,7 @@ func TestToolDefinitionsAreStrictComplete(t *testing.T) {
 // A strict JSON schema carries `required` as an array. Encoding a nil slice
 // writes null, which a proxy rejects even for a tool without parameters.
 func TestToolSchemasMarshalRequiredAsArray(t *testing.T) {
-	for _, tool := range definitions(true) {
+	for _, tool := range everyToolDefinition() {
 		name, _ := tool["name"].(string)
 		b, err := json.Marshal(tool)
 		if err != nil {

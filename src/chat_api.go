@@ -457,6 +457,23 @@ func mustRaw(v any) json.RawMessage {
 	return b
 }
 
+// emptyStreamAnswer reports a provider stream that closed before any delta.
+// No text and no tool call reached the caller, so the same request may be sent
+// once more.
+func emptyStreamAnswer(err error) bool {
+	return err != nil && strings.HasSuffix(err.Error(), "stream ended without content")
+}
+
+// jsonObjectText cuts a model answer down to the JSON object it contains, so a
+// chat model that wraps its answer in prose or a code fence still parses.
+func jsonObjectText(s string) string {
+	s = strings.TrimSpace(s)
+	if i, j := strings.Index(s, "{"), strings.LastIndex(s, "}"); i >= 0 && j > i {
+		return s[i : j+1]
+	}
+	return s
+}
+
 func chatStatusError(family string, status int, data []byte) error {
 	return fmt.Errorf("%s API HTTP %d: %s", family, status, truncate(string(data), 1000))
 }

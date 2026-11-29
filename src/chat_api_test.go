@@ -219,6 +219,31 @@ func sseServer(t *testing.T, wantPath string, events []string) *httptest.Server 
 	return srv
 }
 
+// A stream that closes before any delta is asked once more; the user never saw
+// text, so the request is safe to repeat.
+func TestChatCompletionsEmptyStreamIsRetriedOnce(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "text/event-stream")
+		if calls == 1 {
+			_, _ = io.WriteString(w, "data: {\"choices\":[]}\n\n")
+			return
+		}
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n")
+	}))
+	defer srv.Close()
+	c := NewClient("key")
+	c.BaseURL = srv.URL + "/openai/v1/chat/completions"
+	resp, err := c.Respond(context.Background(), "glm-5.3", "", testHistory(), false, "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || responseText(resp) != "ok" {
+		t.Fatalf("calls=%d text=%q", calls, responseText(resp))
+	}
+}
+
 func TestRespondChatCompletionsStream(t *testing.T) {
 	var body []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
