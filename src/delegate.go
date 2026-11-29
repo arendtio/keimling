@@ -81,7 +81,7 @@ func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, err
 		if err != nil {
 			return "", err
 		}
-		return a.Client.Delegate(ctx, model, effort, args, nil)
+		return a.sideClient(model).Delegate(ctx, model, effort, args, nil)
 	}
 	img, err := readDelegateImage(args.Image)
 	if err != nil {
@@ -298,6 +298,20 @@ func (c *Client) Delegate(ctx context.Context, model, effort string, a DelegateA
 				"image_url": "data:" + img.MIME + ";base64," + base64.StdEncoding.EncodeToString(img.Data),
 			},
 		}
+	}
+	// A delegate model may sit on any wire format; speak the one its endpoint
+	// documents, the way the chat call does.
+	if family := apiFamily(c.BaseURL); family != apiResponses {
+		history := []json.RawMessage{mustRaw(map[string]any{"type": "message", "role": "user", "content": content})}
+		resp, callErr := c.respondFamily(ctx, model, instructions, history, nil)
+		if callErr != nil {
+			return "", callErr
+		}
+		answer := responseText(resp)
+		if answer == "" {
+			return "", errors.New("delegate returned empty answer")
+		}
+		return truncate(answer, 12000), nil
 	}
 	payload := map[string]any{
 		"model": model, "store": false,

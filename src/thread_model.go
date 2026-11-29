@@ -459,6 +459,9 @@ func (a *Agent) chatSessionID() string {
 // modelClient copies the process client and points it at the endpoint of the
 // named model, so a model reaches the URL it was saved with whatever role it
 // plays. The copy keeps the spend hook; counters stay with the original.
+// Every role that names a model — chat, review, autopilot, compaction, filter,
+// delegate, skill review — goes through here, so no call can post to the wrong
+// provider by using the process client directly.
 func (a *Agent) modelClient(modelID string) *Client {
 	if a == nil || a.Client == nil {
 		return nil
@@ -482,6 +485,18 @@ func (a *Agent) modelClient(modelID string) *Client {
 		c.APIKey = k
 	}
 	return &c
+}
+
+// sideClient is the client for one side-task model: modelClient with the
+// process client as the fallback, so a caller never sends on nothing.
+func (a *Agent) sideClient(modelID string) *Client {
+	if c := a.modelClient(modelID); c != nil {
+		return c
+	}
+	if a == nil {
+		return nil
+	}
+	return a.Client
 }
 
 // withChatEndpoint applies the chat provider only for fn.

@@ -235,26 +235,11 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 	// Other wire formats speak their own protocol; the configured base URL
 	// picks one, so a provider profile only needs the URL its vendor documents.
 	if family := apiFamily(c.BaseURL); family != apiResponses {
-		call := func() (Response, error) {
-			switch family {
-			case apiChatCompletions:
-				return c.respondChatCompletions(ctx, model, instructions, history, tools)
-			case apiMessages:
-				return c.respondMessages(ctx, model, instructions, history, tools)
-			}
-			return c.respondGemini(ctx, model, instructions, history, tools)
-		}
-		out, callErr := call()
-		// A family stream that ends before any delta is a provider hiccup. No
-		// text reached the user, so the same request may be sent once more.
-		if emptyStreamAnswer(callErr) {
-			fmt.Printf("\nAPI: %s stream ended without content; retrying once\n", family)
-			out, callErr = call()
-		}
+		resp, callErr := c.respondFamily(ctx, model, instructions, history, tools)
 		if callErr == nil {
 			c.LastMainUsage.EstimatedBefore = estimatedBefore
 		}
-		return out, callErr
+		return resp, callErr
 	}
 	reqBody := map[string]any{
 		"model": model, "store": false, "stream": true, "input": input, "tools": tools, "parallel_tool_calls": true, "include": []string{"reasoning.encrypted_content"},

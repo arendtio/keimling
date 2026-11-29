@@ -223,6 +223,23 @@ Return ONLY JSON matching the schema.`
 		"required":             []string{"summary", "risk_level", "concerns", "dependencies", "ok_to_install"},
 		"additionalProperties": false,
 	}
+	// A review model may sit on any wire format; speak the one its endpoint
+	// documents, the way the chat call does.
+	if apiFamily(client.BaseURL) != apiResponses {
+		raw, err := json.Marshal(schema)
+		if err != nil {
+			return nil, err
+		}
+		text, err := client.oneShot(ctx, model, instructions+"\nReturn ONLY JSON matching this schema:\n"+string(raw), b.String())
+		if err != nil {
+			return nil, err
+		}
+		var review SkillReview
+		if err := json.Unmarshal([]byte(jsonObjectText(text)), &review); err != nil {
+			return nil, fmt.Errorf("invalid review JSON: %w", err)
+		}
+		return finishSkillReview(p, review), nil
+	}
 	payload := map[string]any{
 		"model": model, "store": false, "instructions": instructions,
 		"input": []map[string]any{{"role": "user", "content": b.String()}},
@@ -270,11 +287,17 @@ Return ONLY JSON matching the schema.`
 	if err := json.Unmarshal([]byte(text), &review); err != nil {
 		return nil, fmt.Errorf("invalid review JSON: %w", err)
 	}
+	return finishSkillReview(p, review), nil
+}
+
+// finishSkillReview clamps the risk level a model may invent and remembers the
+// review on the preview.
+func finishSkillReview(p *SkillPreview, review SkillReview) *SkillReview {
 	switch review.RiskLevel {
 	case "low", "medium", "high", "unknown":
 	default:
 		review.RiskLevel = "unknown"
 	}
 	p.Review = &review
-	return &review, nil
+	return &review
 }

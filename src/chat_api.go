@@ -24,10 +24,11 @@ const (
 	apiGemini          = "gemini"
 )
 
-// shortcut: side tasks (compaction, filter, transcription) still post Responses
-// requests on the provider base URL, so a side model from another API family
-// needs a provider profile of its own; upgrade by routing them through the
-// same dispatch.
+// A side task names a model, and that model may sit on any wire format. Its
+// caller resolves the client with modelClient and then reaches the family
+// through respondFamily or oneShot, never by posting a Responses request at the
+// process base URL. transcription is the one exception: the vendor's own
+// /audio/transcriptions endpoint, chosen by the voice provider profile.
 func apiFamily(baseURL string) string {
 	u := strings.ToLower(strings.TrimSpace(baseURL))
 	switch {
@@ -420,25 +421,47 @@ func responseText(resp Response) string {
 	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
 
+// respondFamily sends one request in the wire format the endpoint documents,
+// and asks once more when the stream closes before any delta: nothing reached
+// the caller, so the same request is safe to repeat.
+func (c *Client) respondFamily(ctx context.Context, model, instructions string, history []json.RawMessage, tools []map[string]any) (Response, error) {
+	family := apiFamily(c.BaseURL)
+	call := func() (Response, error) {
+		switch family {
+		case apiChatCompletions:
+			return c.respondChatCompletions(ctx, model, instructions, history, tools)
+		case apiMessages:
+			return c.respondMessages(ctx, model, instructions, history, tools)
+		case apiGemini:
+			return c.respondGemini(ctx, model, instructions, history, tools)
+		}
+		return Response{}, fmt.Errorf("unsupported endpoint for this request")
+	}
+	out, err := call()
+	if emptyStreamAnswer(err) {
+		fmt.Printf("\nAPI: %s stream ended without content; retrying once\n", family)
+		out, err = call()
+	}
+	return out, err
+}
+
 // oneShot asks one model one instruction on whichever wire format its endpoint
-// speaks, so side tasks such as compaction and filtering work off the chat path.
-func (c *Client) oneShot(ctx context.Context, model, instructions, source string) (string, error) {
-	content, err := json.Marshal([]map[string]any{{"type": "input_text", "text": source}})
-	if err != nil {
-		return "", err
+// speaks, so side tasks work off the chat path. content is a string, or content
+// parts such as text plus an image.
+// shortcut: a foreign endpoint sees the instruction and content only; no token
+// ceiling, reasoning effort, or strict JSON response format is passed, because
+// the three formats spell those differently; upgrade by giving each format a
+// structured-answer field when a side task needs one.
+func (c *Client) oneShot(ctx context.Context, model, instructions string, content any) (string, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		// The family transports clear the HTTP timeout for long streams, so a
+		// side task needs its own bound.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 4*time.Minute)
+		defer cancel()
 	}
-	history := []json.RawMessage{mustRaw(map[string]any{"type": "message", "role": "user", "content": json.RawMessage(content)})}
-	var resp Response
-	switch apiFamily(c.BaseURL) {
-	case apiChatCompletions:
-		resp, err = c.respondChatCompletions(ctx, model, instructions, history, nil)
-	case apiMessages:
-		resp, err = c.respondMessages(ctx, model, instructions, history, nil)
-	case apiGemini:
-		resp, err = c.respondGemini(ctx, model, instructions, history, nil)
-	default:
-		return "", fmt.Errorf("unsupported endpoint for a one-shot request")
-	}
+	history := []json.RawMessage{mustRaw(map[string]any{"type": "message", "role": "user", "content": content})}
+	resp, err := c.respondFamily(ctx, model, instructions, history, nil)
 	if err != nil {
 		return "", err
 	}

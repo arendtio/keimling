@@ -31,6 +31,7 @@ func (a *Agent) runDelegateSource(ctx context.Context, args DelegateArgs) (strin
 	if err != nil {
 		return "", err
 	}
+	client := a.sideClient(model)
 	material, span, err := a.delegateMaterial(args.Source)
 	if err != nil {
 		return "", err
@@ -57,7 +58,7 @@ func (a *Agent) runDelegateSource(ctx context.Context, args DelegateArgs) (strin
 		call.Image = ""
 		call.Source = ""
 		call.Context = joinDelegateNote(note, parts[0])
-		answer, err := a.Client.Delegate(ctx, model, effort, call, nil)
+		answer, err := client.Delegate(ctx, model, effort, call, nil)
 		if err != nil {
 			return "", err
 		}
@@ -73,7 +74,7 @@ func (a *Agent) runDelegateSource(ctx context.Context, args DelegateArgs) (strin
 			Context: joinDelegateNote(note, part),
 			Profile: args.Profile,
 		}
-		answer, err := a.Client.Delegate(ctx, model, effort, call, nil)
+		answer, err := client.Delegate(ctx, model, effort, call, nil)
 		if err != nil {
 			return "", err
 		}
@@ -92,7 +93,7 @@ func (a *Agent) runDelegateSource(ctx context.Context, args DelegateArgs) (strin
 		Context: "Question:\n" + args.Task + "\n\n" + joined,
 		Profile: args.Profile,
 	}
-	answer, err := a.Client.Delegate(ctx, model, effort, reduce, nil)
+	answer, err := client.Delegate(ctx, model, effort, reduce, nil)
 	if err != nil {
 		return "", err
 	}

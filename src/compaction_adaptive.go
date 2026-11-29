@@ -40,7 +40,7 @@ func (a *Agent) adaptiveCompaction(ctx context.Context, initial string, before i
 		var err error
 		if len(best) > 1400000 {
 			event, _ := json.Marshal(map[string]any{"role": "user", "content": best})
-			candidate, err = compactMaterial(ctx, a.modelClient(a.compactionModel()), a.compactionModel(), []json.RawMessage{event}, prompt)
+			candidate, err = compactMaterial(ctx, a.sideClient(a.compactionModel()), a.compactionModel(), []json.RawMessage{event}, prompt)
 		} else {
 			candidate, err = a.sideAsk(ctx, a.compactionModel(), prompt, best, 8192)
 		}
@@ -83,7 +83,7 @@ func (a *Agent) denserCompaction(ctx context.Context, initial string, _ int, tai
 	var err error
 	if len(best) > 1400000 {
 		event, _ := json.Marshal(map[string]any{"role": "user", "content": best})
-		candidate, err = compactMaterial(ctx, a.modelClient(a.compactionModel()), a.compactionModel(), []json.RawMessage{event}, prompt)
+		candidate, err = compactMaterial(ctx, a.sideClient(a.compactionModel()), a.compactionModel(), []json.RawMessage{event}, prompt)
 	} else {
 		candidate, err = a.sideAsk(ctx, a.compactionModel(), prompt, best, 8192)
 	}

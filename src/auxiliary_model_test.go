@@ -42,6 +42,69 @@ func replyServer(t *testing.T, text string) (*httptest.Server, func() []string) 
 	}
 }
 
+// One provider list, three endpoints. Every role that names a model must reach
+// that model's own endpoint and wire format, not the process client's.
+func TestSideTasksReachTheModelsOwnEndpoint(t *testing.T) {
+	hits := map[string]int{}
+	var mu sync.Mutex
+	count := func(name string) {
+		mu.Lock()
+		hits[name]++
+		mu.Unlock()
+	}
+	responses := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count("responses")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{\"decision\":\"approve\",\"reason\":\"ok\"}"}]}]}`))
+	}))
+	defer responses.Close()
+	chats := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count("chat")
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			t.Errorf("chat path %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"decision\\\":\\\"ask\\\",\\\"reason\\\":\\\"needs a human\\\"}\"}}]}\n\n"))
+	}))
+	defer chats.Close()
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	fc := fileConfig{
+		ModelProviders: []modelProvider{
+			{ID: "p-main", Name: "main", BaseURL: responses.URL, APIKey: "k1", ActiveModelID: "main-model",
+				Models: []providerModel{{ID: "main-model"}}},
+			{ID: "p-go", Name: "go", BaseURL: chats.URL, APIKey: "k2", ActiveModelID: "go-model",
+				Models: []providerModel{{ID: "go-model", BaseURL: chats.URL + "/chat/completions"}}},
+		},
+		ActiveModelProviderID: "p-main",
+	}
+	if err := writeFileConfigForTest(path, fc); err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{
+		Cfg:    Config{ConfigPath: path, Model: "main-model", AuxiliaryModel: "go-model", ThreadID: "t1"},
+		Client: NewClient("k1"),
+	}
+	a.Client.BaseURL = responses.URL
+
+	verdict, err := a.approvalReview(context.Background(), "exec", `{"command":"ls"}`, "/work", "", nil)
+	if err != nil || verdict.Decision != "ask" {
+		t.Fatalf("review verdict=%+v err=%v", verdict, err)
+	}
+	if hits["chat"] != 1 || hits["responses"] != 0 {
+		t.Fatalf("review hit the wrong endpoint: %v", hits)
+	}
+
+	answer, err := a.modelClient("go-model").Delegate(context.Background(), "go-model", "medium", DelegateArgs{Task: "hi"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits["chat"] != 2 || hits["responses"] != 0 {
+		t.Fatalf("delegate hit the wrong endpoint: %v", hits)
+	}
+	_ = answer
+}
+
 func TestAuxiliaryModelPrecedence(t *testing.T) {
 	for _, test := range []struct {
 		name    string

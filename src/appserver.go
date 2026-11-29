@@ -1950,7 +1950,7 @@ func (s *appServer) handleSkillsReview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "preview not found", http.StatusNotFound)
 		return
 	}
-	client := s.agent.Client
+	client := s.agent.sideClient(s.agent.auxiliaryModel(auxReview))
 	if client == nil {
 		http.Error(w, "model client unavailable", http.StatusServiceUnavailable)
 		return

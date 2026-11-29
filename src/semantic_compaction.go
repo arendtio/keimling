@@ -37,7 +37,7 @@ func (a *Agent) compactionModel() string {
 
 // sideAsk asks the named model one instruction at that model's own endpoint.
 func (a *Agent) sideAsk(ctx context.Context, model, instructions, input string, ceiling int) (string, error) {
-	return a.modelClient(model).compactionAsk(ctx, model, instructions, input, ceiling)
+	return a.sideClient(model).compactionAsk(ctx, model, instructions, input, ceiling)
 }
 
 // Dynamic output reserve depends on the input, not a fixed summary token target.

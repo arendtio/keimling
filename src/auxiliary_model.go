@@ -126,20 +126,12 @@ func (a *Agent) noteAuxiliaryFallback(configured, fallback string) {
 // approvalReview is the automatic approval review on the side-task model.
 func (a *Agent) approvalReview(ctx context.Context, tool, args, cwd, purpose string, sus *SoftSuspicion) (Verdict, error) {
 	model := a.auxiliaryModel(auxReview)
-	c := a.modelClient(model)
-	if c == nil {
-		c = a.Client
-	}
-	return c.Review(ctx, model, a.Cfg.ApprovalPolicy, tool, args, cwd, purpose, sus, a.Cfg.ApprovalPolicyReplace)
+	return a.sideClient(model).Review(ctx, model, a.Cfg.ApprovalPolicy, tool, args, cwd, purpose, sus, a.Cfg.ApprovalPolicyReplace)
 }
 
 // pilotReview is one autopilot supervision call on the side-task model.
 // The worker keeps the same instruction and history it always had.
 func (a *Agent) pilotReview(ctx context.Context, message, report string) (PilotDecision, error) {
 	model := a.auxiliaryModel(auxPilot)
-	c := a.modelClient(model)
-	if c == nil {
-		c = a.Client
-	}
-	return c.Pilot(ctx, model, a.Cfg.PilotReasoning, message, report, a.autopilotPrompt(), a.modelInput())
+	return a.sideClient(model).Pilot(ctx, model, a.Cfg.PilotReasoning, message, report, a.autopilotPrompt(), a.modelInput())
 }

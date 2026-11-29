@@ -159,7 +159,7 @@ func handleSkillsCommand(a *Agent, arg string) {
 			fmt.Println("skills review: no preview (run /skills preview <n> first)")
 			return
 		}
-		client := a.Client
+		client := a.sideClient(a.auxiliaryModel(auxReview))
 		if client == nil {
 			fmt.Println("skills review: model client unavailable")
 			return
