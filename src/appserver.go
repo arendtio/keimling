@@ -4032,11 +4032,11 @@ func (s *appServer) pumpAgentWakes() {
 	}
 	first := items[0]
 	for _, it := range items[1:] {
-		_ = enqueueAgentMessage(inst, it.Text, it.From, it.Kind)
+		_ = enqueueAgentQueueItem(inst, it)
 	}
 	if !s.startAgentRun(formatQueueWake(first)) {
 		// Still busy (race) — put the head back so nothing is lost.
-		_ = enqueueAgentMessage(inst, first.Text, first.From, first.Kind)
+		_ = enqueueAgentQueueItem(inst, first)
 	}
 }
 

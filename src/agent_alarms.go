@@ -98,7 +98,7 @@ func (p watchPlace) threadPlace() bool {
 	return p.instance == "" && p.thread != ""
 }
 
-func (p watchPlace) enqueue(message, body string) {
+func (p watchPlace) enqueue(watchID, message, body string) {
 	text := strings.TrimSpace(body)
 	message = strings.TrimSpace(message)
 	if message != "" {
@@ -110,11 +110,20 @@ func (p watchPlace) enqueue(message, body string) {
 	if text == "" {
 		return
 	}
+	// One pending wake per watch: a newer result joins the queued wake instead of
+	// starting one run per output line.
+	if watchID != "" {
+		if old := p.takeWatchWakes(watchID); len(old) > 0 {
+			if prev := strings.TrimSpace(old[len(old)-1].Text); prev != "" {
+				text = prev + "\n" + text
+			}
+		}
+	}
 	if p.instance != "" {
-		_ = enqueueAgentMessage(p.instance, text, "watch", "watch")
+		_ = enqueueAgentQueueItem(p.instance, AgentQueueItem{Text: text, From: "watch", Kind: "watch", WatchID: watchID})
 		return
 	}
-	_ = enqueueThreadMessage(p.ws, p.thread, text, "watch", "watch")
+	_ = enqueueThreadWake(p.ws, p.thread, text, watchID, 0)
 }
 
 var agentAlarmsMu sync.Mutex
@@ -427,20 +436,6 @@ func dropThreadWatch(workspaceID, threadID, watchID string) error {
 		return nil
 	}
 	return writeWatches(path, out)
-}
-
-// threadWatchQueued reports a wake that is still waiting in a thread queue.
-func threadWatchQueued(workspaceID, threadID, watchID string) bool {
-	items, err := peekThreadMessages(workspaceID, threadID)
-	if err != nil {
-		return false
-	}
-	for _, it := range items {
-		if it.WatchID == watchID {
-			return true
-		}
-	}
-	return false
 }
 
 // agentWatchNeedsProcess reports a watch that runs only while this worker is up.

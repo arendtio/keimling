@@ -206,6 +206,43 @@ func TestRecurringThreadWatchMovesOnAndQueuesOnce(t *testing.T) {
 	}
 }
 
+func TestThreadWatchKeepsOneQueuedWakeAndCancelDropsIt(t *testing.T) {
+	withTempAgentHomes(t)
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, _, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopThreadWatches(ws.ID, th.ID) })
+	p := threadWatchPlace(ws.ID, th.ID)
+	if err := addAgentWatch(threadWatchesPath(ws.ID, th.ID), AgentWatch{ID: "watch-cmd", Kind: "command", Command: "sleep 30", Message: "note"}); err != nil {
+		t.Fatal(err)
+	}
+	// A command prints many lines; each one used to become its own wake.
+	p.enqueue("watch-cmd", "note", "line 1")
+	p.enqueue("watch-cmd", "note", "line 2")
+	items, err := peekThreadMessages(ws.ID, th.ID)
+	if err != nil || len(items) != 1 || items[0].WatchID != "watch-cmd" || !strings.Contains(items[0].Text, "line 2") {
+		t.Fatalf("%+v %v", items, err)
+	}
+	a := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: th.ID, WatchesLive: true}}
+	if got := a.cancelWatch(`{"id":"watch-cmd"}`); got != "watch cancelled" {
+		t.Fatal(got)
+	}
+	if items, _ := peekThreadMessages(ws.ID, th.ID); len(items) != 0 {
+		t.Fatalf("a cancelled watch still wakes: %+v", items)
+	}
+	// Stopping the chat keeps its watches; only a cancel drops the wake.
+	p.enqueue("watch-cmd2", "note", "line 3")
+	stopThreadWatches(ws.ID, th.ID)
+	if items, _ := peekThreadMessages(ws.ID, th.ID); len(items) != 1 {
+		t.Fatalf("a stop should keep one pending wake: %+v", items)
+	}
+}
+
 func TestThreadWakeIsRequeuedWhenNoRunStarts(t *testing.T) {
 	withTempAgentHomes(t)
 	ws, err := ensureWorkspaceForRoot(t.TempDir())

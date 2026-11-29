@@ -109,6 +109,68 @@ func threadQueuePath(workspaceID, threadID string) string {
 
 var threadQueueMu sync.Mutex
 
+// queuePath is where this watch place keeps its wake queue.
+func (p watchPlace) queuePath() string {
+	if p.instance != "" {
+		return agentInstanceQueuePath(p.instance)
+	}
+	if p.ws != "" && p.thread != "" {
+		return threadQueuePath(p.ws, p.thread)
+	}
+	return ""
+}
+
+// takeWatchWakes removes the queued wakes of one watch. A cancelled watch must
+// not wake anything else, and list_watches cannot show a wake that is only
+// queued.
+func (p watchPlace) takeWatchWakes(watchID string) []AgentQueueItem {
+	if watchID == "" {
+		return nil
+	}
+	path := p.queuePath()
+	if path == "" {
+		return nil
+	}
+	if p.instance != "" {
+		agentQueueMu.Lock()
+		defer agentQueueMu.Unlock()
+	} else {
+		threadQueueMu.Lock()
+		defer threadQueueMu.Unlock()
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var taken []AgentQueueItem
+	var keep strings.Builder
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var it AgentQueueItem
+		if json.Unmarshal([]byte(line), &it) != nil {
+			continue
+		}
+		if it.WatchID == watchID {
+			taken = append(taken, it)
+			continue
+		}
+		keep.WriteString(line)
+		keep.WriteByte('\n')
+	}
+	if len(taken) == 0 {
+		return nil
+	}
+	if keep.Len() == 0 {
+		_ = os.Remove(path)
+		return taken
+	}
+	_ = os.WriteFile(path, []byte(keep.String()), 0o600)
+	return taken
+}
+
 func enqueueThreadMessage(workspaceID, threadID, text, from, kind string) error {
 	return enqueueThreadItem(workspaceID, threadID, AgentQueueItem{Text: text, From: from, Kind: kind})
 }

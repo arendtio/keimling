@@ -246,6 +246,9 @@ func (a *Agent) cancelWatch(argsJSON string) string {
 	if err := cancelWatchAt(place.path, strings.TrimSpace(x.ID)); err != nil {
 		return "cancel_watch error: " + err.Error()
 	}
+	// The watch is gone, so its queued wakes are gone too: otherwise they keep
+	// waking the chat one run per line while list_watches already shows nothing.
+	place.takeWatchWakes(strings.TrimSpace(x.ID))
 	watchHubFor(place.key).stop(strings.TrimSpace(x.ID))
 	return "watch cancelled"
 }
@@ -496,7 +499,7 @@ func deliverWatchResult(a *Agent, p watchPlace, id string, res watchChainResult)
 	if !match || p.held() {
 		return
 	}
-	p.enqueue(w.Message, res.shown)
+	p.enqueue(w.ID, w.Message, res.shown)
 }
 
 func (a *Agent) runDueIntervalWatches(ctx context.Context, now time.Time) {

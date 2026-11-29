@@ -360,7 +360,7 @@ func (h *watchHub) ensureCommand(a *Agent, p watchPlace, w AgentWatch) {
 		h.mu.Unlock()
 		_ = saveWatchProgress(p.path, w.ID, "", false, err.Error())
 		if !p.held() {
-			p.enqueue(w.Message, "command ended: "+err.Error())
+			p.enqueue(w.ID, w.Message, "command ended: "+err.Error())
 		}
 		return
 	}
@@ -384,7 +384,7 @@ func (h *watchHub) ensureCommand(a *Agent, p watchPlace, w AgentWatch) {
 		note := "command ended"
 		_ = saveWatchProgress(p.path, w.ID, "", false, note)
 		if !p.held() {
-			p.enqueue(w.Message, note)
+			p.enqueue(w.ID, w.Message, note)
 		}
 	}()
 }
