@@ -17,6 +17,7 @@ was previously called *tinyagent*.
 | [security-and-quality.md](security-and-quality.md) | Safety rules, deferred work, acceptance criteria |
 | [camera-share.md](camera-share.md) | Live camera share beside the chat and the `camera_snapshot` tool |
 | [cli-parity.md](cli-parity.md) | Web-UI vs CLI feature parity: per-feature matrix, gaps, ambiguities |
+| [agents-as-files.md](agents-as-files.md) | Agent definitions in `.agents/`: file format, precedence, mode override, export |
 
 ## Related documents
 

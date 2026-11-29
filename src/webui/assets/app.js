@@ -233,6 +233,7 @@
   var setApprovalPolicy = document.getElementById("set-approval-policy");
   var setToolAsk = document.getElementById("set-tool-ask");
   var setArtifactProxy = document.getElementById("set-artifact-proxy");
+  var setOverrideAgentMode = document.getElementById("set-override-agent-mode");
   var editAutopilotText = document.getElementById("edit-autopilot-text");
   var editReviewText = document.getElementById("edit-review-text");
   var instructionEditor = document.getElementById("instruction-editor");
@@ -2486,6 +2487,7 @@
     if (setApprovalPolicy) setApprovalPolicy.value = approvalPolicyBaseline;
     renderToolAsk(j.tool_ask);
     if (setArtifactProxy) setArtifactProxy.checked = !!j.artifact_proxy;
+    if (setOverrideAgentMode) setOverrideAgentMode.checked = !!j.override_agent_mode;
     if (setAutopilotInstructionsUndo) setAutopilotInstructionsUndo.hidden = true;
     setMaxSteps.value = j.max_steps != null ? j.max_steps : 200;
     if (setMCPParallel) setMCPParallel.value = j.mcp_parallel != null ? j.mcp_parallel : 10;
@@ -11391,6 +11393,13 @@
     if (!instructionEditor) return;
     if (document.fullscreenElement === instructionEditor) document.exitFullscreen();
     else if (instructionEditor.requestFullscreen) instructionEditor.requestFullscreen();
+  });
+  if (setOverrideAgentMode) setOverrideAgentMode.addEventListener("change", function () {
+    fetch(apiURL("/api/settings"), {
+      method: "PUT",
+      headers: headers(),
+      body: JSON.stringify({ override_agent_mode: setOverrideAgentMode.checked }),
+    }).catch(function () {});
   });
   if (setArtifactProxy) setArtifactProxy.addEventListener("change", function () {
     fetch(apiURL("/api/settings"), {

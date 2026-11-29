@@ -242,15 +242,17 @@ func (a *Agent) applyDefinitionApproval() {
 	if err != nil {
 		return
 	}
-	rec, err := readAgentRecipe(inst.RecipeID)
+	rec, err := recipeForInstance(inst)
 	if err != nil {
 		return
 	}
-	mode, err := normalizeAgentMode(rec.Mode)
-	if err != nil {
-		mode = "auto"
+	if !a.Cfg.OverrideAgentMode {
+		mode, err := normalizeAgentMode(rec.Mode)
+		if err != nil {
+			mode = "auto"
+		}
+		a.Cfg.Mode = mode
 	}
-	a.Cfg.Mode = mode
 	if strings.TrimSpace(rec.ReviewPrompt) != "" {
 		a.Cfg.ApprovalPolicy = rec.ReviewPrompt
 		a.Cfg.ApprovalPolicyReplace = true

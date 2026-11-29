@@ -54,6 +54,8 @@ type Config struct {
 	Search                                                                   searchConfig
 	Web                                                                      bool
 	CompactParallel                                                          bool // parallel leaf distill/summarize (API); off for local models
+	// OverrideAgentMode keeps the user mode instead of the definition mode.
+	OverrideAgentMode bool
 	MaxSteps, ContextLimit                                                   int
 	MCPParallel                                                              int // simultaneous MCP calls; 0 means 10
 	// WatchesLive means a wake loop runs for this process, so a thread may keep
@@ -145,6 +147,8 @@ type fileConfig struct {
 	ModelProviders        []modelProvider            `json:"model_providers,omitempty"`
 	ActiveModelProviderID string                     `json:"active_model_provider_id,omitempty"`
 	Skills                skillPrefsConfig           `json:"skills,omitempty"`
+	// OverrideAgentMode makes the user mode win over an agent definition mode.
+	OverrideAgentMode bool `json:"override_agent_mode,omitempty"`
 }
 
 func readConfiguration(path string) (fileConfig, error) {
@@ -251,9 +255,19 @@ func main() {
 	publicURL := flag.String("public-url", "", "Public base URL for share_file links (e.g. https://keimling.example.com)")
 	oneshot := flag.Bool("oneshot", false, "Read one message from stdin, run it, and exit")
 	priorResult := flag.String("prior-result", "", "JSON file of one tool result to store before --oneshot")
+	exportAgents := flag.String("export-agents", "", "Write every saved agent definition into this directory as .agents/<role>/AGENT.md and exit")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(versionLine())
+		return
+	}
+	if dir := strings.TrimSpace(*exportAgents); dir != "" {
+		n, err := exportAgentRecipes(dir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("exported %d definitions to %s\n", n, dir)
 		return
 	}
 	if *oneshot {
@@ -604,7 +618,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer journal.Close()
-	c := Config{Model: *model, CompactionModel: *compactionModel, Mode: *mode, Key: key, SessionPath: *session, VoiceModel: *voiceModel, VoiceProviderID: voiceProviderID, RealtimeModel: strings.TrimSpace(fc.RealtimeModel), RealtimeProviderID: realtimeProviderID, RealtimeVoice: strings.TrimSpace(fc.RealtimeVoice), HasModelProvider: len(fc.ModelProviders) > 0, DisableExternal: *disableExternal, Search: fc.Search, Web: *web, CompactParallel: *compactParallel, MaxSteps: *steps, ContextLimit: *ctxLimit, MCPParallel: mcpParallelLimit(fc.MCPParallel), ReviewModel: *reviewModel, ApprovalPolicy: policyText, ApprovalPolicyReplace: policyReplace, ToolAsk: fc.Features.ToolAsk, ArtifactProxy: fc.Features.ArtifactProxy, Reasoning: *reasoning, BaseURL: resolvedURL, DelegateFast: *delegateFast, DelegateBalanced: *delegateBalanced, DelegateDeep: *delegateDeep, Autopilot: *pilot, AutopilotInstructions: strings.TrimSpace(fc.Features.AutopilotInstructions), ExternalClient: externalClient, PilotModel: *pilotModel, PilotReasoning: *pilotReasoning, ConfigPath: *configPath, PublicURL: strings.TrimRight(strings.TrimSpace(*publicURL), "/"), WorkspaceID: ws.ID, WorkspaceRoot: ws.Root, ThreadID: threadID, AgentInstanceID: agentInstanceID, AgentInstructions: agentInstructions, AllowedWorkspaces: allowedWorkspaces}
+	c := Config{Model: *model, CompactionModel: *compactionModel, Mode: *mode, Key: key, SessionPath: *session, VoiceModel: *voiceModel, VoiceProviderID: voiceProviderID, RealtimeModel: strings.TrimSpace(fc.RealtimeModel), RealtimeProviderID: realtimeProviderID, RealtimeVoice: strings.TrimSpace(fc.RealtimeVoice), HasModelProvider: len(fc.ModelProviders) > 0, DisableExternal: *disableExternal, Search: fc.Search, Web: *web, CompactParallel: *compactParallel, MaxSteps: *steps, ContextLimit: *ctxLimit, MCPParallel: mcpParallelLimit(fc.MCPParallel), ReviewModel: *reviewModel, ApprovalPolicy: policyText, ApprovalPolicyReplace: policyReplace, ToolAsk: fc.Features.ToolAsk, ArtifactProxy: fc.Features.ArtifactProxy, Reasoning: *reasoning, BaseURL: resolvedURL, DelegateFast: *delegateFast, DelegateBalanced: *delegateBalanced, DelegateDeep: *delegateDeep, Autopilot: *pilot, AutopilotInstructions: strings.TrimSpace(fc.Features.AutopilotInstructions), ExternalClient: externalClient, PilotModel: *pilotModel, PilotReasoning: *pilotReasoning, ConfigPath: *configPath, PublicURL: strings.TrimRight(strings.TrimSpace(*publicURL), "/"), WorkspaceID: ws.ID, WorkspaceRoot: ws.Root, ThreadID: threadID, AgentInstanceID: agentInstanceID, AgentInstructions: agentInstructions, AllowedWorkspaces: allowedWorkspaces, OverrideAgentMode: fc.OverrideAgentMode}
 	a := &Agent{Cfg: c, Client: NewClient(key), Journal: journal, History: journal.History, Shares: newFileShareHub(), Skills: LoadSkillRegistry(""), MCP: NewMCPManager(), Credentials: NewCredentialBroker(*configPath)}
 	a.Client.Spend = agentSpendHook(a)
 	a.Cfg.ConversationMode = a.Cfg.Mode

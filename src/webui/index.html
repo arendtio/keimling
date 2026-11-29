@@ -352,6 +352,8 @@
         <p class="settings-section-title">Ask before these tools</p>
         <div id="set-tool-ask" class="tool-ask"></div>
         <p class="hint">A protected path, a write outside the workspace, or a destructive command still asks. Yolo does not ask.</p>
+        <label class="check"><input id="set-override-agent-mode" type="checkbox"> Override agent mode</label>
+        <p class="hint">When on, your mode wins over the mode an agent definition sets. Off means the definition mode applies.</p>
         <label class="check"><input id="set-artifact-proxy" type="checkbox"> Artifact proxy</label>
         <p class="hint">When on, an artifact may fetch any http or https URL through <code>/api/artifact-proxy?url=</code>.</p>
         <label>Max steps

@@ -155,7 +155,7 @@ func effectiveInstanceTools(m AgentInstanceMeta) []string {
 	// without a saved choice grants nothing; the instance cannot widen that.
 	none := []string{}
 	var def *[]string = &none
-	if rec, err := readAgentRecipe(m.RecipeID); err == nil {
+	if rec, err := recipeForInstance(m); err == nil {
 		if rec.Tools != nil {
 			def = rec.Tools
 		}
@@ -601,7 +601,7 @@ func setAgentInstanceAccess(id string, workspaces []string, tools *[]string) (Ag
 		return AgentInstanceMeta{}, fmt.Errorf("choose at least one workspace")
 	}
 	if tools != nil {
-		rec, err := readAgentRecipe(m.RecipeID)
+		rec, err := recipeForInstance(m)
 		if err != nil {
 			return AgentInstanceMeta{}, err
 		}

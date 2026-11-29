@@ -597,10 +597,10 @@ func definitionPeersAllow(a, b AgentInstanceMeta) bool {
 	if !workspacesOverlap(a.Workspaces, b.Workspaces) {
 		return false
 	}
-	if rec, err := readAgentRecipe(a.RecipeID); err == nil && peersContain(rec.Peers, b.RecipeID) {
+	if rec, err := recipeForInstance(a); err == nil && peersContain(rec.Peers, b.RecipeID) {
 		return true
 	}
-	if rec, err := readAgentRecipe(b.RecipeID); err == nil && peersContain(rec.Peers, a.RecipeID) {
+	if rec, err := recipeForInstance(b); err == nil && peersContain(rec.Peers, a.RecipeID) {
 		return true
 	}
 	return false

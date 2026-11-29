@@ -111,7 +111,7 @@ func (a *Agent) configuredAgentModel() (id, source string) {
 	if id := strings.TrimSpace(inst.Model); id != "" {
 		return id, "instance"
 	}
-	rec, err := readAgentRecipe(inst.RecipeID)
+	rec, err := recipeForInstance(inst)
 	if err != nil {
 		return "", "settings"
 	}

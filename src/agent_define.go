@@ -185,7 +185,7 @@ func (a *Agent) spawnAgentTool(args string) string {
 	if err != nil {
 		return "spawn_agent error: " + err.Error()
 	}
-	rec, err := resolveAgentRecipe(x.Definition)
+	rec, err := resolveAgentRecipeFor(strings.TrimSpace(a.Cfg.WorkspaceRoot), x.Definition)
 	if err != nil {
 		return "spawn_agent error: " + err.Error()
 	}

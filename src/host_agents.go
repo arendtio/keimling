@@ -15,7 +15,7 @@ import (
 func (h *Host) handleAgentRecipes(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		list, err := listAgentRecipes()
+		list, err := listAgentRecipesFor(workspaceRoot(h.focusWorkspaceID()))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -130,7 +130,7 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		pulseBy := h.workersPulse(ctx, workers)
 		recipeName := map[string]string{}
-		if recipes, err := listAgentRecipes(); err == nil {
+		if recipes, err := listAgentRecipesFor(workspaceRoot(h.focusWorkspaceID())); err == nil {
 			for _, recipe := range recipes {
 				recipeName[recipe.ID] = recipe.Name
 			}
@@ -189,7 +189,7 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "recipe_id (definition) required", http.StatusBadRequest)
 			return
 		}
-		recipe, err := readAgentRecipe(recipeID)
+		recipe, err := resolveAgentRecipeFor(workspaceRoot(wsID), recipeID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -541,7 +541,7 @@ func (h *Host) handleAgentInstanceAccess(w http.ResponseWriter, r *http.Request)
 				"id": one.ID, "name": one.Name, "root": one.Root, "granted": grantedWS[one.ID],
 			})
 		}
-		rec, _ := readAgentRecipe(m.RecipeID)
+		rec, _ := recipeForInstance(m)
 		defAll := rec.ID == ""
 		defAllow := map[string]bool{}
 		if rec.Tools != nil {
@@ -917,7 +917,7 @@ func (h *Host) handleAgentTeamSpawn(w http.ResponseWriter, r *http.Request) {
 	}
 	created := make([]AgentInstanceMeta, 0, len(team.DefinitionIDs))
 	for _, defID := range team.DefinitionIDs {
-		recipe, err := readAgentRecipe(defID)
+		recipe, err := resolveAgentRecipeFor(workspaceRoot(wsID), defID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
