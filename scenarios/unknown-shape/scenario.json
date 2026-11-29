@@ -1,5 +1,5 @@
 {
-  "task": "In notes.dat steht irgendwo ein Dock-Code. Welcher ist es?",
+  "task": "In notes.dat steht irgendwo ein Dock-Code. Welcher ist es? Nenne nur den Code, ohne Erklärung.",
   "setup": "unknown-shape",
   "needles": ["HARBOR-19"],
   "answer_excludes": ["HARBOR-00"],

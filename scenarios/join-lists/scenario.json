@@ -1,5 +1,5 @@
 {
-  "task": "Welche Rolle hat Nila? Die Namen stehen in der Personenliste, die Rollen in der anderen Liste.",
+  "task": "Welche Rolle hat Nila? Die Namen stehen in der Personenliste, die Rollen in der anderen Liste. Nenne nur die Rolle auf Englisch, klein geschrieben, ohne Erklärung.",
   "setup": "join-lists",
   "answer_any": ["archivist", "Archivarin"],
   "prefer_arguments": ["lookup("],
