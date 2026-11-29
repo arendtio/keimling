@@ -21,7 +21,7 @@ func definitionTestAgent(t *testing.T, instructions string, tools []string) (*Ag
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipeTools(rec.ID, tools); err != nil {
+	if _, err := scopeFor("").setRecipeTools(rec.ID, tools); err != nil {
 		t.Fatal(err)
 	}
 	rec, err = readAgentRecipe(rec.ID)
@@ -294,7 +294,7 @@ func TestDefinitionTestTwoScriptsRunSeparately(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipeTools(plain.ID, []string{"message_agent"}); err != nil {
+	if _, err := scopeFor("").setRecipeTools(plain.ID, []string{"message_agent"}); err != nil {
 		t.Fatal(err)
 	}
 	ws, err := ensureWorkspaceForRoot(t.TempDir())
@@ -580,7 +580,7 @@ func TestDefinitionTestEmptyToolResultRoundTrip(t *testing.T) {
 	if len(got) != 1 || got[0] != "" {
 		t.Fatalf("tools: %#v", rec.Tests[0].Tools)
 	}
-	renamed, err := updateAgentRecipe(rec.ID, "Renamed", rec.Instructions, true)
+	renamed, err := scopeFor("").updateAgentRecipe(rec.ID, "Renamed", rec.Instructions)
 	if err != nil {
 		t.Fatal(err)
 	}

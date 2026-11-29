@@ -60,7 +60,7 @@ func TestResumedAgentWatchDoesNotRevivePeerReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipeTools(recipe.ID, []string{"exec"}); err != nil {
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, []string{"exec"}); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := createAgentInstance(recipe, ws.ID, "Waker")

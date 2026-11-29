@@ -16,7 +16,7 @@ func TestEscalateRecordsAnEntryForTheHuman(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipeTools(recipe.ID, []string{"escalate"}); err != nil {
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, []string{"escalate"}); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := createAgentInstance(recipe, ws.ID, "Boss-1")

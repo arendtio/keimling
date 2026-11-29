@@ -163,7 +163,7 @@ func TestSpawnAgentLinksDefinitionAndExplicitPeers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipePeers(watcher.ID, []string{target.ID}); err != nil {
+	if _, err := scopeFor("").setRecipePeers(watcher.ID, []string{target.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := createAgentInstance(target, ws.ID, "Target One"); err != nil {
@@ -212,19 +212,19 @@ func TestDefinitionPeerEditReachesExistingInstances(t *testing.T) {
 	if agentsMayContact(a, b) {
 		t.Fatal("unexpected contact before the definition names one")
 	}
-	if _, err := setRecipePeers(aRec.ID, []string{bRec.ID}); err != nil {
+	if _, err := scopeFor("").setRecipePeers(aRec.ID, []string{bRec.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if !agentsMayContact(a, b) || !agentsMayContact(b, a) {
 		t.Fatal("definition contact is not visible to existing instances")
 	}
-	if _, err := setRecipePeers(aRec.ID, nil); err != nil {
+	if _, err := scopeFor("").setRecipePeers(aRec.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if agentsMayContact(a, b) || agentsMayContact(b, a) {
 		t.Fatal("removed definition contact still works")
 	}
-	if _, err := setRecipePeers(bRec.ID, []string{aRec.ID}); err != nil {
+	if _, err := scopeFor("").setRecipePeers(bRec.ID, []string{aRec.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if !agentsMayContact(a, b) || !agentsMayContact(b, a) {
@@ -251,7 +251,7 @@ func TestDefinitionPeersStayInsideSharedWorkspaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipePeers(watcher.ID, []string{target.ID}); err != nil {
+	if _, err := scopeFor("").setRecipePeers(watcher.ID, []string{target.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := createAgentInstance(target, two.ID, "Far Target"); err != nil {

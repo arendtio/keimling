@@ -701,6 +701,14 @@
                   <span>New team</span>
                   <input id="agent-team-name" type="text" autocomplete="off" placeholder="Team name">
                 </label>
+                <label class="agent-def-field">
+                  <span>Stored in</span>
+                  <select id="agent-team-storage">
+                    <option value="repo">Workspace file (.agents)</option>
+                    <option value="workspace">This workspace only</option>
+                    <option value="global" selected>Global</option>
+                  </select>
+                </label>
                 <div id="agent-team-defs" class="agent-check-grid" aria-label="Definitions in the team"></div>
                 <button type="button" id="agent-team-new-btn">Create team</button>
               </div>
@@ -713,8 +721,17 @@
             </label>
             <label class="agent-def-field">
               <span>Instructions</span>
-              <textarea id="agent-def-instructions" rows="5" placeholder="What should this kind of agent do?"></textarea>
+              <textarea id="agent-def-instructions" rows="16" placeholder="What should this kind of agent do?"></textarea>
             </label>
+            <label class="agent-def-field">
+              <span>Stored in</span>
+              <select id="agent-def-storage">
+                <option value="repo">Workspace file (.agents)</option>
+                <option value="workspace">This workspace only</option>
+                <option value="global" selected>Global</option>
+              </select>
+            </label>
+            <p class="hint">Workspace file keeps the definition in the repository as <code>.agents/&lt;role&gt;/AGENT.md</code>. This workspace only stores it in your config for this workspace. Global works everywhere.</p>
             <label class="agent-def-field">
               <span>Model</span>
               <input id="agent-def-model" type="text" list="agent-model-suggestions" placeholder="Empty uses Settings">
@@ -759,8 +776,17 @@
             </label>
             <label class="agent-def-field">
               <span>Instructions</span>
-              <textarea id="agent-def-edit-instructions" rows="5"></textarea>
+              <textarea id="agent-def-edit-instructions" rows="16"></textarea>
             </label>
+            <label class="agent-def-field">
+              <span>Stored in</span>
+              <select id="agent-def-edit-storage">
+                <option value="repo">Workspace file (.agents)</option>
+                <option value="workspace">This workspace only</option>
+                <option value="global">Global</option>
+              </select>
+            </label>
+            <p class="hint">Changing this moves the definition and saves it in the chosen place.</p>
             <label class="agent-def-field">
               <span>Model</span>
               <input id="agent-def-edit-model" type="text" list="agent-model-suggestions" placeholder="Empty uses Settings">

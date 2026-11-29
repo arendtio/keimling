@@ -21,7 +21,7 @@ func lineageFixture(t *testing.T, name string) (AgentInstanceMeta, AgentRecipe) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipeTools(recipe.ID, []string{"list_agents", "message_agent", "stop_agent", "delete_agent", "spawn_agent"}); err != nil {
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, []string{"list_agents", "message_agent", "stop_agent", "delete_agent", "spawn_agent"}); err != nil {
 		t.Fatal(err)
 	}
 	parent, err := createAgentInstance(recipe, ws.ID, name+"-1")

@@ -136,29 +136,29 @@ func TestRecipeApprovalModeAndPrompt(t *testing.T) {
 	if rec.Mode != "auto" {
 		t.Fatalf("default mode %q", rec.Mode)
 	}
-	rec, err = setRecipeApproval(rec.ID, "ask", nil, false)
+	rec, err = scopeFor("").setRecipeApproval(rec.ID, "ask", nil, false)
 	if err != nil || rec.Mode != "ask" {
 		t.Fatalf("mode: %+v %v", rec, err)
 	}
 	text := "Approve only reads."
-	rec, err = setRecipeApproval(rec.ID, "auto", &text, false)
+	rec, err = scopeFor("").setRecipeApproval(rec.ID, "auto", &text, false)
 	if err != nil || rec.ReviewPrompt != text || rec.Mode != "auto" {
 		t.Fatalf("prompt: %+v %v", rec, err)
 	}
 	factory := defaultPolicy
-	rec, err = setRecipeApproval(rec.ID, "auto", &factory, false)
+	rec, err = scopeFor("").setRecipeApproval(rec.ID, "auto", &factory, false)
 	if err != nil || rec.ReviewPrompt != "" {
 		t.Fatalf("factory text should stay bound: %+v %v", rec, err)
 	}
 	blank := "  "
-	if _, err := setRecipeApproval(rec.ID, "auto", &blank, false); err == nil {
+	if _, err := scopeFor("").setRecipeApproval(rec.ID, "auto", &blank, false); err == nil {
 		t.Fatal("empty prompt should be refused")
 	}
-	rec, err = setRecipeApproval(rec.ID, "auto", &text, false)
+	rec, err = scopeFor("").setRecipeApproval(rec.ID, "auto", &text, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec, err = setRecipeApproval(rec.ID, "", nil, true)
+	rec, err = scopeFor("").setRecipeApproval(rec.ID, "", nil, true)
 	if err != nil || rec.ReviewPrompt != "" || rec.Mode != "auto" {
 		t.Fatalf("reset: %+v %v", rec, err)
 	}
@@ -166,7 +166,7 @@ func TestRecipeApprovalModeAndPrompt(t *testing.T) {
 	if err := writeAgentInstanceMeta(inst); err != nil {
 		t.Fatal(err)
 	}
-	rec, err = setRecipeApproval(rec.ID, "yolo", &text, false)
+	rec, err = scopeFor("").setRecipeApproval(rec.ID, "yolo", &text, false)
 	if err != nil {
 		t.Fatal(err)
 	}

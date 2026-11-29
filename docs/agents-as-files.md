@@ -22,7 +22,7 @@ the workspace root of the instance or thread that asks.
 | `name` | Display name. Defaults to the role directory name. |
 | `description` | Free text for readers; not used by the loader. |
 | `model` | Model id for this definition. Empty follows the settings. |
-| `mode` | `ask`, `auto`, or `yolo`. Empty means `auto`. Invalid values are an error. |
+| `mode` | `ask`, `auto`, or `yolo`. Empty means `auto`. Invalid values are an error. A definition keeps its own mode. |
 | `review_prompt` | Replaces the factory approval review prompt. |
 | `spend_limit_usd` | Daily cap for one instance. |
 | `tools` | Tool names the definition grants. Absent keeps the definition without a saved choice, so an instance gets no tools. |
@@ -46,6 +46,28 @@ peers:
 
 You write the code. Read the plan before touching a file.
 ```
+
+## Three places
+
+| Stored in | Lives in | Visible in |
+| --- | --- | --- |
+| Workspace file | `<workspace>/.agents/<role>/AGENT.md` | that workspace, versioned with the project |
+| This workspace only | the config directory, marked with `workspace_id` | that workspace |
+| Global | the config directory | every workspace |
+
+The GUI has a *Stored in* dropdown in the definition editor and in the new-team
+form. Changing it moves the definition: the new place is written and the old
+copy is removed. Moving into `.agents/` names the role after the definition
+name, so the id becomes the role name.
+
+## Teams as files
+
+```
+.agents/<team>/TEAM.md      frontmatter: name, definitions; body: free text
+```
+
+A directory holds either `AGENT.md` (a role) or `TEAM.md` (a team), so the two
+never collide. Teams use the same three places and the same dropdown.
 
 ## Precedence
 

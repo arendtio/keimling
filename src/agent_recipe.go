@@ -32,7 +32,12 @@ type AgentRecipe struct {
 	Tests      []DefinitionTest `json:"tests,omitempty"`
 	Skills     []string         `json:"skills,omitempty"`
 	MCPServers []string         `json:"mcp_servers,omitempty"`
-	UpdatedAt  time.Time        `json:"updated_at"`
+	// WorkspaceID marks a definition that belongs to one workspace. Empty means
+	// every workspace sees it.
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	// Storage is derived from where the file lives: repo, workspace, or global.
+	Storage   string    `json:"storage,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func configHome() string {
@@ -198,31 +203,6 @@ func normalizeReviewPrompt(text string) (string, error) {
 	return text, nil
 }
 
-func setRecipeApproval(id, mode string, prompt *string, reset bool) (AgentRecipe, error) {
-	r, err := readAgentRecipe(id)
-	if err != nil {
-		return AgentRecipe{}, err
-	}
-	m, err := normalizeAgentMode(mode)
-	if err != nil {
-		return AgentRecipe{}, err
-	}
-	r.Mode = m
-	if reset {
-		r.ReviewPrompt = ""
-	} else if prompt != nil {
-		stored, err := normalizeReviewPrompt(*prompt)
-		if err != nil {
-			return AgentRecipe{}, err
-		}
-		r.ReviewPrompt = stored
-	}
-	if err := writeAgentRecipe(r); err != nil {
-		return AgentRecipe{}, err
-	}
-	return r, nil
-}
-
 func (c Config) storedMode() string {
 	switch c.ConversationMode {
 	case "ask", "auto", "yolo":
@@ -260,70 +240,4 @@ func (a *Agent) applyDefinitionApproval() {
 	}
 	a.Cfg.ApprovalPolicy = ""
 	a.Cfg.ApprovalPolicyReplace = false
-}
-
-func setRecipeModel(id, model string) (AgentRecipe, error) {
-	r, err := readAgentRecipe(id)
-	if err != nil {
-		return AgentRecipe{}, err
-	}
-	r.Model = strings.TrimSpace(model)
-	if err := writeAgentRecipe(r); err != nil {
-		return AgentRecipe{}, err
-	}
-	return r, nil
-}
-
-func setRecipeTools(id string, tools []string) (AgentRecipe, error) {
-	r, err := readAgentRecipe(id)
-	if err != nil {
-		return AgentRecipe{}, err
-	}
-	next, err := cleanToolNames(tools)
-	if err != nil {
-		return AgentRecipe{}, err
-	}
-	r.Tools = &next
-	if err := writeAgentRecipe(r); err != nil {
-		return AgentRecipe{}, err
-	}
-	return r, nil
-}
-
-func setRecipePeers(id string, peers []string) (AgentRecipe, error) {
-	r, err := readAgentRecipe(id)
-	if err != nil {
-		return AgentRecipe{}, err
-	}
-	next, err := resolveRecipeRefs(peers)
-	if err != nil {
-		return AgentRecipe{}, err
-	}
-	r.Peers = next
-	if err := writeAgentRecipe(r); err != nil {
-		return AgentRecipe{}, err
-	}
-	return r, nil
-}
-
-func deleteAgentRecipe(id string) error {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return fmt.Errorf("definition id required")
-	}
-	used, err := instancesUsingRecipe(id)
-	if err != nil {
-		return err
-	}
-	if len(used) > 0 {
-		return fmt.Errorf("definition still used by %d instance(s); delete them first", len(used))
-	}
-	path := agentRecipePath(id)
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("unknown definition %q", id)
-		}
-		return err
-	}
-	return os.Remove(path)
 }

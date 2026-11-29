@@ -71,7 +71,7 @@ func TestSetAgentInstanceAccessGrantsWorkspacesAndTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipeTools(recipe.ID, []string{"set_alarm", "message_agent"}); err != nil {
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, []string{"set_alarm", "message_agent"}); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := createAgentInstance(recipe, ws1.ID, "Cross-1")
@@ -136,7 +136,7 @@ func TestInstanceToolsFollowDefinitionAndCannotWiden(t *testing.T) {
 		t.Fatal(err)
 	}
 	only := []string{"set_alarm", "list_alarms"}
-	if _, err := setRecipeTools(recipe.ID, only); err != nil {
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, only); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := createAgentInstance(recipe, ws.ID, "Narrow-1")
@@ -168,7 +168,7 @@ func TestInstanceToolsFollowDefinitionAndCannotWiden(t *testing.T) {
 		t.Fatal("override should drop list_alarms")
 	}
 	shrunk := []string{"message_agent"}
-	if _, err := setRecipeTools(recipe.ID, shrunk); err != nil {
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, shrunk); err != nil {
 		t.Fatal(err)
 	}
 	if a.instanceToolGranted("set_alarm") || a.instanceToolGranted("message_agent") {
@@ -235,7 +235,7 @@ func TestAgentPromptNamesItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipeTools(recipe.ID, []string{"create_watch", "list_watches", "cancel_watch", "message_agent", "list_agents", "exec", "read_file", "write_file", "edit_file"}); err != nil {
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, []string{"create_watch", "list_watches", "cancel_watch", "message_agent", "list_agents", "exec", "read_file", "write_file", "edit_file"}); err != nil {
 		t.Fatal(err)
 	}
 	ws, err := ensureWorkspaceForRoot(t.TempDir())
@@ -421,7 +421,7 @@ func TestMCPServerGrantIsOneServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipeTools(recipe.ID, []string{"set_alarm", "mcp__alpha"}); err != nil {
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, []string{"set_alarm", "mcp__alpha"}); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := createAgentInstance(recipe, ws.ID, "MCP-1")

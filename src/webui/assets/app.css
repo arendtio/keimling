@@ -1079,8 +1079,9 @@ button.wide { width: 100%; max-width: 100%; }
   font-size: 0.86rem;
 }
 .agent-def-field textarea {
-  min-height: 6rem;
+  min-height: 16rem;
   font: inherit;
+  resize: vertical;
 }
 .agent-def-field input,
 .agent-def-field textarea,

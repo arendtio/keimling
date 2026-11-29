@@ -11,6 +11,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// yamlUnmarshal reads a frontmatter block.
+func yamlUnmarshal(front string, into any) error {
+	return yaml.Unmarshal([]byte(front), into)
+}
+
 // A project keeps its agent definitions in the repository:
 //
 //	.agents/<role>/AGENT.md    YAML frontmatter plus the instructions as body
@@ -156,64 +161,6 @@ func listProjectAgentRecipes(root string) []AgentRecipe {
 	return out
 }
 
-// listAgentRecipesFor merges both scopes, the repository winning on an id clash.
-func listAgentRecipesFor(root string) ([]AgentRecipe, error) {
-	cfg, err := listAgentRecipes()
-	if err != nil {
-		return nil, err
-	}
-	project := listProjectAgentRecipes(root)
-	if len(project) == 0 {
-		return cfg, nil
-	}
-	seen := map[string]bool{}
-	for _, r := range project {
-		seen[strings.ToLower(r.ID)] = true
-	}
-	out := append([]AgentRecipe{}, project...)
-	for _, r := range cfg {
-		if seen[strings.ToLower(r.ID)] {
-			continue
-		}
-		out = append(out, r)
-	}
-	return out, nil
-}
-
-// resolveAgentRecipeFor resolves an id or a unique name across both scopes.
-func resolveAgentRecipeFor(root, ref string) (AgentRecipe, error) {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return AgentRecipe{}, fmt.Errorf("definition required")
-	}
-	if projectAgentsDir(root) != "" {
-		if r, err := readProjectAgentRecipe(root, ref); err == nil {
-			return r, nil
-		}
-	}
-	if r, err := readAgentRecipe(ref); err == nil {
-		return r, nil
-	}
-	list, err := listAgentRecipesFor(root)
-	if err != nil {
-		return AgentRecipe{}, err
-	}
-	var hits []AgentRecipe
-	for _, r := range list {
-		if r.Name == ref {
-			hits = append(hits, r)
-		}
-	}
-	switch len(hits) {
-	case 1:
-		return hits[0], nil
-	case 0:
-		return AgentRecipe{}, fmt.Errorf("no definition named %q", ref)
-	default:
-		return AgentRecipe{}, fmt.Errorf("%q matches %d definitions; use the id", ref, len(hits))
-	}
-}
-
 // workspaceRoot returns the workspace root directory, or "" when unknown.
 func workspaceRoot(wsID string) string {
 	wsID = strings.TrimSpace(wsID)
@@ -230,7 +177,7 @@ func workspaceRoot(wsID string) string {
 // recipeForInstance resolves the definition of an instance, repository scope
 // first, so a role that lives in the repository also drives its instances.
 func recipeForInstance(inst AgentInstanceMeta) (AgentRecipe, error) {
-	return resolveAgentRecipeFor(workspaceRoot(inst.CurrentWorkspace), inst.RecipeID)
+	return scopeFor(inst.CurrentWorkspace).loadRecipe(inst.RecipeID)
 }
 
 // exportAgentRecipes writes every saved definition into dir as a role directory.
@@ -273,25 +220,6 @@ func exportAgentRecipes(dir string) (int, error) {
 		written++
 	}
 	return written, nil
-}
-
-// roleSlug turns a definition name into a directory name.
-func roleSlug(name string) string {
-	var b strings.Builder
-	dash := false
-	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_':
-			b.WriteRune(r)
-			dash = false
-		case r == ' ' || r == '.':
-			if !dash && b.Len() > 0 {
-				b.WriteByte('-')
-				dash = true
-			}
-		}
-	}
-	return strings.Trim(b.String(), "-")
 }
 
 // formatAgentFile renders a definition as AGENT.md.

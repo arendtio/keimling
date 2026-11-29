@@ -5152,7 +5152,8 @@
       var title = document.createElement("span");
       title.textContent = def.name || def.id;
       var meta = document.createElement("small");
-      meta.textContent = def.tools ? (def.tools.length + " tools") : "All tools";
+      var where = def.storage === "repo" ? "workspace file" : def.storage === "workspace" ? "this workspace" : "global";
+      meta.textContent = (def.tools ? (def.tools.length + " tools") : "All tools") + " · " + where;
       name.appendChild(title);
       name.appendChild(meta);
       var actions = document.createElement("div");
@@ -5416,6 +5417,8 @@
     if (editModel) editModel.value = def.model || "";
     var editMode = document.getElementById("agent-def-edit-mode");
     if (editMode) editMode.value = def.mode || "auto";
+    var editStorage = document.getElementById("agent-def-edit-storage");
+    if (editStorage) editStorage.value = def.storage || "global";
     var editReview = document.getElementById("agent-def-edit-review");
     if (editReview) editReview.value = def.review_prompt || reviewPromptFactory;
     syncAgentApprovalUI(editMode, document.getElementById("agent-def-edit-ask-hint"), document.getElementById("agent-def-edit-review-wrap"));
@@ -5957,7 +5960,8 @@
     var peers = checkedPeerIDs(document.getElementById("agent-def-create-peers"));
     var pendingTest = null;
     if (definitionTestFormTouched()) pendingTest = parseDefinitionTestForm();
-    var body = { name: name, instructions: instructions, model: model, tools: tools, peers: peers, mode: mode, tests: draftTestsForSave(pendingTest) };
+    var storageEl = document.getElementById("agent-def-storage");
+    var body = { name: name, instructions: instructions, model: model, tools: tools, peers: peers, mode: mode, storage: storageEl ? storageEl.value : "global", tests: draftTestsForSave(pendingTest) };
     if (mode === "auto") {
       var prompt = reviewPromptPayload(document.getElementById("agent-def-review") && document.getElementById("agent-def-review").value);
       if (prompt.error) {
@@ -6002,7 +6006,8 @@
     var editMode = document.getElementById("agent-def-edit-mode");
     var mode = editMode ? editMode.value : "auto";
     var peers = checkedPeerIDs(document.getElementById("agent-def-edit-peers"));
-    var body = { id: editingDefinitionID, name: name, instructions: instructions, model: model, tools: tools, peers: peers, mode: mode };
+    var editStorage = document.getElementById("agent-def-edit-storage");
+    var body = { id: editingDefinitionID, name: name, instructions: instructions, model: model, tools: tools, peers: peers, mode: mode, storage: editStorage ? editStorage.value : "" };
     if (mode === "auto") {
       var prompt = reviewPromptPayload(document.getElementById("agent-def-edit-review") && document.getElementById("agent-def-edit-review").value);
       if (prompt.error) {
@@ -6101,7 +6106,7 @@
     fetch(apiURL("/api/agents/teams"), {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ name: name, definition_ids: ids }),
+      body: JSON.stringify({ name: name, definition_ids: ids, storage: (document.getElementById("agent-team-storage") || {}).value || "global" }),
     })
       .then(readAPIResult)
       .then(function () {

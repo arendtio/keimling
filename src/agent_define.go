@@ -82,6 +82,7 @@ func (a *Agent) saveAgentTool(args string) string {
 	if err := decodeArgs(args, &x); err != nil {
 		return "save_agent error: " + err.Error()
 	}
+	scope := scopeFor(a.Cfg.WorkspaceID)
 	id := strings.TrimSpace(x.ID)
 	if id == "" {
 		if strings.TrimSpace(x.Name) == "" {
@@ -90,37 +91,49 @@ func (a *Agent) saveAgentTool(args string) string {
 		if x.Tools == nil {
 			return "save_agent error: tools required on create. Pass the tool names this definition may use (for example [\"exec\",\"read_file\"]); an empty list grants no tools."
 		}
-		rec, err := createAgentRecipe(x.Name, x.Instructions)
+		rec := AgentRecipe{Name: strings.TrimSpace(x.Name), Instructions: strings.TrimSpace(x.Instructions), Mode: "auto", Storage: storageGlobal}
+		if rec.Instructions == "" {
+			rec.Instructions = defaultAgentInstructions
+		}
+		tools, err := cleanToolNames(*x.Tools)
 		if err != nil {
 			return "save_agent error: " + err.Error()
 		}
-		if rec, err = setRecipeTools(rec.ID, *x.Tools); err != nil {
-			_ = deleteAgentRecipe(rec.ID)
-			return "save_agent error: " + err.Error()
-		}
+		rec.Tools = &tools
 		if x.Peers != nil {
-			if rec, err = setRecipePeers(rec.ID, *x.Peers); err != nil {
-				_ = deleteAgentRecipe(rec.ID)
+			peers, err := recipeRefs(scope, *x.Peers)
+			if err != nil {
 				return "save_agent error: " + err.Error()
 			}
+			rec.Peers = peers
+		}
+		rec, err = scope.saveRecipe(rec)
+		if err != nil {
+			return "save_agent error: " + err.Error()
 		}
 		return formatDefinition(rec, true)
 	}
-	if _, err := readAgentRecipe(id); err != nil {
-		return "save_agent error: " + err.Error()
-	}
 	replace := strings.TrimSpace(x.Instructions) != ""
-	rec, err := updateAgentRecipe(id, x.Name, x.Instructions, replace)
+	rec, err := scope.updateAgentRecipe(id, x.Name, x.Instructions)
 	if err != nil {
 		return "save_agent error: " + err.Error()
 	}
+	if !replace && rec.Instructions == "" {
+		rec.Instructions = defaultAgentInstructions
+	}
 	if x.Tools != nil {
-		if rec, err = setRecipeTools(rec.ID, *x.Tools); err != nil {
+		if rec, err = scope.setRecipeTools(rec.ID, *x.Tools); err != nil {
 			return "save_agent error: " + err.Error()
 		}
 	}
 	if x.Peers != nil {
-		if rec, err = setRecipePeers(rec.ID, *x.Peers); err != nil {
+		if rec, err = scope.setRecipePeers(rec.ID, *x.Peers); err != nil {
+			return "save_agent error: " + err.Error()
+		}
+	}
+	if replace {
+		rec.Instructions = strings.TrimSpace(x.Instructions)
+		if _, err := scope.saveRecipe(rec); err != nil {
 			return "save_agent error: " + err.Error()
 		}
 	}
@@ -185,7 +198,7 @@ func (a *Agent) spawnAgentTool(args string) string {
 	if err != nil {
 		return "spawn_agent error: " + err.Error()
 	}
-	rec, err := resolveAgentRecipeFor(strings.TrimSpace(a.Cfg.WorkspaceRoot), x.Definition)
+	rec, err := scopeFor(a.Cfg.WorkspaceID).loadRecipe(x.Definition)
 	if err != nil {
 		return "spawn_agent error: " + err.Error()
 	}
@@ -455,6 +468,26 @@ func hitsToIDs(recs []AgentRecipe) []string {
 		out[i] = rec.ID
 	}
 	return out
+}
+
+// recipeRefs resolves definition names in one workspace scope.
+func recipeRefs(scope storeScope, refs []string) ([]string, error) {
+	out := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		ref = strings.TrimSpace(ref)
+		if ref == "" {
+			continue
+		}
+		rec, err := scope.loadRecipe(ref)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec.ID)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 func resolveRecipeRefs(refs []string) ([]string, error) {

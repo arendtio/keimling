@@ -48,7 +48,7 @@ func TestWatchConditionWakesWithTheKeptStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipeTools(recipe.ID, []string{"create_watch", "list_watches", "cancel_watch", "exec"}); err != nil {
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, []string{"create_watch", "list_watches", "cancel_watch", "exec"}); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := createAgentInstance(recipe, ws.ID, "Waker-1")
@@ -101,7 +101,7 @@ func TestWatchConditionDoesNotWakeOnFalse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setRecipeTools(recipe.ID, []string{"create_watch", "list_watches", "cancel_watch", "exec"}); err != nil {
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, []string{"create_watch", "list_watches", "cancel_watch", "exec"}); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := createAgentInstance(recipe, ws.ID, "Waker-1")

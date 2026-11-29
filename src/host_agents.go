@@ -15,7 +15,7 @@ import (
 func (h *Host) handleAgentRecipes(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		list, err := listAgentRecipesFor(workspaceRoot(h.focusWorkspaceID()))
+		list, err := scopeFor(h.focusWorkspaceID()).listRecipes()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -32,6 +32,7 @@ func (h *Host) handleAgentRecipes(w http.ResponseWriter, r *http.Request) {
 			Mode              string           `json:"mode"`
 			ReviewPrompt      *string          `json:"review_prompt"`
 			ReviewPromptReset *bool            `json:"review_prompt_reset"`
+			Storage           string           `json:"storage"`
 			Tests             []DefinitionTest `json:"tests"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil && err != io.EOF {
@@ -42,52 +43,83 @@ func (h *Host) handleAgentRecipes(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "tools required: pass the tool names this definition may use (GET returns the catalog); an empty list grants no tools", http.StatusBadRequest)
 			return
 		}
-		rec, err := createAgentRecipe(body.Name, body.Instructions)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
+		scope := scopeFor(h.focusWorkspaceID())
+		rec := AgentRecipe{
+			Name:         strings.TrimSpace(body.Name),
+			Instructions: strings.TrimSpace(body.Instructions),
+			Mode:         "auto",
+			Storage:      strings.TrimSpace(body.Storage),
+		}
+		if rec.Name == "" {
+			rec.Name = "Agent"
+		}
+		if rec.Instructions == "" {
+			rec.Instructions = defaultAgentInstructions
+		}
+		if rec.Storage == "" {
+			rec.Storage = storageGlobal
+		}
+		if rec.Storage == storageRepo {
+			rec.ID = roleSlug(rec.Name)
+			if _, err := readProjectAgentRecipe(scope.root, rec.ID); err == nil {
+				http.Error(w, "a definition with this name already exists in .agents", http.StatusConflict)
+				return
+			}
 		}
 		if body.Model != nil {
-			rec, err = setRecipeModel(rec.ID, *body.Model)
-			if err != nil {
-				_ = deleteAgentRecipe(rec.ID)
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
+			rec.Model = strings.TrimSpace(*body.Model)
 		}
 		if body.Tools != nil {
-			rec, err = setRecipeTools(rec.ID, *body.Tools)
+			tools, err := cleanToolNames(*body.Tools)
 			if err != nil {
-				_ = deleteAgentRecipe(rec.ID)
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			rec.Tools = &tools
 		}
 		if body.Peers != nil {
-			rec, err = setRecipePeers(rec.ID, *body.Peers)
+			peers, err := recipeRefs(scope, *body.Peers)
 			if err != nil {
-				_ = deleteAgentRecipe(rec.ID)
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			rec.Peers = peers
 		}
 		reset := body.ReviewPromptReset != nil && *body.ReviewPromptReset
 		if body.Mode != "" || body.ReviewPrompt != nil || reset {
-			rec, err = setRecipeApproval(rec.ID, body.Mode, body.ReviewPrompt, reset)
+			mode, err := normalizeAgentMode(body.Mode)
 			if err != nil {
-				_ = deleteAgentRecipe(rec.ID)
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
+			}
+			rec.Mode = mode
+			if reset {
+				rec.ReviewPrompt = ""
+			} else if body.ReviewPrompt != nil {
+				stored, err := normalizeReviewPrompt(*body.ReviewPrompt)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				rec.ReviewPrompt = stored
 			}
 		}
 		for _, test := range body.Tests {
 			test.LastRuns = nil
-			rec, err = saveDefinitionTest(rec.ID, test)
+			test, err := normalizeDefinitionTest(test)
 			if err != nil {
-				_ = deleteAgentRecipe(rec.ID)
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			if test.ID == "" || strings.HasPrefix(test.ID, "draft-") {
+				test.ID = newStampedID("deftest")
+			}
+			rec.Tests = append(rec.Tests, test)
+		}
+		rec, err := scope.saveRecipe(rec)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(rec)
@@ -130,7 +162,7 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		pulseBy := h.workersPulse(ctx, workers)
 		recipeName := map[string]string{}
-		if recipes, err := listAgentRecipesFor(workspaceRoot(h.focusWorkspaceID())); err == nil {
+		if recipes, err := scopeFor(h.focusWorkspaceID()).listRecipes(); err == nil {
 			for _, recipe := range recipes {
 				recipeName[recipe.ID] = recipe.Name
 			}
@@ -189,7 +221,7 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "recipe_id (definition) required", http.StatusBadRequest)
 			return
 		}
-		recipe, err := resolveAgentRecipeFor(workspaceRoot(wsID), recipeID)
+		recipe, err := scopeFor(wsID).loadRecipe(recipeID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -393,54 +425,77 @@ func (h *Host) handleAgentRecipeUpdate(w http.ResponseWriter, r *http.Request) {
 		Mode              string    `json:"mode"`
 		ReviewPrompt      *string   `json:"review_prompt"`
 		ReviewPromptReset *bool     `json:"review_prompt_reset"`
+		Storage           string    `json:"storage"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
 		http.Error(w, "id required", http.StatusBadRequest)
 		return
 	}
-	reset := body.ReviewPromptReset != nil && *body.ReviewPromptReset
-	if reset && strings.TrimSpace(body.Name) == "" && body.Instructions == "" && body.Tools == nil && body.Peers == nil && body.Model == nil {
-		rec, err := setRecipeApproval(body.ID, body.Mode, nil, true)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(rec)
-		return
+	wsID := strings.TrimSpace(r.URL.Query().Get("workspace"))
+	if wsID == "" {
+		wsID = h.focusWorkspaceID()
 	}
-	rec, err := updateAgentRecipe(body.ID, body.Name, body.Instructions, true)
+	scope := scopeFor(wsID)
+	rec, err := scope.loadRecipe(body.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if n := strings.TrimSpace(body.Name); n != "" {
+		rec.Name = n
+	}
+	if body.Instructions != "" {
+		rec.Instructions = strings.TrimSpace(body.Instructions)
+	}
 	if body.Model != nil {
-		rec, err = setRecipeModel(body.ID, *body.Model)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
+		rec.Model = strings.TrimSpace(*body.Model)
 	}
 	if body.Tools != nil {
-		rec, err = setRecipeTools(rec.ID, *body.Tools)
+		tools, err := cleanToolNames(*body.Tools)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		rec.Tools = &tools
 	}
 	if body.Peers != nil {
-		rec, err = setRecipePeers(rec.ID, *body.Peers)
+		peers, err := recipeRefs(scope, *body.Peers)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		rec.Peers = peers
+	}
+	reset := body.ReviewPromptReset != nil && *body.ReviewPromptReset
+	if body.Mode != "" || body.ReviewPrompt != nil || reset {
+		mode, err := normalizeAgentMode(body.Mode)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		rec.Mode = mode
+		if reset {
+			rec.ReviewPrompt = ""
+		} else if body.ReviewPrompt != nil {
+			stored, err := normalizeReviewPrompt(*body.ReviewPrompt)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			rec.ReviewPrompt = stored
 		}
 	}
-	if body.Mode != "" || body.ReviewPrompt != nil || reset {
-		rec, err = setRecipeApproval(rec.ID, body.Mode, body.ReviewPrompt, reset)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
+	if storage := strings.TrimSpace(body.Storage); storage != "" {
+		rec.Storage = storage
+	}
+	// Moving a definition keeps its id; the repository file is named after it.
+	if rec.Storage == storageRepo {
+		rec.ID = roleSlug(rec.Name)
+	}
+	rec, err = scope.saveRecipe(rec)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(rec)
@@ -458,7 +513,7 @@ func (h *Host) handleAgentRecipeDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "id required", http.StatusBadRequest)
 		return
 	}
-	if err := deleteAgentRecipe(body.ID); err != nil {
+	if err := scopeFor(h.focusWorkspaceID()).removeRecipe(body.ID); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -834,7 +889,7 @@ func agentQueuePending(id string) bool {
 func (h *Host) handleAgentTeams(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		list, err := listAgentTeams()
+		list, err := scopeFor(h.focusWorkspaceID()).listTeams()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -846,6 +901,7 @@ func (h *Host) handleAgentTeams(w http.ResponseWriter, r *http.Request) {
 			Name          string   `json:"name"`
 			DefinitionIDs []string `json:"definition_ids"`
 			DefinitionIds []string `json:"definitionIds"`
+			Storage       string   `json:"storage"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
 			http.Error(w, "invalid json", http.StatusBadRequest)
@@ -855,7 +911,7 @@ func (h *Host) handleAgentTeams(w http.ResponseWriter, r *http.Request) {
 		if len(ids) == 0 {
 			ids = body.DefinitionIds
 		}
-		team, err := createAgentTeam(body.Name, ids)
+		team, err := scopeFor(h.focusWorkspaceID()).createTeam(body.Name, ids, body.Storage)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -879,7 +935,7 @@ func (h *Host) handleAgentTeamDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "id required", http.StatusBadRequest)
 		return
 	}
-	if err := deleteAgentTeam(body.ID); err != nil {
+	if err := scopeFor(h.focusWorkspaceID()).removeTeam(body.ID); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -910,14 +966,14 @@ func (h *Host) handleAgentTeamSpawn(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "workspace_id required", http.StatusBadRequest)
 		return
 	}
-	team, err := readAgentTeam(body.ID)
+	team, err := scopeFor(wsID).loadTeam(body.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	created := make([]AgentInstanceMeta, 0, len(team.DefinitionIDs))
 	for _, defID := range team.DefinitionIDs {
-		recipe, err := resolveAgentRecipeFor(workspaceRoot(wsID), defID)
+		recipe, err := scopeFor(wsID).loadRecipe(defID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

@@ -229,7 +229,7 @@ func TestAgentChatModelFollowsDefinition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recipe, err = setRecipeModel(recipe.ID, "m1")
+	recipe, err = scopeFor("").setRecipeModel(recipe.ID, "m1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestAgentChatModelFollowsDefinition(t *testing.T) {
 		t.Fatalf("cleared instance follows definition: %+v", got)
 	}
 
-	if _, err := setRecipeModel(recipe.ID, ""); err != nil {
+	if _, err := scopeFor("").setRecipeModel(recipe.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	got = a.effectiveChatTarget()
@@ -293,7 +293,7 @@ func TestAgentChatModelFollowsDefinition(t *testing.T) {
 		t.Fatalf("settings lock: %#v", view)
 	}
 
-	if _, err := setRecipeModel(recipe.ID, "missing"); err != nil {
+	if _, err := scopeFor("").setRecipeModel(recipe.ID, "missing"); err != nil {
 		t.Fatal(err)
 	}
 	got = a.effectiveChatTarget()
