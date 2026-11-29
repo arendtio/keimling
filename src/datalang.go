@@ -73,6 +73,9 @@ type dataItem struct {
 	schema  string
 	count   int
 	bytes   int
+	// trunc marks a preview that is only the beginning of the value: without it
+	// a clipped head looks like a complete, tiny result.
+	trunc bool
 }
 
 func (it *dataItem) envelope(inline bool) map[string]any {
@@ -82,6 +85,10 @@ func (it *dataItem) envelope(inline bool) map[string]any {
 		return m
 	}
 	m["preview"] = it.preview
+	if it.trunc {
+		m["truncated"] = true
+		m["bytes"] = it.bytes
+	}
 	if it.schema != "" {
 		m["schema_hint"] = it.schema
 	}
@@ -121,7 +128,13 @@ func (s *dataStore) put(kind string, value any) (*dataItem, error) {
 		s.items = map[string]*dataItem{}
 	}
 	s.n++
-	it := &dataItem{id: fmt.Sprintf("r%d", s.n), kind: kind, value: canon, preview: preview, schema: schema, count: count, bytes: n}
+	// describeValue cuts a string preview short; say so, or the model reads the
+	// head as the whole result.
+	trunc := false
+	if text, ok := canon.(string); ok && len(text) > len(preview) {
+		trunc = true
+	}
+	it := &dataItem{id: fmt.Sprintf("r%d", s.n), kind: kind, value: canon, preview: preview, schema: schema, count: count, bytes: n, trunc: trunc}
 	s.items[it.id] = it
 	s.order = append(s.order, it.id)
 	s.used += n

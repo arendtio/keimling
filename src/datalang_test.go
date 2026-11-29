@@ -854,6 +854,34 @@ func TestHeldResultKeepsShapeWithoutHead(t *testing.T) {
 	}
 }
 
+func TestHeldResultMarksATruncatedPreview(t *testing.T) {
+	a := &Agent{}
+	body := strings.Repeat("<data>row</data>", 400)
+	out, err := a.toolResults().hold("json", body, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env struct {
+		Ref       string `json:"ref"`
+		Preview   string `json:"preview"`
+		Truncated bool   `json:"truncated"`
+		Bytes     int    `json:"bytes"`
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("envelope: %v in %q", err, out)
+	}
+	if !env.Truncated || env.Bytes <= len(env.Preview) {
+		t.Fatalf("a clipped head must say it is truncated and how long the value is: %q", out)
+	}
+	short, err := a.toolResults().hold("json", "BIN-4419", "BIN-4419")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(short, "truncated") {
+		t.Fatalf("a complete value is not truncated: %q", short)
+	}
+}
+
 func TestHeldResultShowsHeadUpToLineCap(t *testing.T) {
 	a := &Agent{}
 	display := strings.Repeat("0123456789\n", 400)

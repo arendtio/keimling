@@ -65,7 +65,7 @@ lookup returns the first object whose field equals key, or null.
 A program that calls exec, read_file, or mcp is approved once before it starts. A pure transform needs no approval.
 
 LARGE TEXT
-A text result over 4 KiB arrives as a ref with a preview. Call outline(input) to see its line and character count, then read one window at a time:
+A text result over 4 KiB arrives as a ref with a preview. A truncated preview says ` + "`truncated`" + ` with the full ` + "`bytes`" + `: read the reference for the real content, and never take the head for the whole result. Call outline(input) to see its line and character count, then read one window at a time:
 return lines(input) | slice(0, 200)
 and later:
 return lines(input) | slice(200, 400)
