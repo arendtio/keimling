@@ -72,3 +72,13 @@
 - **Fit criterion:** A connected server with the sentence "Page numbers are 1-based" includes that sentence next to that server's line. A second connected server with an empty note does not. Disconnecting the first server removes its sentence from the next request. The note is still there after a restart.
 - **Priority:** shall
 - **Status:** confirmed
+
+## REQ-MCP-9 Turn a server off, whatever supplies it
+
+- **Bin:** explicit requirement
+- **Statement:** The user shall be able to turn each MCP server on or off, in one place and by server name. A server that is off shall not connect and its tools shall not be offered to the model. The same switch shall work for a server from config.json, from an mcp.json file, and from a plugin, and it shall not change the files of the plugin. A removed server shall forget its switch, so a server added later under that name starts on. The choice shall survive a restart. A server that was off shall stay visible in the list, so it can be turned on again.
+- **Origin:** User, 2026-11-29 (quote: "Ich hätte gerne die Möglichkeit MCP server zu deaktivieren, ähnlich wie bei skills, unabhängig davon, ob sie aus einem plugin kommen oder manuell hinzugefügt wurden.").
+- **Rationale:** A server that is not wanted on this install still costs a connection and context, and editing a plugin's mcp.json would be undone by the next plugin update. The skills list already settles this per name.
+- **Fit criterion:** Turning a server off in MCP settings writes the name into config.json, not into the file that defines the server, and the list shows it as off. Its tools are absent from the next model request and a call to one of them does not run. Turning it on connects it again. The same two steps work for a plugin server, and that plugin's mcp.json is unchanged. The state is the same after a restart. Removing the server clears its recorded choice.
+- **Priority:** shall
+- **Status:** confirmed

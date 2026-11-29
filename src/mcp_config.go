@@ -233,6 +233,7 @@ func loadMCPServers(configPath string) (map[string]MCPServerConfig, map[string]s
 	}
 	applyPluginAllow(configs, sources)
 	applyMCPBefore(configs, sources)
+	applyMCPPrefs(configs, readMCPPrefs(configPath))
 	return configs, sources, names
 }
 
@@ -510,6 +511,7 @@ func RemoveMCPServer(name, configPath string) error {
 		}
 	}
 	if removed {
+		_ = forgetMCPServerPrefs(configPath, name)
 		return nil
 	}
 	_, labels := pluginMCPOverlay()

@@ -54,7 +54,28 @@ func handleMCPCommand(a *Agent, arg string) {
 		fmt.Printf("Removed MCP server %q\n", name)
 		return
 	}
-	fmt.Println("Usage: /mcp | /mcp reload | /mcp add NAME -- command args… | /mcp add NAME --url URL | /mcp remove NAME")
+	if strings.HasPrefix(arg, "enable ") || strings.HasPrefix(arg, "disable ") {
+		on := strings.HasPrefix(arg, "enable ")
+		name := strings.TrimSpace(strings.TrimPrefix(arg, "enable "))
+		if !on {
+			name = strings.TrimSpace(strings.TrimPrefix(arg, "disable "))
+		}
+		if err := setMCPServerOn(a.Cfg.ConfigPath, name, on); err != nil {
+			fmt.Println("mcp:", err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		a.reconnectMCP(ctx, name)
+		if on {
+			fmt.Printf("Enabled MCP server %q\n", name)
+		} else {
+			fmt.Printf("Disabled MCP server %q\n", name)
+		}
+		printMCPStatus(a)
+		return
+	}
+	fmt.Println("Usage: /mcp | /mcp reload | /mcp add NAME -- command args… | /mcp add NAME --url URL | /mcp remove NAME | /mcp enable NAME | /mcp disable NAME")
 }
 
 func parseMCPAddArgs(rest string) (string, MCPServerConfig, error) {

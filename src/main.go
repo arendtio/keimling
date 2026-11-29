@@ -141,6 +141,7 @@ type fileConfig struct {
 	PublicURL             string                     `json:"public_url"`
 	MCPServers            map[string]MCPServerConfig `json:"mcpServers,omitempty"`
 	MCPStart              string                     `json:"mcp_start,omitempty"`
+	MCP                   mcpPrefsConfig             `json:"mcp,omitempty"`
 	ModelProviders        []modelProvider            `json:"model_providers,omitempty"`
 	ActiveModelProviderID string                     `json:"active_model_provider_id,omitempty"`
 	Skills                skillPrefsConfig           `json:"skills,omitempty"`

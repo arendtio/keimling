@@ -243,6 +243,7 @@ func newAppServer(opts appServerOpts) *appServer {
 	s.mux.Handle("/api/mcp/start", s.requireSecret(http.HandlerFunc(s.handleMCPStart)))
 	s.mux.Handle("/api/mcp/before", s.requireSecret(http.HandlerFunc(s.handleMCPBefore)))
 	s.mux.Handle("/api/mcp/remove", s.requireSecret(http.HandlerFunc(s.handleMCPRemove)))
+	s.mux.Handle("/api/mcp/enabled", s.requireSecret(http.HandlerFunc(s.handleMCPEnabled)))
 	s.mux.Handle("/api/mcp/reload", s.requireSecret(http.HandlerFunc(s.handleMCPReload)))
 	s.mux.Handle("/api/mcp/reload-one", s.requireSecret(http.HandlerFunc(s.handleMCPReloadOne)))
 	s.mux.Handle("/api/mcp/log", s.requireSecret(http.HandlerFunc(s.handleMCPLog)))
@@ -1644,6 +1645,38 @@ func (s *appServer) handleMCPRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "warning": warning, "servers": s.agent.ensureMCP().Status()})
+}
+
+func (s *appServer) handleMCPEnabled(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.agent == nil {
+		http.Error(w, "no agent", http.StatusServiceUnavailable)
+		return
+	}
+	var body struct {
+		Name    string `json:"name"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
+		http.Error(w, "name required", http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if err := setMCPServerOn(s.agent.Cfg.ConfigPath, name, body.Enabled); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.agent.reconnectMCP(r.Context(), name)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      true,
+		"name":    name,
+		"enabled": body.Enabled,
+		"servers": s.agent.ensureMCP().Status(),
+	})
 }
 
 func (s *appServer) handleMCPSignIn(w http.ResponseWriter, r *http.Request) {

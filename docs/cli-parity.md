@@ -124,6 +124,7 @@ Routes live on the host mux: `host.go:495-507`. UI: instance list
 | Skills list/search/preview/review/install/check/update/remove/add | Skills settings (`app.js:7509`, `/api/skills/*`) | `/skills ...` (`skills_cli.go:11-236`), same operations | `appserver.go:180-191`, `skills*.go` | - |
 | Skills enable/disable + policy | `POST /api/skills/enabled`, `/api/skills/policy` (`appserver.go:181-182`) | - | `skills_prefs.go` | CLI missing |
 | MCP list/add/remove/reload | MCP settings (`app.js:4792`, `app.js:8269`, `app.js:8305`) | `/mcp [list\|reload\|add\|remove]` (`mcp_cli.go:10-70`) | `appserver.go:192-198`, `mcp*.go` | - |
+| MCP enable/disable | Checkbox per server in MCP settings (`POST /api/mcp/enabled`) | `/mcp enable NAME`, `/mcp disable NAME` (`mcp_cli.go`) | `appserver.go`, `mcp_prefs.go` | - |
 | MCP reload-one / log / allow / OAuth sign-in | `/api/mcp/reload-one`, `/log`, `/allow`, `/sign-in` (`appserver.go:199-202`) | - | `mcp_oauth.go`, `mcp_lazy.go` | CLI missing |
 | MCP tool discovery | `find_tools` (`low_context.go:69`) | same tool (`agent_tools.go:48`) | `low_context.go`, `mcp.go:469` | - |
 | Data processing | `data_processing` tool (`datalang_tool.go:197`) | same tool | `datalang*.go`, `requirements/technical/06-datalang.md` | - |

@@ -20,7 +20,7 @@ type skillPrefsConfig struct {
 	Disabled      []string `json:"disabled,omitempty"`
 }
 
-func skillNameListed(list []string, name string) bool {
+func nameListed(list []string, name string) bool {
 	name = strings.TrimSpace(name)
 	for _, s := range list {
 		if s == name {
@@ -30,7 +30,7 @@ func skillNameListed(list []string, name string) bool {
 	return false
 }
 
-func skillNameDrop(list []string, name string) []string {
+func nameDrop(list []string, name string) []string {
 	name = strings.TrimSpace(name)
 	out := make([]string, 0, len(list))
 	for _, s := range list {
@@ -43,7 +43,7 @@ func skillNameDrop(list []string, name string) []string {
 
 func (p *skillPrefsConfig) note(name string) {
 	name = strings.TrimSpace(name)
-	if name == "" || skillNameListed(p.Enabled, name) || skillNameListed(p.Disabled, name) {
+	if name == "" || nameListed(p.Enabled, name) || nameListed(p.Disabled, name) {
 		return
 	}
 	if p.AutoEnableNew {
@@ -110,10 +110,10 @@ func (a *Agent) skillEnabled(name string) bool {
 		return true
 	}
 	name = strings.TrimSpace(name)
-	if skillNameListed(fc.Skills.Disabled, name) {
+	if nameListed(fc.Skills.Disabled, name) {
 		return false
 	}
-	return skillNameListed(fc.Skills.Enabled, name)
+	return nameListed(fc.Skills.Enabled, name)
 }
 
 func (a *Agent) setSkillEnabled(name string, on bool) error {
@@ -128,8 +128,8 @@ func (a *Agent) setSkillEnabled(name string, on bool) error {
 		if !cfg.Skills.Seeded {
 			cfg.Skills.Seeded = true
 		}
-		cfg.Skills.Enabled = skillNameDrop(cfg.Skills.Enabled, name)
-		cfg.Skills.Disabled = skillNameDrop(cfg.Skills.Disabled, name)
+		cfg.Skills.Enabled = nameDrop(cfg.Skills.Enabled, name)
+		cfg.Skills.Disabled = nameDrop(cfg.Skills.Disabled, name)
 		if on {
 			cfg.Skills.Enabled = append(cfg.Skills.Enabled, name)
 			return

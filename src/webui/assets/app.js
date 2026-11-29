@@ -9293,7 +9293,7 @@
     else if (s.source === "config") from = " · config.json";
     else if (s.source === "plugin") from = " · plugin " + (s.source_name || "");
     return {
-      line: (s.transport || "") + " · " + (s.status || "") + from + authNote +
+      line: (s.transport || "") + " · " + (s.disabled ? "off" : (s.status || "")) + from + authNote +
         (errText ? " — " + errText : "") +
         (s.tools && s.tools.length ? " · " + s.tools.length + " tools" : ""),
       errText: errText,
@@ -9323,7 +9323,7 @@
     if (!names.length) {
       var empty = document.createElement("p");
       empty.className = "hint";
-      empty.textContent = "This server has not listed tools yet. Reload after it connects, then open it again.";
+      empty.textContent = s.disabled ? "This server is off. Reload it on the MCP list." : "This server has not listed tools yet. Reload after it connects, then open it again.";
       list.appendChild(empty);
     } else {
       var hint = document.createElement("p");
@@ -9689,6 +9689,33 @@
         var li = document.createElement("li");
         var head = document.createElement("div");
         head.className = "skill-head";
+        var box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = !s.disabled;
+        box.title = "Use this MCP server";
+        box.setAttribute("aria-label", "Use " + (s.name || "server"));
+        box.addEventListener("change", function () {
+          var want = box.checked;
+          showMcpErr("");
+          box.disabled = true;
+          fetch(apiURL("/api/mcp/enabled"), {
+            method: "POST",
+            headers: headers(),
+            body: JSON.stringify({ name: s.name, enabled: want }),
+          })
+            .then(function (r) {
+              return r.json().then(function (j) {
+                if (!r.ok) throw new Error((j && (j.error || j.message)) || r.status);
+                return j;
+              });
+            })
+            .then(function (j) { renderMcpServers(j.servers || []); })
+            .catch(function (e) {
+              box.checked = !want;
+              showMcpErr(e.message || e);
+            })
+            .finally(function () { box.disabled = false; });
+        });
         var title = document.createElement("div");
         title.className = "skill-name";
         title.textContent = s.name || "";
@@ -9697,6 +9724,7 @@
         open.className = "ghost";
         open.textContent = "Details";
         open.addEventListener("click", function () { openMcpToolDialog(s.name); });
+        head.appendChild(box);
         head.appendChild(title);
         head.appendChild(open);
         var meta = document.createElement("div");
