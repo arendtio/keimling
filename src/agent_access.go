@@ -433,10 +433,11 @@ func (a *Agent) workspacePrompt() string {
 	}
 	id := strings.TrimSpace(a.Cfg.WorkspaceID)
 	root := strings.TrimSpace(a.Cfg.WorkspaceRoot)
-	name := ""
+	name, instructions := "", ""
 	if id != "" {
 		if meta, err := readWorkspaceMeta(id); err == nil {
 			name = strings.TrimSpace(meta.Name)
+			instructions = strings.TrimSpace(meta.Instructions)
 			if root == "" {
 				root = strings.TrimSpace(meta.Root)
 			}
@@ -461,6 +462,9 @@ func (a *Agent) workspacePrompt() string {
 		fmt.Fprintf(&b, "Working directory: %s.\n", root)
 	}
 	b.WriteString("Commands start in this directory.")
+	if instructions != "" {
+		b.WriteString("\n\nWorkspace instructions from the user:\n" + instructions)
+	}
 	return b.String()
 }
 
@@ -527,9 +531,14 @@ func (a *Agent) withModelNote(base string) string {
 		t := a.callChatTarget()
 		providers, active, ok := a.liveProviders()
 		if ok {
-			_, m := findProviderModel(providers, t.Model, t.ProviderID)
-			if m == nil {
-				_, m = findProviderModel(providers, t.Model, active)
+			// The note belongs to the answering model. A model id that another
+			// provider also lists must not lend its note to this call.
+			m := (*providerModel)(nil)
+			if p := modelProviderByID(providers, t.ProviderID); p != nil {
+				p.ensureProviderModels()
+				m = providerModelByID(p.Models, t.Model)
+			} else if _, found := findProviderModel(providers, t.Model, active); found != nil {
+				m = found
 			}
 			if m != nil {
 				note = strings.TrimSpace(m.Instructions)

@@ -258,6 +258,10 @@
   var autopilotInstructionsSave = document.getElementById("autopilot-instructions-save");
   var autopilotInstructionsReset = document.getElementById("autopilot-instructions-reset");
   var autopilotInstructionsUndo = document.getElementById("autopilot-instructions-undo");
+  var workspaceInstructionsEl = document.getElementById("workspace-instructions");
+  var workspaceInstructionsStatus = document.getElementById("workspace-instructions-status");
+  var workspaceInstructionsErr = document.getElementById("workspace-instructions-err");
+  var workspaceInstructionsSave = document.getElementById("workspace-instructions-save");
   var threadAutopilotCustom = false;
   var threadAutopilotSaved = "";
   var threadAutopilotUndoText = "";
@@ -3933,6 +3937,7 @@
           if (workspaceToggle) workspaceToggle.title = (cur && cur.name) || "";
           renderWorkspaceList(workspaceSearch && workspaceSearch.value);
           if (workspaceDialog && workspaceDialog.open) renderWorkspaceManage();
+          applyWorkspaceInstructions();
         });
       })
       .catch(function (err) {
@@ -8665,6 +8670,54 @@
       });
   }
 
+  function applyWorkspaceInstructions() {
+    var here = null;
+    for (var i = 0; i < workspacesCache.length; i++) {
+      if (workspacesCache[i].id === currentWorkspaceID) here = workspacesCache[i];
+    }
+    var text = (here && here.instructions) || "";
+    if (workspaceInstructionsEl) workspaceInstructionsEl.value = text;
+    if (workspaceInstructionsErr) workspaceInstructionsErr.hidden = true;
+    if (workspaceInstructionsStatus) {
+      workspaceInstructionsStatus.textContent = text
+        ? "Saved for this workspace. Every chat in it uses this text."
+        : "No text for this workspace yet. Saving adds it to every chat in it.";
+    }
+  }
+
+  function loadWorkspaceInstructions() {
+    if (!connected) return Promise.resolve();
+    return loadWorkspaces().then(applyWorkspaceInstructions);
+  }
+
+  if (workspaceInstructionsSave) {
+    workspaceInstructionsSave.addEventListener("click", function () {
+      if (!currentWorkspaceID) return;
+      var text = workspaceInstructionsEl ? workspaceInstructionsEl.value : "";
+      workspaceInstructionsSave.disabled = true;
+      fetch(apiURL("/api/workspaces/instructions"), {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ id: currentWorkspaceID, instructions: text }),
+      })
+        .then(readJSONResponse)
+        .then(function () {
+          workspaceInstructionsSave.disabled = false;
+          return loadWorkspaces();
+        })
+        .then(function () {
+          if (workspaceInstructionsStatus) workspaceInstructionsStatus.textContent = "Saved for this workspace.";
+        })
+        .catch(function (err) {
+          workspaceInstructionsSave.disabled = false;
+          if (workspaceInstructionsErr) {
+            workspaceInstructionsErr.hidden = false;
+            workspaceInstructionsErr.textContent = String(err.message || err);
+          }
+        });
+    });
+  }
+
   function openAutopilotDialog() {
     selectSidebar("instructions");
   }
@@ -10244,7 +10297,10 @@
       }).catch(function () {});
     }
     if (tab === "connections") loadMcpList().catch(function () {});
-    if (tab === "instructions") loadThreadAutopilot();
+    if (tab === "instructions") {
+      loadThreadAutopilot();
+      loadWorkspaceInstructions();
+    }
     if (tab === "chapters") renderChapters();
     syncSidePoll();
   }

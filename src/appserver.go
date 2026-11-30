@@ -214,6 +214,7 @@ func newAppServer(opts appServerOpts) *appServer {
 	s.mux.Handle("/api/workspaces/switch", s.requireSecret(http.HandlerFunc(s.handleWorkspaceSwitch)))
 	s.mux.Handle("/api/workspaces/hide", s.requireSecret(http.HandlerFunc(s.handleWorkspaceHide)))
 	s.mux.Handle("/api/workspaces/rename", s.requireSecret(http.HandlerFunc(s.handleWorkspaceRename)))
+	s.mux.Handle("/api/workspaces/instructions", s.requireSecret(http.HandlerFunc(s.handleWorkspaceInstructions)))
 	s.mux.Handle("/api/workspaces/restore", s.requireSecret(http.HandlerFunc(s.handleWorkspaceRestore)))
 	s.mux.Handle("/api/threads", s.requireSecret(http.HandlerFunc(s.handleThreads)))
 	s.mux.Handle("/api/threads/switch", s.requireSecret(http.HandlerFunc(s.handleThreadSwitch)))
@@ -628,6 +629,28 @@ func (s *appServer) handleWorkspaceRename(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ws, err := renameWorkspace(body.ID, body.Name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(ws)
+}
+
+func (s *appServer) handleWorkspaceInstructions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		ID           string `json:"id"`
+		Instructions string `json:"instructions"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	ws, err := setWorkspaceInstructions(body.ID, body.Instructions)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

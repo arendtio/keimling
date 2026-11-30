@@ -118,6 +118,17 @@ ends safely.
   the thread text so later global edits apply again. A thread with no saved
   text follows the global prompt live.
 
+## Workspace instructions
+
+Sidebar → Instructions also holds one text per workspace, stored in that
+workspace's `meta.json`. It is part of the system prompt of every chat in the
+workspace — a fresh thread, another model, a restarted process — and appears
+there as a "Workspace instructions from the user" block after the working
+directory. It is not per thread, so editing it changes every chat in that
+workspace on its next request. Clearing the field removes the block. A chat in
+another workspace never sees it. Settings → a model's Instructions are separate:
+that note is added only when that model answers a call.
+
 ## Thread chat model
 
 The composer model is the main chat model for the open thread. A thread with no

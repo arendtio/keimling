@@ -1419,6 +1419,15 @@
               <button type="button" id="autopilot-instructions-reset" class="ghost">Reset to global</button>
             </div>
           </form>
+          <form id="workspace-instructions-form" class="context-panel">
+            <p id="workspace-instructions-status" class="hint"></p>
+            <label class="field" for="workspace-instructions">What every chat in this workspace should know</label>
+            <textarea id="workspace-instructions" class="autopilot-instructions" rows="8" spellcheck="false" placeholder="Saved for this workspace, added to the system prompt of every thread in it."></textarea>
+            <p id="workspace-instructions-err" class="gate-err" hidden></p>
+            <div class="skills-row">
+              <button type="button" id="workspace-instructions-save">Save for this workspace</button>
+            </div>
+          </form>
         </div>
       </aside>
     </div>

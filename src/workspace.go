@@ -33,6 +33,8 @@ type WorkspaceMeta struct {
 	Builtin   bool      `json:"builtin,omitempty"`
 	Hidden    bool      `json:"hidden,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Instructions are the user's text for every thread in this workspace.
+	Instructions string `json:"instructions,omitempty"`
 }
 
 type ThreadMeta struct {
@@ -156,6 +158,28 @@ func readWorkspaceMeta(id string) (WorkspaceMeta, error) {
 	}
 	if err := json.Unmarshal(b, &m); err != nil {
 		return m, err
+	}
+	return m, nil
+}
+
+// setWorkspaceInstructions stores the user's text for every thread in the
+// workspace. An empty text removes it.
+func setWorkspaceInstructions(id, text string) (WorkspaceMeta, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return WorkspaceMeta{}, fmt.Errorf("id required")
+	}
+	m, err := readWorkspaceMeta(id)
+	if err != nil {
+		return WorkspaceMeta{}, fmt.Errorf("unknown workspace")
+	}
+	text = strings.TrimSpace(text)
+	if len([]rune(text)) > 20000 {
+		return WorkspaceMeta{}, fmt.Errorf("instructions are too long")
+	}
+	m.Instructions = text
+	if err := writeWorkspaceMeta(m); err != nil {
+		return WorkspaceMeta{}, err
 	}
 	return m, nil
 }

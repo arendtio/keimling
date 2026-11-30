@@ -192,3 +192,13 @@ Fit: with a workspace thread open, Now shows that workspace's name and that thre
 - **Fit criterion:** A merged worktree is removed from disk. The entry is still listed. The cleanup drops exactly that entry and keeps a workspace whose folder exists, a workspace an instance still lists, the current workspace, and the home workspace. Deleting an agent instance triggers the same cleanup.
 - **Priority:** shall
 - **Status:** confirmed
+
+### REQ-WS-14 Instructions for a whole workspace
+
+- **Bin:** explicit requirement
+- **Statement:** The user shall save one instruction text per workspace, stored in the workspace metadata. It shall be part of the system prompt of every chat in that workspace, in the next request after saving, in a fresh thread, and with any chat model. Another workspace shall not carry it.
+- **Origin:** User, 2026-11-30 (quote: „ich bräuchte eigentlich auch die Möglichkeit, pro Workspace Custom Instructions zu setzen, also dass in einem bestimmten Workspace immer eine bestimmte Anweisung Teil des System Prompts ist").
+- **Rationale:** Repository facts belong to the workspace, not to each new thread. Repeating the same paragraph in every thread is work the app can do once.
+- **Fit criterion:** The Instructions page offers a field for the open workspace and saves it. The next request's instructions contain a "Workspace instructions from the user" block with that text. A new thread and a thread that switched to another model keep it. Clearing the field removes the block. A chat in another workspace does not show it.
+- **Priority:** shall
+- **Status:** confirmed
