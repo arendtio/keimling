@@ -3074,6 +3074,9 @@ button.wide { width: 100%; max-width: 100%; }
   }
   .composer.is-mobile .composer-row,
   .composer.is-mobile .composer-row textarea { touch-action: none; }
+  /* A grown field scrolls again; the input is collapsed only at its rest size. */
+  .composer.is-mobile.is-tall .composer-row,
+  .composer.is-mobile.is-tall .composer-row textarea { touch-action: pan-y; }
   .composer.is-mobile.is-collapsed { display: none; }
   .composer-restore:not([hidden]) {
     position: fixed;
@@ -3089,6 +3092,7 @@ button.wide { width: 100%; max-width: 100%; }
     border-radius: 99px;
     border: 1px solid var(--line);
     background: color-mix(in srgb, var(--chrome) 90%, var(--panel));
+    color: var(--fg);
     box-shadow: 0 6px 18px color-mix(in srgb, #000 24%, transparent);
   }
   .composer-restore svg { width: 1.1rem; height: 1.1rem; }

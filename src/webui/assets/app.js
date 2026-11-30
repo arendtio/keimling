@@ -3352,6 +3352,16 @@
         textField.style.height = (textField.offsetHeight + floor - textPage.offsetHeight) + "px";
       }
     }
+    // Downward collapse belongs to the resting composer; a grown field scrolls instead.
+    var tall = false;
+    if (composerMobile) {
+      Array.prototype.forEach.call(document.querySelectorAll("#composer .composer-page"), function (page) {
+        if (page.hidden) return;
+        var field = page.querySelector("textarea");
+        if (field && field.offsetParent && field.offsetHeight > fieldMin(field) + 1) tall = true;
+      });
+    }
+    form.classList.toggle("is-tall", tall);
     var visible = document.getElementById("composer-page-" + composerPageId);
     var trackH = visible ? visible.offsetHeight : 0;
     if (composerMobile && floor > trackH) trackH = floor;
