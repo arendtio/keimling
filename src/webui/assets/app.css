@@ -3444,10 +3444,9 @@ button.wide { width: 100%; max-width: 100%; }
   min-height: 0;
   flex: 1 1 auto;
 }
-/* Fullscreen is a cinema surface in both schemes. Literal colors keep the panel
-   and its chat-ref bar dark whatever the theme, scheme, or engine supplies. */
+/* Fullscreen is a cinema surface in both schemes. Avoid grouping browser-specific
+   fullscreen pseudos: one unsupported selector invalidates the whole list. */
 .side-panel:fullscreen,
-.side-panel:-webkit-full-screen,
 .side-panel.is-panel-fullscreen {
   display: flex;
   --bg: #101315;
@@ -3466,10 +3465,8 @@ button.wide { width: 100%; max-width: 100%; }
   box-sizing: border-box;
 }
 .side-panel:fullscreen::backdrop,
-.side-panel:-webkit-full-screen::backdrop,
 .side-panel.is-panel-fullscreen::backdrop { background: #101315; }
 .side-panel:fullscreen .side-chat-ref,
-.side-panel:-webkit-full-screen .side-chat-ref,
 .side-panel.is-panel-fullscreen .side-chat-ref {
   background: #101315;
   border-top-color: #39423b;
