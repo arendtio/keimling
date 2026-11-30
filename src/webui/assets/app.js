@@ -233,6 +233,7 @@
   var setApprovalPolicy = document.getElementById("set-approval-policy");
   var setToolAsk = document.getElementById("set-tool-ask");
   var setArtifactProxy = document.getElementById("set-artifact-proxy");
+  var setOutputFilter = document.getElementById("set-output-filter");
   var setOverrideAgentMode = document.getElementById("set-override-agent-mode");
   var editAutopilotText = document.getElementById("edit-autopilot-text");
   var editReviewText = document.getElementById("edit-review-text");
@@ -2487,6 +2488,7 @@
     if (setApprovalPolicy) setApprovalPolicy.value = approvalPolicyBaseline;
     renderToolAsk(j.tool_ask);
     if (setArtifactProxy) setArtifactProxy.checked = !!j.artifact_proxy;
+    if (setOutputFilter) setOutputFilter.checked = !!j.output_filter;
     if (setOverrideAgentMode) setOverrideAgentMode.checked = !!j.override_agent_mode;
     if (setAutopilotInstructionsUndo) setAutopilotInstructionsUndo.hidden = true;
     setMaxSteps.value = j.max_steps != null ? j.max_steps : 200;
@@ -2645,6 +2647,7 @@
       mcp_parallel: setMCPParallel ? parseInt(setMCPParallel.value, 10) : 10,
       idle_sound: !!(setIdleSound && setIdleSound.checked),
       idle_notify: !!(setIdleNotify && setIdleNotify.checked),
+      output_filter: !!(setOutputFilter && setOutputFilter.checked),
     };
     if (agentSettingsLoaded) {
       body.web = setWeb ? setWeb.checked : false;

@@ -20,7 +20,7 @@ func TestLongOutputAlwaysUsesSuccessfulFilter(t *testing.T) {
 	defer server.Close()
 	c := NewClient("")
 	c.BaseURL = server.URL + "/v1"
-	a := &Agent{Client: c}
+	a := &Agent{Client: c, Cfg: Config{OutputFilter: true}}
 	original := "exit_code=0\n" + strings.Repeat("CPU: Intel i7-4770S 3.10GHz\n", 11)
 	result := a.filterExecResult(context.Background(), "Identify CPU", `{"command":"lscpu"}`, original)
 	if result == original {

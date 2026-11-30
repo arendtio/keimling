@@ -29,7 +29,7 @@ func TestExecJSONArgumentsDecoded(t *testing.T) {
 }
 func TestPlanDefinitions(t *testing.T) {
 	names := map[string]bool{}
-	for _, x := range definitions(false) {
+	for _, x := range definitions(false, false) {
 		name, _ := x["name"].(string)
 		names[name] = true
 	}

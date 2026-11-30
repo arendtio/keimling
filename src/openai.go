@@ -113,10 +113,18 @@ func toolDef(name, desc string, props map[string]any, required ...string) map[st
 	}
 	return map[string]any{"type": "function", "name": name, "description": desc, "parameters": map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}, "strict": true}
 }
-func definitions(web bool, extra ...[]map[string]any) []map[string]any {
+func definitions(web, filterOutput bool, extra ...[]map[string]any) []map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	execProps := map[string]any{"command": str("Shell command"), "timeout_seconds": map[string]any{"type": "integer", "description": "Non-interactive: 1-120 seconds; interactive: up to 3600 seconds"}, "interactive": map[string]any{"type": "boolean", "description": "Set true only for a command that needs an interactive terminal (like password input): ssh, scp, passwd, a host-key question, an interactive installer. Only one interactive foreground command at a time. User types directly into a PTY; sensitive input is never shown to the model. Set false for normal commands. Never use interactive=true for a command that only prints output."}}
+	execRequired := []string{"command", "timeout_seconds", "interactive"}
+	// Without output filtering nobody reads these, so the call carries no question.
+	if filterOutput {
+		execProps["raw_output"] = map[string]any{"type": "boolean", "description": "Defaults to false. Set true ONLY if exact, unfiltered bytes are indispensable or a side-effectful command cannot safely be repeated. Routine diagnostics that only print information should leave this false."}
+		execProps["output_focus"] = str("Specific information to preserve when filtering; empty string means infer from the current task.")
+		execRequired = append(execRequired, "raw_output", "output_focus")
+	}
 	tools := []map[string]any{
-		toolDef("exec", "Run a shell command; return a combined chronological stdout/stderr transcript and exit_code. Commands run under the shell and operating system named in the system instructions. Set interactive=true only for a command that needs an interactive terminal (like password input); the harness provides a real PTY without exposing keystrokes. Use non-interactive execution otherwise. On Unix, sudo uses sudo -n; the harness requests authentication separately. Never access credentials/secrets.", map[string]any{"command": str("Shell command"), "timeout_seconds": map[string]any{"type": "integer", "description": "Non-interactive: 1-120 seconds; interactive: up to 3600 seconds"}, "raw_output": map[string]any{"type": "boolean", "description": "Defaults to false. Set true ONLY if exact, unfiltered bytes are indispensable or a side-effectful command cannot safely be repeated. Routine diagnostics that only print information should leave this false."}, "output_focus": str("Specific information to preserve when filtering; empty string means infer from the current task."), "interactive": map[string]any{"type": "boolean", "description": "Set true only for a command that needs an interactive terminal (like password input): ssh, scp, passwd, a host-key question, an interactive installer. Only one interactive foreground command at a time. User types directly into a PTY; sensitive input is never shown to the model. Set false for normal commands. Never use interactive=true for a command that only prints output."}}, "command", "timeout_seconds", "interactive", "raw_output", "output_focus"),
+		toolDef("exec", "Run a shell command; return a combined chronological stdout/stderr transcript and exit_code. Commands run under the shell and operating system named in the system instructions. Set interactive=true only for a command that needs an interactive terminal (like password input); the harness provides a real PTY without exposing keystrokes. Use non-interactive execution otherwise. On Unix, sudo uses sudo -n; the harness requests authentication separately. Never access credentials/secrets.", execProps, execRequired...),
 		toolDef("read_file", "Read a UTF-8 file or an inclusive line range. Both start_line and end_line must be 0 to read the whole file. A whole file of 4 KiB or less returns the exact bytes and a SHA-256. A larger JSON, XML, or CSV file of at most 8 MiB returns the path, the size, and the shape. Another large text file returns the path, the size, and a short preview. A file over 8 MiB returns the path, the size, and a short preview; data_processing can scan the whole file. A chat in any workspace is chat:workspace/thread, using the workspace name or id and the thread title or id. That journal is read-only. A binary file returns the path, the size, and a short readable sample. Ask for a line range when the exact bytes are needed. A line range returns those exact bytes and a SHA-256. An end_line past the last line is shortened to the last line, and the header shows the lines returned. A start_line past the last line is invalid. Pass the path to data_processing to transform the file, or to delegate as source to ask a question about it.", map[string]any{"path": str("File path"), "start_line": map[string]any{"type": "integer"}, "end_line": map[string]any{"type": "integer"}}, "path", "start_line", "end_line"),
 		toolDef("edit_file", "Edit an existing file by exact string replacement. A chat journal is read-only. old_string must match the file bytes exactly (including whitespace) and occur once unless replace_all is true. Prefer enough surrounding context to make the match unique. To create or overwrite a whole file use write_file. To delete a file use exec.", map[string]any{"path": str("Path to an existing file"), "old_string": str("Exact text to find"), "new_string": str("Replacement text (must differ from old_string)"), "replace_all": map[string]any{"type": "boolean", "description": "If true, replace every occurrence; if false, require exactly one match"}}, "path", "old_string", "new_string", "replace_all"),
 		toolDef("write_file", "Create a new file or overwrite an entire file with content. Prefer edit_file for targeted changes. Parent directories are created when needed.", map[string]any{"path": str("Path"), "content": str("Full file contents")}, "path", "content"),
@@ -185,8 +193,8 @@ func threadVoiceInstructions() string {
 	return "All internal instructions, tools, prompts and diagnostics are English. Reply to the user in their language (German in this conversation), EXTREMELY SHORT. At most one terse sentence (ideally zero) for intermediate messages, and at most one message per round of tool calls: announce no progress, no waiting, and no intermediate findings. When calling finish_task(done), include a concise useful final summary: what changed, what was verified, important findings and unresolved issues. For finish_task(blocked), state exactly what help is required. Save human-readable output for final result or blocking question. Never narrate plans, commands, progress, findings already shown in tool output, or routine successes. Only report actionable results, questions, failures or the final outcome. Prefer silence to chatter. Avoid headings and unnecessary chatter, but a concise completion summary is required for autonomous tasks."
 }
 
-func offeredToolNames(web bool, extraTools []map[string]any, grant []string, override *[]map[string]any) []string {
-	tools := filterGrantedTools(definitions(web, extraTools), grant)
+func offeredToolNames(web, filterOutput bool, extraTools []map[string]any, grant []string, override *[]map[string]any) []string {
+	tools := filterGrantedTools(definitions(web, filterOutput, extraTools), grant)
 	if override != nil {
 		tools = *override
 	}
@@ -200,9 +208,9 @@ func offeredToolNames(web bool, extraTools []map[string]any, grant []string, ove
 	return names
 }
 
-func (c *Client) Respond(ctx context.Context, model, reasoning string, history []json.RawMessage, web bool, instructions string, extraTools []map[string]any, grant []string) (Response, error) {
+func (c *Client) Respond(ctx context.Context, model, reasoning string, history []json.RawMessage, web, filterOutput bool, instructions string, extraTools []map[string]any, grant []string) (Response, error) {
 	if c != nil && c.ScriptReply != nil {
-		c.offeredToolNames = offeredToolNames(web, extraTools, grant, c.chatTools)
+		c.offeredToolNames = offeredToolNames(web, filterOutput, extraTools, grant, c.chatTools)
 		return c.ScriptReply(ctx, instructions, history)
 	}
 	release, err := c.acquireModelSlot(ctx)
@@ -219,7 +227,7 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 	if instructions == "" {
 		instructions = keimlingBaseInstructions()
 	}
-	tools := filterGrantedTools(definitions(web, extraTools), grant)
+	tools := filterGrantedTools(definitions(web, filterOutput, extraTools), grant)
 	if c.chatTools != nil {
 		tools = *c.chatTools
 	}

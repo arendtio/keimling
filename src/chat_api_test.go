@@ -56,7 +56,7 @@ func TestClientHeaders(t *testing.T) {
 	c := NewClient("key")
 	c.BaseURL = srv.URL + "/google/v1beta"
 	c.SessionID = "thread-1"
-	if _, err := c.Respond(context.Background(), "gemini-4-argon", "", testHistory(), false, "", nil, nil); err != nil {
+	if _, err := c.Respond(context.Background(), "gemini-4-argon", "", testHistory(), false, false, "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if ua != "keimling/"+buildVersion || auth != "Bearer key" {
@@ -235,7 +235,7 @@ func TestChatCompletionsEmptyStreamIsRetriedOnce(t *testing.T) {
 	defer srv.Close()
 	c := NewClient("key")
 	c.BaseURL = srv.URL + "/openai/v1/chat/completions"
-	resp, err := c.Respond(context.Background(), "glm-5.3", "", testHistory(), false, "", nil, nil)
+	resp, err := c.Respond(context.Background(), "glm-5.3", "", testHistory(), false, false, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestRespondChatCompletionsStream(t *testing.T) {
 	c := NewClient("key")
 	c.BaseURL = srv.URL + "/openai/v1/chat/completions"
 	c.StreamText = func(s string) { streamed.WriteString(s) }
-	resp, err := c.Respond(context.Background(), "glm-5.3", "high", testHistory(), false, "be brief", nil, nil)
+	resp, err := c.Respond(context.Background(), "glm-5.3", "high", testHistory(), false, false, "be brief", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestRespondMessagesStream(t *testing.T) {
 	defer srv.Close()
 	c := NewClient("key")
 	c.BaseURL = srv.URL + "/anthropic/v1"
-	resp, err := c.Respond(context.Background(), "claude-opus-5", "high", testHistory(), false, "be brief", nil, nil)
+	resp, err := c.Respond(context.Background(), "claude-opus-5", "high", testHistory(), false, false, "be brief", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +368,7 @@ func TestRespondGeminiJSONArray(t *testing.T) {
 	defer srv.Close()
 	c := NewClient("key")
 	c.BaseURL = srv.URL + "/google/v1beta"
-	resp, err := c.Respond(context.Background(), "gemini-4-argon", "", testHistory(), false, "", nil, nil)
+	resp, err := c.Respond(context.Background(), "gemini-4-argon", "", testHistory(), false, false, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +389,7 @@ func TestRespondChatCompletionsJSON(t *testing.T) {
 	defer srv.Close()
 	c := NewClient("key")
 	c.BaseURL = srv.URL + "/openai/v1/chat/completions"
-	resp, err := c.Respond(context.Background(), "glm-5.3", "", testHistory(), false, "", nil, nil)
+	resp, err := c.Respond(context.Background(), "glm-5.3", "", testHistory(), false, false, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +412,7 @@ func TestRespondGeminiStream(t *testing.T) {
 	defer srv.Close()
 	c := NewClient("key")
 	c.BaseURL = srv.URL + "/google/v1beta"
-	resp, err := c.Respond(context.Background(), "gemini-4-argon", "high", testHistory(), false, "be brief", nil, nil)
+	resp, err := c.Respond(context.Background(), "gemini-4-argon", "high", testHistory(), false, false, "be brief", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

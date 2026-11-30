@@ -53,11 +53,12 @@ type Config struct {
 	DisableExternal                                                          bool
 	Search                                                                   searchConfig
 	Web                                                                      bool
+	OutputFilter                                                             bool // side model condenses long exec output
 	CompactParallel                                                          bool // parallel leaf distill/summarize (API); off for local models
 	// OverrideAgentMode keeps the user mode instead of the definition mode.
-	OverrideAgentMode bool
-	MaxSteps, ContextLimit                                                   int
-	MCPParallel                                                              int // simultaneous MCP calls; 0 means 10
+	OverrideAgentMode      bool
+	MaxSteps, ContextLimit int
+	MCPParallel            int // simultaneous MCP calls; 0 means 10
 	// WatchesLive means a wake loop runs for this process, so a thread may keep
 	// watches. The CLI has none; server and GUI start one.
 	WatchesLive bool
@@ -119,6 +120,7 @@ type fileConfig struct {
 		ArtifactProxy           bool            `json:"artifact_proxy,omitempty"`
 		IdleSound               bool            `json:"idle_sound,omitempty"`
 		IdleNotify              bool            `json:"idle_notify,omitempty"`
+		OutputFilter            bool            `json:"output_filter,omitempty"`
 	} `json:"features"`
 	Reasoning             string                     `json:"reasoning,omitempty"`
 	VoiceModel            string                     `json:"voice_model,omitempty"`
@@ -629,6 +631,7 @@ func main() {
 	a.Cfg.SpeechProviderID = strings.TrimSpace(fc.SpeechProviderID)
 	a.Cfg.IdleSound = fc.Features.IdleSound
 	a.Cfg.IdleNotify = fc.Features.IdleNotify
+	a.Cfg.OutputFilter = fc.Features.OutputFilter
 	a.applyDefinitionApproval()
 	if ch, chErr := loadCharter(*session); chErr == nil {
 		a.Charter = ch

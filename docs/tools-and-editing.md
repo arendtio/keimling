@@ -11,7 +11,9 @@ a command should answer through `output_focus`; the output filter answers that
 question briefly and accurately while the raw output stays visible to the user.
 Filtering preserves exact error codes, numbers, paths, and other decisive facts,
 never invents anything, and is skipped for short outputs, `raw_output=true`, and
-interactive commands.
+interactive commands. It is off by default: Settings → "Filter long exec output"
+(`features.output_filter`) turns it on, and only then does the `exec` schema carry
+`output_focus` and `raw_output`.
 
 Failed tools are rendered as errors (red `✗`), never as a green checkmark.
 

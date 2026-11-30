@@ -275,7 +275,7 @@ func TestAppServerNewChatAndSettings(t *testing.T) {
 	h := srv.Handler()
 
 	a.Client = &Client{BaseURL: "https://api.openai.com/v1"}
-	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"base_url":"http://127.0.0.1:8080/v1","mode":"ask","model":"m2","reasoning":"low","web":false,"max_steps":12}`))
+	req := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"base_url":"http://127.0.0.1:8080/v1","mode":"ask","model":"m2","reasoning":"low","web":false,"max_steps":12,"output_filter":true}`))
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -283,7 +283,7 @@ func TestAppServerNewChatAndSettings(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("settings: %d %s", rec.Code, rec.Body.String())
 	}
-	if a.Cfg.Mode != "ask" || a.Cfg.Model != "m2" || a.Cfg.Reasoning != "low" || a.Cfg.Web || a.Cfg.MaxSteps != 12 {
+	if a.Cfg.Mode != "ask" || a.Cfg.Model != "m2" || a.Cfg.Reasoning != "low" || a.Cfg.Web || a.Cfg.MaxSteps != 12 || !a.Cfg.OutputFilter {
 		t.Fatalf("cfg %#v", a.Cfg)
 	}
 	if a.Cfg.BaseURL != "http://127.0.0.1:8080/v1" || a.Client.BaseURL != "http://127.0.0.1:8080/v1" {

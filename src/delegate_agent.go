@@ -30,7 +30,7 @@ func toolDefinitionName(t map[string]any) string {
 // delegateToolGrant is the caller's grant without the tools a subagent must
 // not use: delegate would recurse, and finish_task belongs to the parent task.
 // A nil caller grant means every tool, so the result is an explicit list.
-func delegateToolGrant(web bool, extra []map[string]any, grant []string) []string {
+func delegateToolGrant(web, filterOutput bool, extra []map[string]any, grant []string) []string {
 	skip := map[string]bool{"delegate": true, "finish_task": true}
 	seen := map[string]bool{}
 	out := []string{}
@@ -43,7 +43,7 @@ func delegateToolGrant(web bool, extra []map[string]any, grant []string) []strin
 		out = append(out, name)
 	}
 	if grant == nil {
-		for _, t := range definitions(web, extra) {
+		for _, t := range definitions(web, filterOutput, extra) {
 			add(toolDefinitionName(t))
 		}
 		return out
@@ -107,12 +107,12 @@ func (a *Agent) runDelegateAgent(ctx context.Context, args DelegateArgs, model, 
 	}
 
 	extra := sub.chatExtraTools()
-	grant := delegateToolGrant(sub.Cfg.Web, extra, sub.instanceToolGrant())
+	grant := delegateToolGrant(sub.Cfg.Web, sub.Cfg.OutputFilter, extra, sub.instanceToolGrant())
 	instructions := sharedWorkInstructions() + delegateAgentRules
 	steps := delegateStepLimit(sub.Cfg.MaxSteps)
 	last := ""
 	for step := 0; step < steps; step++ {
-		resp, err := sub.sideClient(model).Respond(ctx, model, effort, sub.History, sub.Cfg.Web, instructions, extra, grant)
+		resp, err := sub.sideClient(model).Respond(ctx, model, effort, sub.History, sub.Cfg.Web, sub.Cfg.OutputFilter, instructions, extra, grant)
 		if err != nil {
 			return "", err
 		}

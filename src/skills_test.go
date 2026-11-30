@@ -64,7 +64,7 @@ func TestSkillRegistryPrecedence(t *testing.T) {
 
 func TestReadSkillFilePathHint(t *testing.T) {
 	found := false
-	for _, tool := range definitions(false) {
+	for _, tool := range definitions(false, false) {
 		if tool["name"] != "read_skill_file" {
 			continue
 		}

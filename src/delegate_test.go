@@ -191,7 +191,7 @@ func mustMessage(role, content string) json.RawMessage {
 
 func TestDelegateToolRequiresAnImageArgument(t *testing.T) {
 	var found bool
-	for _, tool := range definitions(false) {
+	for _, tool := range definitions(false, false) {
 		if tool["name"] != "delegate" {
 			continue
 		}
@@ -369,7 +369,7 @@ func (r rewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func TestDelegateToolGrantDropsRecursionAndFinish(t *testing.T) {
-	got := delegateToolGrant(true, nil, nil)
+	got := delegateToolGrant(true, false, nil, nil)
 	joined := " " + strings.Join(got, " ") + " "
 	for _, want := range []string{" exec ", " read_file ", " data_processing "} {
 		if !strings.Contains(joined, want) {
@@ -381,7 +381,7 @@ func TestDelegateToolGrantDropsRecursionAndFinish(t *testing.T) {
 			t.Fatalf("grant keeps %s: %v", no, got)
 		}
 	}
-	got = delegateToolGrant(true, nil, []string{"exec", "delegate", "finish_task"})
+	got = delegateToolGrant(true, false, nil, []string{"exec", "delegate", "finish_task"})
 	if len(got) != 1 || got[0] != "exec" {
 		t.Fatalf("explicit grant = %v", got)
 	}

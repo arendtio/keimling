@@ -26,7 +26,7 @@ func captureFilterStdout(t *testing.T, fn func()) string {
 	return b.String()
 }
 func TestRawOutputBypassIsVisible(t *testing.T) {
-	a := &Agent{}
+	a := &Agent{Cfg: Config{OutputFilter: true}}
 	original := "exit_code=0\n" + strings.Repeat("CPU details\n", 30)
 	msg := captureFilterStdout(t, func() {
 		got := a.filterExecResult(context.Background(), "cpu", `{"command":"lscpu","raw_output":true}`, original)
@@ -39,7 +39,7 @@ func TestRawOutputBypassIsVisible(t *testing.T) {
 	}
 }
 func TestInteractiveBypassIsVisible(t *testing.T) {
-	a := &Agent{}
+	a := &Agent{Cfg: Config{OutputFilter: true}}
 	original := "exit_code=0\n" + strings.Repeat("line\n", 30)
 	msg := captureFilterStdout(t, func() {
 		got := a.filterExecResult(context.Background(), "ssh", `{"command":"ssh host","interactive":true}`, original)

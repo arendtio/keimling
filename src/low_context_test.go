@@ -27,7 +27,7 @@ func TestLowContextKeepsBuiltinSchemasOutUntilLoaded(t *testing.T) {
 	if !a.lowContextOn() {
 		t.Fatal("low context was not saved")
 	}
-	full := filterGrantedTools(definitions(false, []map[string]any{{"name": "mcp__mail__list", "description": "List mail"}}), nil)
+	full := filterGrantedTools(definitions(false, false, []map[string]any{{"name": "mcp__mail__list", "description": "List mail"}}), nil)
 	narrow := a.narrowBuiltinTools(full)
 	raw, err := json.Marshal(narrow)
 	if err != nil {

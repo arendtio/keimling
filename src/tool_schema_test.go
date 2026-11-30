@@ -53,7 +53,7 @@ func everyToolDefinition() []map[string]any {
 	extra = append(extra, (&Agent{}).credentialToolDefs()...)
 	extra = append(extra, escalationToolDefs()...)
 	extra = append(extra, findToolsDef())
-	return definitions(true, extra)
+	return definitions(true, false, extra)
 }
 
 func TestToolDefinitionsAreStrictComplete(t *testing.T) {

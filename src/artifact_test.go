@@ -146,7 +146,7 @@ func TestAutoApprovedShowArtifact(t *testing.T) {
 }
 
 func TestShowArtifactToolSaysCallAgainAfterEdits(t *testing.T) {
-	for _, tool := range definitions(false) {
+	for _, tool := range definitions(false, false) {
 		if tool["name"] != "show_artifact" {
 			continue
 		}

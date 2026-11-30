@@ -52,7 +52,7 @@ func TestExternalWebSearchOnlyUsesExternalClient(t *testing.T) {
 
 func TestExternalSearchDefinition(t *testing.T) {
 	found := false
-	for _, x := range definitions(true) {
+	for _, x := range definitions(true, false) {
 		if x["name"] == "web_search" {
 			found = true
 			if x["type"] != "function" {
@@ -63,7 +63,7 @@ func TestExternalSearchDefinition(t *testing.T) {
 	if !found {
 		t.Fatal("web_search tool not exposed")
 	}
-	for _, x := range definitions(false) {
+	for _, x := range definitions(false, false) {
 		if x["name"] == "web_search" {
 			t.Fatal("disabled web search exposed")
 		}

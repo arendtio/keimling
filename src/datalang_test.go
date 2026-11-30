@@ -564,7 +564,7 @@ func TestDataLangHelpAndToolDescription(t *testing.T) {
 func TestToolNamesMatchTheResponsesAPI(t *testing.T) {
 	ok := regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 	for _, web := range []bool{false, true} {
-		for i, tool := range definitions(web) {
+		for i, tool := range definitions(web, false) {
 			name, _ := tool["name"].(string)
 			if !ok.MatchString(name) {
 				t.Fatalf("tools[%d].name %q", i, name)

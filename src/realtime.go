@@ -221,7 +221,7 @@ func realtimeToolList(a *Agent) []map[string]any {
 	if a == nil {
 		return []map[string]any{}
 	}
-	tools := filterGrantedTools(definitions(a.Cfg.Web, a.chatExtraTools()), a.instanceToolGrant())
+	tools := filterGrantedTools(definitions(a.Cfg.Web, a.Cfg.OutputFilter, a.chatExtraTools()), a.instanceToolGrant())
 	if a.lowContextOn() {
 		tools = a.narrowBuiltinTools(tools)
 	}

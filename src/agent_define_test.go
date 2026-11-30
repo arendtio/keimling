@@ -37,7 +37,7 @@ func TestSaveAgentRequiresTools(t *testing.T) {
 
 func TestDefineAgentToolsAreGrantedLikeOtherTools(t *testing.T) {
 	names := map[string]bool{}
-	for _, tool := range definitions(false) {
+	for _, tool := range definitions(false, false) {
 		name, _ := tool["name"].(string)
 		names[name] = true
 	}
@@ -50,7 +50,7 @@ func TestDefineAgentToolsAreGrantedLikeOtherTools(t *testing.T) {
 		}
 	}
 	fixed := []string{"read_file"}
-	kept := filterGrantedTools(definitions(false), fixed)
+	kept := filterGrantedTools(definitions(false, false), fixed)
 	for _, tool := range kept {
 		if tool["name"] == "save_agent" {
 			t.Fatal("fixed grant included save_agent")
@@ -58,7 +58,7 @@ func TestDefineAgentToolsAreGrantedLikeOtherTools(t *testing.T) {
 	}
 	with := []string{"save_agent", "spawn_agent"}
 	found := map[string]bool{}
-	for _, tool := range filterGrantedTools(definitions(false), with) {
+	for _, tool := range filterGrantedTools(definitions(false, false), with) {
 		name, _ := tool["name"].(string)
 		found[name] = true
 	}

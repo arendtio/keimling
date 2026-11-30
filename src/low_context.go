@@ -147,7 +147,7 @@ func (a *Agent) withBuiltinList(base string) string {
 	if a == nil || !a.lowContextOn() {
 		return base
 	}
-	full := filterGrantedTools(definitions(a.Cfg.Web, a.chatExtraTools()), a.instanceToolGrant())
+	full := filterGrantedTools(definitions(a.Cfg.Web, a.Cfg.OutputFilter, a.chatExtraTools()), a.instanceToolGrant())
 	names := builtinNameList(full)
 	if names == "" {
 		return base
@@ -167,7 +167,7 @@ func (a *Agent) findTools(query string) string {
 	if a == nil {
 		return "No tools."
 	}
-	full := filterGrantedTools(definitions(a.Cfg.Web, a.chatExtraTools()), a.instanceToolGrant())
+	full := filterGrantedTools(definitions(a.Cfg.Web, a.Cfg.OutputFilter, a.chatExtraTools()), a.instanceToolGrant())
 	var hits []toolHit
 	q := strings.TrimSpace(query)
 	for _, tool := range full {

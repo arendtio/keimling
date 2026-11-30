@@ -10,6 +10,9 @@ import (
 
 // filterExecResult changes only what enters the model-facing journal; no raw archive.
 func (a *Agent) filterExecResult(ctx context.Context, task, arguments, result string) string {
+	if a == nil || !a.Cfg.OutputFilter {
+		return result
+	}
 	since := time.Now()
 	defer a.addTurn(timeFilter, since)
 	if ctx.Err() != nil {

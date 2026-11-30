@@ -74,7 +74,7 @@ func TestStaySilentToolExistsOnlyInLiveCalls(t *testing.T) {
 	if !containsToolName(live, "stay_silent") {
 		t.Fatal("live call lost stay_silent")
 	}
-	if containsToolName(definitions(true), "stay_silent") {
+	if containsToolName(definitions(true, false), "stay_silent") {
 		t.Fatal("stay_silent leaked into the chat tools")
 	}
 	if n := countToolName(live, "stay_silent"); n != 1 {

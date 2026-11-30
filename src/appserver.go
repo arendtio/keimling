@@ -2193,6 +2193,7 @@ type agentSettings struct {
 	ApprovalPolicyReset        *bool           `json:"approval_policy_reset,omitempty"`
 	ToolAsk                    map[string]bool `json:"tool_ask,omitempty"`
 	ArtifactProxy              *bool           `json:"artifact_proxy,omitempty"`
+	OutputFilter               *bool           `json:"output_filter,omitempty"`
 	OverrideAgentMode          *bool           `json:"override_agent_mode,omitempty"`
 	MaxSteps                   *int            `json:"max_steps,omitempty"`
 	MCPParallel                *int            `json:"mcp_parallel,omitempty"`
@@ -2260,6 +2261,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"approval_policy_custom":        strings.TrimSpace(s.agent.Cfg.ApprovalPolicy) != "" && s.agent.Cfg.ApprovalPolicyReplace,
 		"tool_ask":                      builtinToolChoices(s.agent.Cfg.ToolAsk),
 		"artifact_proxy":                s.agent.Cfg.ArtifactProxy,
+		"output_filter":                 s.agent.Cfg.OutputFilter,
 		"override_agent_mode":           s.agent.Cfg.OverrideAgentMode,
 		"max_steps":                     steps,
 		"mcp_parallel":                  mcpParallelLimit(s.agent.Cfg.MCPParallel),
@@ -2423,6 +2425,9 @@ func (s *appServer) applySettings(body agentSettings) error {
 	}
 	if body.ArtifactProxy != nil {
 		cfg.ArtifactProxy = *body.ArtifactProxy
+	}
+	if body.OutputFilter != nil {
+		cfg.OutputFilter = *body.OutputFilter
 	}
 	if body.OverrideAgentMode != nil {
 		cfg.OverrideAgentMode = *body.OverrideAgentMode
@@ -2979,6 +2984,7 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		}
 		fc.Features.ToolAsk = cfg.ToolAsk
 		fc.Features.ArtifactProxy = cfg.ArtifactProxy
+		fc.Features.OutputFilter = cfg.OutputFilter
 		fc.OverrideAgentMode = cfg.OverrideAgentMode
 		fc.Reasoning = cfg.Reasoning
 		fc.VoiceModel = cfg.VoiceModel

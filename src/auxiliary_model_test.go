@@ -219,7 +219,7 @@ func TestSideTasksUseTheResolvedModel(t *testing.T) {
 	t.Run("output filter", func(t *testing.T) {
 		srv, models := replyServer(t, "only the facts")
 		a := &Agent{
-			Cfg:    Config{Model: "chat-model", AuxiliaryModel: "aux-model"},
+			Cfg:    Config{Model: "chat-model", AuxiliaryModel: "aux-model", OutputFilter: true},
 			Client: &Client{BaseURL: srv.URL + "/v1", HTTP: srv.Client()},
 		}
 		args := `{"command":"go test ./...","output_focus":"failures"}`
