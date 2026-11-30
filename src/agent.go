@@ -44,6 +44,8 @@ type Agent struct {
 	Artifacts *artifactHub
 	// Credentials is the process-lifetime credential vault (nil = disabled).
 	Credentials *CredentialBroker
+	// Turn holds the wall-clock split of the running turn (nil when idle).
+	Turn *turnTimings
 	// runChat is the main chat model frozen for the current Run. Nil when idle.
 	runChat *chatTarget
 	// notedChat is the agent chat model last shown, so a later change can say
@@ -245,6 +247,8 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 	a.TaskBlocked = false
 	a.PilotReport = ""
 	a.emit("status", "running")
+	a.beginTurnTimings()
+	defer a.finishTurnTimings()
 	defer a.emit("status", "idle")
 	defer func() { _ = runPluginHooks("stop", "") }()
 	if note := runPluginHooks("sessionStart", message); note != "" {
@@ -393,6 +397,7 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 			prev, _ := streamPhase.Load().(string)
 			if prev != kind {
 				phaseStarted.Store(time.Now())
+				a.Turn.markPhase(timingCatForStream(kind))
 			}
 			streamPhase.Store(kind)
 			if prev != kind {
@@ -413,6 +418,7 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 				case <-finished:
 					return
 				case <-tick.C:
+					a.emitTurnTimings()
 					phase, _ := streamPhase.Load().(string)
 					label := "Working"
 					switch phase {
@@ -433,6 +439,7 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 			}
 		}()
 		resp, err := a.respondMain(ctx, a.modelInput(), a.chatExtraTools())
+		a.Turn.closePhase()
 		close(finished)
 		statusWG.Wait()
 		a.Client.StreamText = nil

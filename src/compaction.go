@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // compactionSkipEvent drops non-conversation items (system/developer) from compact input/output.
@@ -123,6 +124,8 @@ func safePrefixEnd(history []json.RawMessage, recent int) int {
 	return boundary
 }
 func (a *Agent) maybeCompact(ctx context.Context) error {
+	since := time.Now()
+	defer a.addTurn(timeCompaction, since)
 	return a.manageBackgroundCompaction(ctx)
 }
 

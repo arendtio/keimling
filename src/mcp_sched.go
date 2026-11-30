@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 // mcpParallelLimit is how many MCP calls may talk to servers at once.
@@ -325,6 +326,9 @@ func (a *Agent) canAskHuman(ctx context.Context, reader *bufio.Reader) bool {
 
 // waitApproval is the one question for a tool or for a whole MCP program.
 func (a *Agent) waitApproval(ctx context.Context, reader *bufio.Reader, name, command, reason, preview string) (bool, error) {
+	since := time.Now()
+	defer a.addTurn(timeApproval, since)
+	a.emitTurnTimings()
 	if preview != "" {
 		a.print(preview)
 	}

@@ -7710,6 +7710,8 @@
       if (thread) thread.dataset.rebuild = "1";
     }
     voiceOK = !!j.voice;
+    timingsTurns = Array.isArray(j.timings) ? j.timings.slice() : [];
+    if (sideTab === "timings") renderTimingsView();
     voiceBtn.hidden = !voiceOK;
     realtimeReady = !!j.realtime_ready;
     if (j.realtime_call && !callLive) {
@@ -7765,6 +7767,162 @@
     if (!eventsForThisView()) return;
     if (!payload || typeof payload.used_pct !== "number") return;
     syncGrowthLogo(payload.used_pct, false);
+  }
+
+  // Timings tab: where the wall clock of a turn went (server-measured).
+  var TIMING_CATS = [
+    ["answer", "Answer"],
+    ["thinking", "Thinking (streamed)"],
+    ["tool_args", "Tool arguments"],
+    ["tool_run", "Tool execution"],
+    ["filter", "Output filtering"],
+    ["review", "Tool check"],
+    ["approval", "Your approval"],
+    ["autopilot", "Autopilot"],
+    ["compaction", "Compaction"],
+    ["rest", "Rest (server thinking / network)"]
+  ];
+  var timingsTurns = [];
+  var timingsLive = null;
+
+  function fmtDur(ms) {
+    ms = Math.max(0, Number(ms) || 0);
+    if (ms < 1000) return ms + " ms";
+    var s = ms / 1000;
+    if (s < 60) return s.toFixed(1) + " s";
+    var m = Math.floor(s / 60);
+    var r = Math.round(s - m * 60);
+    return m + ":" + (r < 10 ? "0" : "") + r;
+  }
+
+  function timingParts(t) {
+    var ms = {};
+    TIMING_CATS.forEach(function (c) { ms[c[0]] = 0; });
+    var src = (t && t.ms) || {};
+    Object.keys(src).forEach(function (k) { if (k in ms) ms[k] += Number(src[k]) || 0; });
+    ms.rest = Math.max(0, Number(t && t.rest_ms) || 0);
+    var total = 0;
+    TIMING_CATS.forEach(function (c) { total += ms[c[0]]; });
+    return { ms: ms, total: total };
+  }
+
+  function sumTimings(list) {
+    var ms = {};
+    TIMING_CATS.forEach(function (c) { ms[c[0]] = 0; });
+    var total = 0;
+    list.forEach(function (t) {
+      var p = timingParts(t);
+      TIMING_CATS.forEach(function (c) { ms[c[0]] += p.ms[c[0]]; });
+      total += p.total;
+    });
+    return { ms: ms, total: total };
+  }
+
+  function timingBar(parts, running) {
+    var bar = document.createElement("div");
+    bar.className = "timing-bar" + (running ? " running" : "");
+    TIMING_CATS.forEach(function (c) {
+      var v = parts.ms[c[0]];
+      if (v <= 0) return;
+      var seg = document.createElement("span");
+      seg.className = "timing-seg tcat-" + c[0];
+      seg.style.width = (100 * v / (parts.total || 1)).toFixed(2) + "%";
+      seg.title = c[1] + " · " + fmtDur(v);
+      bar.appendChild(seg);
+    });
+    return bar;
+  }
+
+  function timingRows(parts) {
+    var wrap = document.createElement("div");
+    wrap.className = "timing-rows";
+    TIMING_CATS.forEach(function (c) {
+      var v = parts.ms[c[0]];
+      if (v <= 0) return;
+      var row = document.createElement("div");
+      row.className = "timing-row";
+      var dot = document.createElement("span");
+      dot.className = "timing-dot tcat-" + c[0];
+      var label = document.createElement("span");
+      label.className = "timing-label";
+      label.textContent = c[1];
+      var val = document.createElement("span");
+      val.className = "timing-val";
+      val.textContent = fmtDur(v) + " · " + Math.round(100 * v / (parts.total || 1)) + "%";
+      row.appendChild(dot);
+      row.appendChild(label);
+      row.appendChild(val);
+      wrap.appendChild(row);
+    });
+    return wrap;
+  }
+
+  function addTimingTurn(t) {
+    if (!t || !t.started) return;
+    for (var i = 0; i < timingsTurns.length; i++) {
+      if (timingsTurns[i].started === t.started) {
+        timingsTurns[i] = t;
+        return;
+      }
+    }
+    timingsTurns.push(t);
+    if (timingsTurns.length > 200) timingsTurns = timingsTurns.slice(-200);
+  }
+
+  function renderTimingsView() {
+    var totalEl = document.getElementById("timings-total");
+    var turnsEl = document.getElementById("timings-turns");
+    if (!totalEl || !turnsEl) return;
+    totalEl.textContent = "";
+    turnsEl.textContent = "";
+    var list = timingsTurns.slice();
+    if (timingsLive) list.push(timingsLive);
+    if (!list.length) {
+      var empty = document.createElement("p");
+      empty.className = "timings-empty";
+      empty.textContent = "No turn measured yet.";
+      totalEl.appendChild(empty);
+      return;
+    }
+    var all = sumTimings(list);
+    var head = document.createElement("div");
+    head.className = "timing-head";
+    var big = document.createElement("strong");
+    big.textContent = fmtDur(all.total);
+    var sub = document.createElement("span");
+    sub.textContent = list.length + (list.length === 1 ? " turn" : " turns") + (timingsLive ? " · running" : "");
+    head.appendChild(big);
+    head.appendChild(sub);
+    totalEl.appendChild(head);
+    totalEl.appendChild(timingBar(all, !!timingsLive));
+    totalEl.appendChild(timingRows(all));
+    list.slice().reverse().forEach(function (t) {
+      var parts = timingParts(t);
+      var fold = document.createElement("details");
+      fold.className = "timing-turn";
+      var sum = document.createElement("summary");
+      var when = t.started ? new Date(t.started) : null;
+      sum.textContent = fmtDur(parts.total) +
+        (when && !isNaN(when.getTime()) ? " · " + when.toLocaleTimeString() : "") +
+        (t.running ? " · running" : "");
+      fold.appendChild(sum);
+      fold.appendChild(timingBar(parts, !!t.running));
+      fold.appendChild(timingRows(parts));
+      turnsEl.appendChild(fold);
+    });
+  }
+
+  function handleTimings(payload) {
+    if (!payload) return;
+    if (payload.thread_id && payload.thread_id !== currentThreadID) return;
+    if (payload.running) {
+      if (!eventsForThisView()) return;
+      timingsLive = payload;
+    } else {
+      addTimingTurn(payload);
+      timingsLive = null;
+    }
+    if (sideTab === "timings") renderTimingsView();
   }
 
   function loadSession() {
@@ -7825,6 +7983,7 @@
               if (ev === "realtime_inject") speakText(payload && payload.text);
               if (ev === "tool") handleStructuredTool(payload);
               if (ev === "growth") handleGrowth(payload);
+              if (ev === "timings") handleTimings(payload);
               if (ev === "approval" && eventsForThisView()) showApproval(payload);
               if (ev === "progress") updateProgress(payload);
               if (ev === "artifact") {
@@ -9982,7 +10141,7 @@
     if (typeof p.sidebar_width === "number" && p.sidebar_width > 0) {
       saveArtifactWidth(applyArtifactWidth(p.sidebar_width));
     }
-    var known = { now: 1, agents: 1, escalations: 1, gateways: 1, artifacts: 1, context: 1, connections: 1, instructions: 1, chapters: 1 };
+    var known = { now: 1, timings: 1, agents: 1, escalations: 1, gateways: 1, artifacts: 1, context: 1, connections: 1, instructions: 1, chapters: 1 };
     if (known[p.sidebar_tab]) sideTab = p.sidebar_tab;
     if (p.sidebar_open === true) {
       selectSidebar(sideTab);
@@ -10026,7 +10185,7 @@
   }
   function selectSidebar(tab, opts) {
     opts = opts || {};
-    var known = { now: 1, agents: 1, escalations: 1, gateways: 1, artifacts: 1, context: 1, connections: 1, instructions: 1, chapters: 1 };
+    var known = { now: 1, timings: 1, agents: 1, escalations: 1, gateways: 1, artifacts: 1, context: 1, connections: 1, instructions: 1, chapters: 1 };
     if (tab === "chapters" && !composerNarrow.matches) tab = "now";
     if (!known[tab]) tab = "now";
     sideTab = tab;
@@ -10053,6 +10212,10 @@
       renderSidePerf();
       loadAgentBoard();
       loadApprovals();
+    }
+    if (tab === "timings") {
+      renderTimingsView();
+      if (connected) loadSession().catch(function () {});
     }
     if (tab === "now" || tab === "context") refreshSideContext({ report: tab === "context" });
     if (tab === "artifacts") {

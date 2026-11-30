@@ -1238,6 +1238,7 @@
           <nav id="sidebar-tabs" class="sidebar-tabs" aria-label="Sidebar">
             <button type="button" data-side="chapters" aria-selected="false">Chapters</button>
             <button type="button" data-side="now" aria-selected="true">Now</button>
+            <button type="button" data-side="timings" aria-selected="false">Timings</button>
             <button type="button" data-side="agents" aria-selected="false">Agents</button>
             <button type="button" data-side="escalations" aria-selected="false">Escalations</button>
             <button type="button" data-side="gateways" aria-selected="false">Gateways</button>
@@ -1252,6 +1253,18 @@
             <h2>Chapters</h2>
             <div id="chapters-mount"></div>
           </section>
+        </div>
+        <div id="side-timings" class="side-panel" data-side="timings" hidden>
+          <div class="side-now-scroll">
+            <section class="side-block">
+              <h2>Timings</h2>
+              <div id="timings-total" class="timings-total"></div>
+            </section>
+            <section class="side-block">
+              <h2>Turns</h2>
+              <div id="timings-turns" class="timings-turns"></div>
+            </section>
+          </div>
         </div>
         <div id="side-now" class="side-panel" data-side="now">
           <div class="side-now-scroll">

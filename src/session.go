@@ -107,6 +107,26 @@ func (j *Journal) AppendItem(item json.RawMessage) error {
 	return nil
 }
 
+// AppendRow writes a non-item row (turn timings). It stays out of History, so
+// the model input and a resume are unaffected.
+func (j *Journal) AppendRow(typ string, value any) error {
+	b, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	rec := map[string]any{"type": typ, "item": json.RawMessage(b)}
+	if j.Branch != "" {
+		rec["branch"] = j.Branch
+	}
+	row, _ := json.Marshal(rec)
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if _, err := fmt.Fprintln(j.File, string(row)); err != nil {
+		return err
+	}
+	return j.File.Sync()
+}
+
 // AppendItemFileOnly writes the journal line without changing History.
 // A running turn keeps the history it already loaded.
 func (j *Journal) AppendItemFileOnly(item json.RawMessage) error {

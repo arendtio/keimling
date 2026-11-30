@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // toolCallParallel reports whether this call only reads, or is a non-interactive
@@ -175,6 +176,7 @@ func (a *Agent) runParallelWave(ctx context.Context, message string, reader *buf
 		}
 	}
 	var wg sync.WaitGroup
+	waveStart := time.Now()
 	for i, item := range items {
 		if !admits[i].Allowed || admits[i].Finished {
 			continue
@@ -186,6 +188,7 @@ func (a *Agent) runParallelWave(ctx context.Context, message string, reader *buf
 		}(i, item)
 	}
 	wg.Wait()
+	a.addTurn(timeToolRun, waveStart)
 	for i, item := range items {
 		if admits[i].Finished {
 			continue
@@ -267,7 +270,9 @@ func (a *Agent) handleFunctionCall(ctx context.Context, message string, reader *
 				pre = strings.TrimSpace(pre + "\n" + shellNote)
 			}
 		}
+		toolStart := time.Now()
 		result, raw = a.invokeTool(ctx, reader, message, item)
+		a.addTurn(timeToolRun, toolStart)
 		post := runPluginHooks("postToolUse", item.Name+"\n"+result)
 		if item.Name == "exec" {
 			if shellNote := runPluginHooks("afterShellExecution", result); shellNote != "" {

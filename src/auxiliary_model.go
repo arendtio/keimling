@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
 
 // auxiliary_model is the side-task model for approval review, output
@@ -125,6 +126,8 @@ func (a *Agent) noteAuxiliaryFallback(configured, fallback string) {
 
 // approvalReview is the automatic approval review on the side-task model.
 func (a *Agent) approvalReview(ctx context.Context, tool, args, cwd, purpose string, sus *SoftSuspicion) (Verdict, error) {
+	since := time.Now()
+	defer a.addTurn(timeReview, since)
 	model := a.auxiliaryModel(auxReview)
 	return a.sideClient(model).Review(ctx, model, a.Cfg.ApprovalPolicy, tool, args, cwd, purpose, sus, a.Cfg.ApprovalPolicyReplace)
 }
@@ -132,6 +135,8 @@ func (a *Agent) approvalReview(ctx context.Context, tool, args, cwd, purpose str
 // pilotReview is one autopilot supervision call on the side-task model.
 // The worker keeps the same instruction and history it always had.
 func (a *Agent) pilotReview(ctx context.Context, message, report string) (PilotDecision, error) {
+	since := time.Now()
+	defer a.addTurn(timeAutopilot, since)
 	model := a.auxiliaryModel(auxPilot)
 	return a.sideClient(model).Pilot(ctx, model, a.Cfg.PilotReasoning, message, report, a.autopilotPrompt(), a.modelInput())
 }

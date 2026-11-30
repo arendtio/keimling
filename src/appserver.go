@@ -126,7 +126,7 @@ func newAppServer(opts appServerOpts) *appServer {
 					s.hub.Broadcast("progress", payload)
 					return
 				}
-			case "message", "tool", "thinking", "growth":
+			case "message", "tool", "thinking", "growth", "timings":
 				var payload map[string]any
 				if json.Unmarshal([]byte(text), &payload) == nil {
 					s.hub.Broadcast(kind, payload)
@@ -444,6 +444,7 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 		"messages":              msgs,
 		"messages_total":        msgTotal,
 		"chapters":              sessionChaptersFor(path),
+		"timings":               sessionTimings(path),
 		"working_state":         sessionWorkingState(path),
 		"busy":                  s.threadBusy(threadID),
 		"voice":                 s.voiceAvailable(),

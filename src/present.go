@@ -159,6 +159,7 @@ func (a *Agent) presentToolResult(name, command, input, result, raw string, ok, 
 		payload["raw"] = raw
 	}
 	a.emitJSON("tool", payload)
+	a.emitTurnTimings()
 }
 
 // note records an outcome in the transcript. The GUI shows it, the journal
