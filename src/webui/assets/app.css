@@ -3072,6 +3072,8 @@ button.wide { width: 100%; max-width: 100%; }
     background: transparent;
     box-shadow: none;
   }
+  .composer.is-mobile .composer-row,
+  .composer.is-mobile .composer-row textarea { touch-action: none; }
   .composer.is-mobile.is-collapsed { display: none; }
   .composer-restore:not([hidden]) {
     position: fixed;
@@ -3438,25 +3440,35 @@ button.wide { width: 100%; max-width: 100%; }
   min-height: 0;
   flex: 1 1 auto;
 }
-/* Fullscreen is a cinema surface in both schemes: the theme's dark roles keep
-   every page readable there, including the chat-ref bar at the bottom. */
+/* Fullscreen is a cinema surface in both schemes. Literal colors keep the panel
+   and its chat-ref bar dark whatever the theme, scheme, or engine supplies. */
 .side-panel:fullscreen,
-.side-panel:-webkit-full-screen {
+.side-panel:-webkit-full-screen,
+.side-panel.is-panel-fullscreen {
   display: flex;
-  --bg: var(--theme-bg-dark);
-  --chrome: var(--theme-bg-dark);
-  --panel: var(--theme-surface-dark);
-  --panel-2: var(--theme-surface2-dark);
-  --line: var(--theme-line-dark);
-  --fg: var(--theme-fg-dark);
-  --muted: var(--theme-muted-dark);
-  --accent: var(--theme-accent-dark);
+  --bg: #101315;
+  --chrome: #101315;
+  --panel: #1a1f1d;
+  --panel-2: #23292b;
+  --line: #39423b;
+  --fg: #edf2ee;
+  --muted: #a9b4ac;
+  --accent: #8bc46a;
   --accent-ink: #0c1a14;
-  background: var(--bg);
-  color: var(--fg);
+  background: #101315;
+  color: #edf2ee;
   overflow: auto;
   padding: 1rem 1.25rem;
   box-sizing: border-box;
+}
+.side-panel:fullscreen::backdrop,
+.side-panel:-webkit-full-screen::backdrop,
+.side-panel.is-panel-fullscreen::backdrop { background: #101315; }
+.side-panel:fullscreen .side-chat-ref,
+.side-panel:-webkit-full-screen .side-chat-ref,
+.side-panel.is-panel-fullscreen .side-chat-ref {
+  background: #101315;
+  border-top-color: #39423b;
 }
 
 .provider-banner[hidden] { display: none; }

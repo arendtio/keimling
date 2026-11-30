@@ -10413,6 +10413,20 @@
       window.open(src, "_blank", "noopener,noreferrer");
     });
   }
+  // The cinema surface must not depend on :fullscreen support, so the panel also
+  // carries a class while it is the fullscreen element.
+  function markPanelFullscreen() {
+    var active = document.fullscreenElement || document.webkitFullscreenElement || null;
+    document.querySelectorAll(".side-panel.is-panel-fullscreen").forEach(function (panel) {
+      if (panel !== active) panel.classList.remove("is-panel-fullscreen");
+    });
+    if (active && active.classList && active.classList.contains("side-panel")) {
+      active.classList.add("is-panel-fullscreen");
+    }
+  }
+  document.addEventListener("fullscreenchange", markPanelFullscreen);
+  document.addEventListener("webkitfullscreenchange", markPanelFullscreen);
+
   if (artifactFullscreen) {
     artifactFullscreen.addEventListener("click", function () {
       var el = sideTab === "artifacts"
@@ -10424,7 +10438,7 @@
         appendLive("\n[sidebar] Fullscreen is unavailable\n");
         return;
       }
-      Promise.resolve(req.call(el)).catch(function (err) {
+      Promise.resolve(req.call(el)).then(markPanelFullscreen, function (err) {
         appendLive("\n[sidebar] Fullscreen: " + (err && err.message ? err.message : err) + "\n");
       });
     });
@@ -14161,8 +14175,7 @@
     row.addEventListener("pointerdown", function (e) {
       if (!composerMobile || composerCollapsed) return;
       if (e.target.closest && e.target.closest("button, a, label")) return;
-      // A thumb usually rests in the text field, so downward drags start there too.
-      drag = { x: e.clientX, y: e.clientY, dx: 0, dy: 0, axis: "", locked: false, field: !!(e.target.closest && e.target.closest("input, textarea")) };
+      drag = { x: e.clientX, y: e.clientY, dx: 0, dy: 0, axis: "", locked: false };
     });
     row.addEventListener("pointermove", function (e) {
       if (!drag) return;
@@ -14173,8 +14186,7 @@
         drag.locked = true;
         drag.axis = Math.abs(dy) > Math.abs(dx) ? "y" : "x";
         if (drag.axis === "y" && dy < 0) { drag = null; return; }
-        // A horizontal drag inside the field stays a text selection.
-        if (drag.axis === "x" && (drag.field || composerPageList().length < 2)) { drag = null; return; }
+        if (drag.axis === "x" && composerPageList().length < 2) { drag = null; return; }
         if (drag.axis === "x") {
           var track = document.getElementById("composer-track");
           if (track) track.classList.add("is-dragging");
