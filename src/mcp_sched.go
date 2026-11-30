@@ -185,6 +185,7 @@ func (a *Agent) runMCPWave(ctx context.Context, reader *bufio.Reader, items []It
 	}
 	rows := make([]held, len(items))
 	var wg sync.WaitGroup
+	mcpStart := time.Now()
 	for i, item := range items {
 		if admits[i].Finished || !admits[i].Allowed {
 			continue
@@ -197,6 +198,7 @@ func (a *Agent) runMCPWave(ctx context.Context, reader *bufio.Reader, items []It
 		}(i, item)
 	}
 	wg.Wait()
+	a.addTurn(timeToolRun, mcpStart)
 	for i, item := range items {
 		if admits[i].Finished {
 			continue

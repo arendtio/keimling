@@ -161,3 +161,13 @@ The side area is the place for what the user looks at beside the chat. Artifacts
 - **Fit criterion:** With two agents waiting for approval in different chats, both rows are listed in the Now view; Allow on one lets that call run without opening its chat, and the row disappears. Switching the chat does not remove a row. Choosing a row opens the chat of the agent that waits. With nothing waiting, the list is empty and says so.
 - **Priority:** shall
 - **Status:** confirmed
+
+## REQ-SB-16 The Timings view says where a turn spends its time
+
+- **Bin:** explicit requirement
+- **Statement:** The side area shall carry a Timings view that covers one turn, from the moment the user sends a message until the agent is idle again, and shall show how that wall clock was spent. The view shall name the buckets: the wait for the first token, streamed thinking, the answer, streamed tool arguments, tool execution for every tool including MCP calls and their network time, output filtering, the automatic tool check, the wait for the user's approval, autopilot, and compaction. Whatever no bucket explains shall be shown as rest rather than hidden. The numbers shall update while the turn runs, shall be shown as a sum over the turns of the chat, and shall be expandable per turn. They shall survive a reload of the chat.
+- **Origin:** User, 2026-11-30 (quote: "in der rechten Sidebar einen zusätzlichen Tab … Timings. Und darin soll quasi aufgeführt werden von dem Moment an, wo der User eine Nachricht abschickt, bis zu dem Moment, wo der Agent wieder idle geht, womit er jeweils die Zeit verbringt" and later "gerne live und sowohl in der Summe über mehrere Turns hinweg, als auch, dass ich dann irgendwie aufblättern kann und sagen kann, zeig mir das pro Turn an" and "wenn ich auf das Ganze gucke, Rest … machen 80 Prozent aus. Und das ist natürlich sehr wenig informativ").
+- **Rationale:** The chat shows what the agent did, not what it cost in time. Without the split a slow turn cannot be told apart from a slow provider, a slow tool, or the user's own approval.
+- **Fit criterion:** A turn that calls a local tool and an MCP tool shows both under tool execution. A turn where the provider took seconds to answer shows that under the wait for the first token instead of inflating thinking. Summing the buckets plus rest yields the turn length. Reloading the chat keeps every finished turn. Rest only carries what no bucket explains.
+- **Priority:** shall
+- **Status:** confirmed

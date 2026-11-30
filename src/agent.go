@@ -438,6 +438,7 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 				}
 			}
 		}()
+		a.beginModelCall()
 		resp, err := a.respondMain(ctx, a.modelInput(), a.chatExtraTools())
 		a.Turn.closePhase()
 		close(finished)

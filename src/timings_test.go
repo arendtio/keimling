@@ -39,6 +39,22 @@ func TestTurnTimingsTracksStreamPhases(t *testing.T) {
 	}
 }
 
+func TestTurnTimingsChargeTimeToFirstTokenBeforeTheStream(t *testing.T) {
+	tm := newTurnTimings(time.Now())
+	tm.markPhase(timeWaiting)
+	time.Sleep(30 * time.Millisecond)
+	tm.markPhase(timingCatForStream("thinking"))
+	time.Sleep(10 * time.Millisecond)
+	tm.closePhase()
+	ms := tm.snapshot(time.Now(), false)["ms"].(map[string]int64)
+	if ms[timeWaiting] < 25 {
+		t.Fatalf("waiting = %d ms, want the pre-stream gap", ms[timeWaiting])
+	}
+	if ms[timeThinking] > 25 {
+		t.Fatalf("thinking = %d ms, first-token wait leaked in", ms[timeThinking])
+	}
+}
+
 func TestTimingRowSurvivesResumeWithoutEnteringHistory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	j, err := OpenJournal(path, false)

@@ -3217,6 +3217,7 @@ button.wide { width: 100%; max-width: 100%; }
 .timing-turn .timing-bar { margin-bottom: 0.3rem; }
 .timings-empty { font-size: 0.78rem; color: var(--muted); margin: 0; }
 .tcat-answer { background: #3d8b6e; }
+.tcat-waiting { background: #6f7c8a; }
 .tcat-thinking { background: #7a6bb5; }
 .tcat-tool_args { background: #4b7fa8; }
 .tcat-tool_run { background: #c08a3e; }

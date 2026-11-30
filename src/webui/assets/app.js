@@ -7774,16 +7774,17 @@
 
   // Timings tab: where the wall clock of a turn went (server-measured).
   var TIMING_CATS = [
-    ["answer", "Answer"],
+    ["waiting", "Wait for first token"],
     ["thinking", "Thinking (streamed)"],
+    ["answer", "Answer"],
     ["tool_args", "Tool arguments"],
-    ["tool_run", "Tool execution"],
+    ["tool_run", "Tool execution (all tools)"],
     ["filter", "Output filtering"],
     ["review", "Tool check"],
     ["approval", "Your approval"],
     ["autopilot", "Autopilot"],
     ["compaction", "Compaction"],
-    ["rest", "Rest (server thinking / network)"]
+    ["rest", "Rest (hidden thinking, network, bookkeeping)"]
   ];
   var timingsTurns = [];
   var timingsLive = null;

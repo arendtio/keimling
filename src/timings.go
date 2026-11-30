@@ -9,6 +9,7 @@ import (
 // Turn timing buckets. A turn runs from the user message until the agent is
 // idle again; anything not attributed below lands in "rest".
 const (
+	timeWaiting    = "waiting"    // request sent → first streamed token
 	timeThinking   = "thinking"   // reasoning streamed to the UI
 	timeAnswer     = "answer"     // visible assistant text streaming
 	timeToolArgs   = "tool_args"  // streamed function-call arguments
@@ -21,7 +22,7 @@ const (
 )
 
 var turnTimingCats = []string{
-	timeThinking, timeAnswer, timeToolArgs, timeToolRun,
+	timeWaiting, timeThinking, timeAnswer, timeToolArgs, timeToolRun,
 	timeFilter, timeReview, timeApproval, timeAutopilot, timeCompaction,
 }
 
@@ -119,6 +120,12 @@ func timingCatForStream(kind string) string {
 func (a *Agent) beginTurnTimings() {
 	a.Turn = newTurnTimings(time.Now())
 	a.emitTurnTimings()
+}
+
+// beginModelCall opens the request window. Time until the first delta is the
+// time to first token, not thinking.
+func (a *Agent) beginModelCall() {
+	a.Turn.markPhase(timeWaiting)
 }
 
 func (a *Agent) addTurn(cat string, since time.Time) {
