@@ -118,6 +118,15 @@ ends safely.
   the thread text so later global edits apply again. A thread with no saved
   text follows the global prompt live.
 
+## A restart continues the run
+
+A running chat writes `running.json` next to its journal. The next process finds
+that marker, closes the tool calls the stop left open with
+`INTERRUPTED: … execution state is unknown`, and queues one wake for the thread.
+The wake names the restart and asks for inspection, so a side-effectful command
+is not replayed blind. A marker whose journal shows a finished task is stale and
+only gets removed. An agent instance keeps its own queue and wake loop.
+
 ## Workspace instructions
 
 Sidebar → Instructions also holds one text per workspace, stored in that

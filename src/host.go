@@ -594,12 +594,13 @@ func (h *Host) handleWorkspaces(w http.ResponseWriter, r *http.Request) {
 	out := make([]map[string]any, 0, len(list))
 	for _, m := range list {
 		out = append(out, map[string]any{
-			"id":         m.ID,
-			"name":       m.Name,
-			"root":       m.Root,
-			"builtin":    m.Builtin,
-			"running":    running[m.ID],
-			"updated_at": m.UpdatedAt,
+			"id":           m.ID,
+			"name":         m.Name,
+			"root":         m.Root,
+			"builtin":      m.Builtin,
+			"running":      running[m.ID],
+			"updated_at":   m.UpdatedAt,
+			"instructions": m.Instructions,
 		})
 	}
 	w.Header().Set("Content-Type", "application/json")

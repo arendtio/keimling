@@ -219,6 +219,11 @@ func (a *Agent) noteAutopilot(action, reason, extra string) {
 func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (err error) {
 	defer func() { _ = a.updateHistoryIndex("") }()
 	defer a.finishRun(&err)
+	// A run must never submit a dangling tool call, whatever woke it. This runs
+	// before the new user turn so the repair stays with the turn it belongs to.
+	if err := a.repairInterruptedCalls(); err != nil {
+		return err
+	}
 	// Agent instances own a fixed main thread under their data dir — don't rename workspace threads.
 	shown, attached := splitChatFiles(message)
 	if strings.TrimSpace(shown) == "" && len(attached) > 0 {
@@ -239,9 +244,6 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 		}
 	} else {
 		message = a.LastTaskMessage
-		if err := a.repairInterruptedCalls(); err != nil {
-			return err
-		}
 	}
 	a.TaskDone = false
 	a.TaskBlocked = false

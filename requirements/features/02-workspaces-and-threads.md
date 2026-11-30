@@ -202,3 +202,13 @@ Fit: with a workspace thread open, Now shows that workspace's name and that thre
 - **Fit criterion:** The Instructions page offers a field for the open workspace and saves it. The next request's instructions contain a "Workspace instructions from the user" block with that text. A new thread and a thread that switched to another model keep it. Clearing the field removes the block. A chat in another workspace does not show it.
 - **Priority:** shall
 - **Status:** confirmed
+
+### REQ-WS-15 A run killed by a restart continues
+
+- **Bin:** explicit requirement
+- **Statement:** A chat that was running when the process stopped shall continue on its own after the restart, without the human sending the message again. A tool call that the stop cut off shall not be replayed; the run shall be told that its execution state is unknown and shall inspect the live state first.
+- **Origin:** User, 2026-11-30 (paraphrase: during a container update the running chat does not resume and has to be started by hand; agent instances already wake after a restart; an interrupted exec shall not be retried blindly but looked at).
+- **Rationale:** A container update is not the user's decision to stop the work. A silent stop loses the turn. Replaying a side-effectful command would be worse than continuing carefully.
+- **Fit criterion:** A chat that had an open run is woken once after the restart with a text that names the restart and asks for inspection; its open tool call is closed with `INTERRUPTED: … execution state is unknown` before the model is called, and that text is visible in the transcript without a duplicate. A chat that finished its turn, or whose run marker is stale, is not woken. An agent chat keeps waiting for the human.
+- **Priority:** shall
+- **Status:** confirmed

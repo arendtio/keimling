@@ -819,6 +819,12 @@ func threadsWithWatches(workspaceID string) []string {
 		}
 		if threadQueueHasItems(workspaceID, e.Name()) {
 			ids = append(ids, e.Name())
+			continue
+		}
+		// A run this process lost leaves a marker, so its worker starts and
+		// resumes the thread instead of waiting for the human.
+		if _, err := os.Stat(threadRunMarkerPath(workspaceID, e.Name())); err == nil {
+			ids = append(ids, e.Name())
 		}
 	}
 	return ids

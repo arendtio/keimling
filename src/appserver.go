@@ -181,6 +181,9 @@ func newAppServer(opts appServerOpts) *appServer {
 			// A workspace chat keeps watches too; the loop replays what it missed
 			// while the process was gone.
 			s.agent.Cfg.WatchesLive = true
+			// A run the restart killed continues on its own, with an interrupted
+			// tool call marked for inspection instead of a blind retry.
+			resumeInterruptedRuns(s.agent.Cfg.WorkspaceID)
 			go s.agentWakeLoop()
 		}
 	}
@@ -3853,6 +3856,7 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	agent := s.agent
+	markThreadRun(s.runMarkerPlace(ws, threadID, agent))
 	control := newTaskControl(cancel)
 	agent.Control = control
 	s.mu.Unlock()
@@ -3868,6 +3872,7 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 	go func() {
 		finished := false
 		defer func() {
+			clearThreadRun(s.runMarkerPlace(ws, threadID, agent))
 			s.mu.Lock()
 			s.busy = false
 			s.cancel = nil
@@ -4021,11 +4026,13 @@ func (s *appServer) startForkedRunWake(threadID, text, ws string, item AgentQueu
 	}
 	s.runs[threadID] = &liveThread{agent: b, cancel: cancel}
 	s.mu.Unlock()
+	markThreadRun(s.runMarkerPlace(ws, threadID, b))
 	s.hub.Broadcast("message", map[string]any{"role": "user", "text": text, "thread_id": threadID})
 	s.hub.Broadcast("status", map[string]string{"state": "running", "thread_id": threadID})
 	go func() {
 		finished := false
 		defer func() {
+			clearThreadRun(s.runMarkerPlace(ws, threadID, b))
 			s.mu.Lock()
 			delete(s.runs, threadID)
 			s.mu.Unlock()

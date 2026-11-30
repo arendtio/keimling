@@ -3169,6 +3169,9 @@
     var stage = track.parentElement;
     var pageW = stage ? stage.clientWidth : 0;
     if (pageW < 1) pageW = track.getBoundingClientRect().width || 0;
+    // A hidden composer has no width; keep the last layout instead of collapsing
+    // all three pages to one pile.
+    if (pageW < 1) return;
     track.style.width = (n * pageW) + "px";
     list.forEach(function (id) {
       var page = document.getElementById("composer-page-" + id);
@@ -3342,7 +3345,10 @@
       var need = el.scrollHeight;
       var next = Math.min(Math.max(need, min), max);
       el.style.height = next + "px";
-      el.style.overflowY = need > next + 1 ? "auto" : "hidden";
+      var scrolls = need > next + 1;
+      el.style.overflowY = scrolls ? "auto" : "hidden";
+      // A field that scrolls keeps native panning; the collapse gesture is off there.
+      el.style.touchAction = scrolls ? "pan-y" : "";
     });
     var floor = 0;
     if (composerMobile) {
@@ -3356,16 +3362,7 @@
         textField.style.height = (textField.offsetHeight + floor - textPage.offsetHeight) + "px";
       }
     }
-    // Downward collapse belongs to the resting composer; a grown field scrolls instead.
-    var tall = false;
-    if (composerMobile) {
-      Array.prototype.forEach.call(document.querySelectorAll("#composer .composer-page"), function (page) {
-        if (page.hidden) return;
-        var field = page.querySelector("textarea");
-        if (field && field.offsetParent && field.offsetHeight > fieldMin(field) + 1) tall = true;
-      });
-    }
-    form.classList.toggle("is-tall", tall);
+
     var visible = document.getElementById("composer-page-" + composerPageId);
     var trackH = visible ? visible.offsetHeight : 0;
     if (composerMobile && floor > trackH) trackH = floor;
@@ -3377,6 +3374,11 @@
   function pinComposer() {
     var form = document.getElementById("composer");
     if (!form || !composerMobile) return;
+    if (composerCollapsed) {
+      // The hidden input must not leave room for itself in the thread.
+      document.documentElement.style.setProperty("--composer-h", "0px");
+      return;
+    }
     document.documentElement.style.setProperty("--composer-h", Math.ceil(form.offsetHeight) + "px");
   }
 
@@ -8670,13 +8672,20 @@
       });
   }
 
+  var workspaceInstructionsApplied = "";
+  var workspaceInstructionsPlace = "";
   function applyWorkspaceInstructions() {
     var here = null;
     for (var i = 0; i < workspacesCache.length; i++) {
       if (workspacesCache[i].id === currentWorkspaceID) here = workspacesCache[i];
     }
     var text = (here && here.instructions) || "";
-    if (workspaceInstructionsEl) workspaceInstructionsEl.value = text;
+    // A refresh must not wipe text the user is still editing in this workspace.
+    var dirty = workspaceInstructionsPlace === currentWorkspaceID &&
+      workspaceInstructionsEl && workspaceInstructionsEl.value !== workspaceInstructionsApplied;
+    if (workspaceInstructionsEl && !dirty) workspaceInstructionsEl.value = text;
+    workspaceInstructionsApplied = text;
+    workspaceInstructionsPlace = currentWorkspaceID;
     if (workspaceInstructionsErr) workspaceInstructionsErr.hidden = true;
     if (workspaceInstructionsStatus) {
       workspaceInstructionsStatus.textContent = text
@@ -8703,6 +8712,8 @@
         .then(readJSONResponse)
         .then(function () {
           workspaceInstructionsSave.disabled = false;
+          workspaceInstructionsApplied = text;
+          workspaceInstructionsPlace = currentWorkspaceID;
           return loadWorkspaces();
         })
         .then(function () {
@@ -14215,17 +14226,34 @@
     if (composerCollapsed === on) return;
     composerCollapsed = on;
     var form = document.getElementById("composer");
-    if (form) form.classList.toggle("is-collapsed", on);
+    if (form) {
+      form.classList.toggle("is-collapsed", on);
+      // The sink feedback of a drag must not survive the state change.
+      form.style.transform = "";
+      form.style.opacity = "";
+    }
     if (composerRestore) composerRestore.hidden = !(on && composerMobile);
+    if (!on) {
+      // Rebuild the page layout; a stale track size crumples the three pages.
+      placeComposerControls();
+      paintComposerTrack(0);
+      window.requestAnimationFrame(function () { paintComposerTrack(0); });
+      return;
+    }
     pinComposer();
   }
   if (composerRestore) {
     composerRestore.addEventListener("click", function () { setComposerCollapsed(false); });
   }
   (function bindComposerSwipe() {
-    var row = document.querySelector(".composer-row");
+    // The form, not just the row: the dots and the model line belong to it too,
+    // and a drag that starts there must do the same thing.
+    var row = document.getElementById("composer");
     if (!row) return;
     var drag = null;
+
+    // A gesture starts anywhere on the composer except its buttons, and not in a
+    // field that has more text than it shows: that one scrolls instead.
     function sink(dy) {
       var form = document.getElementById("composer");
       if (!form) return;
@@ -14238,17 +14266,22 @@
       form.style.transform = "";
       form.style.opacity = "";
     }
-    row.addEventListener("pointerdown", function (e) {
-      if (!composerMobile || composerCollapsed) return;
-      if (e.target.closest && e.target.closest("button, a, label")) return;
-      drag = { x: e.clientX, y: e.clientY, dx: 0, dy: 0, axis: "", locked: false };
-    });
-    row.addEventListener("pointermove", function (e) {
+    function gestureAllowed(target) {
+      if (!composerMobile || composerCollapsed) return false;
+      if (target && target.closest && target.closest("button, a, label")) return false;
+      var field = target && target.closest ? target.closest("textarea") : null;
+      if (field && field.scrollHeight > field.clientHeight + 1) return false;
+      return true;
+    }
+    function start(x, y) {
+      drag = { x: x, y: y, dx: 0, dy: 0, axis: "", locked: false };
+    }
+    function move(ev, x, y) {
       if (!drag) return;
-      var dx = e.clientX - drag.x;
-      var dy = e.clientY - drag.y;
+      var dx = x - drag.x;
+      var dy = y - drag.y;
       if (!drag.locked) {
-        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
         drag.locked = true;
         drag.axis = Math.abs(dy) > Math.abs(dx) ? "y" : "x";
         if (drag.axis === "y" && dy < 0) { drag = null; return; }
@@ -14257,36 +14290,72 @@
           var track = document.getElementById("composer-track");
           if (track) track.classList.add("is-dragging");
         }
-        try { row.setPointerCapture(e.pointerId); } catch (err) {}
       }
+      // Holding the event back is what stops the page from scrolling and the
+      // field from turning the drag into a caret move.
+      if (ev && ev.cancelable) ev.preventDefault();
       drag.dx = dx;
       drag.dy = dy;
-      if (drag.axis === "y") sink(dy);
+      if (drag.axis === "y") sink(drag.dy);
       else paintComposerTrack(composerRubber(dx));
-    });
-    function endDrag() {
+    }
+    function end() {
       var g = drag;
       drag = null;
       var track = document.getElementById("composer-track");
       if (track) track.classList.remove("is-dragging");
+      unsink();
       if (!g || !g.locked) {
-        unsink();
         paintComposerTrack(0);
         return;
       }
       if (g.axis === "y") {
-        unsink();
-        if (g.dy > 56) setComposerCollapsed(true);
+        if (g.dy > 40) setComposerCollapsed(true);
         return;
       }
       var list = composerPageList();
       var index = list.indexOf(composerPageId);
-      if (g.dx > 48 && index > 0) showComposerPage(list[index - 1]);
-      else if (g.dx < -48 && index < list.length - 1) showComposerPage(list[index + 1]);
+      if (g.dx > 40 && index > 0) showComposerPage(list[index - 1]);
+      else if (g.dx < -40 && index < list.length - 1) showComposerPage(list[index + 1]);
       else paintComposerTrack(0);
     }
-    row.addEventListener("pointerup", endDrag);
-    row.addEventListener("pointercancel", endDrag);
+
+    // Touch needs its own path: only a non-passive touchmove can keep the page
+    // and the caret out of a gesture.
+    row.addEventListener("touchstart", function (e) {
+      if (e.touches.length !== 1 || !gestureAllowed(e.target)) { drag = null; return; }
+      start(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+    row.addEventListener("touchmove", function (e) {
+      if (!drag || e.touches.length !== 1) return;
+      move(e, e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+    row.addEventListener("touchend", end);
+    row.addEventListener("touchcancel", function () {
+      // The browser took the gesture: give the composer its place back.
+      drag = null;
+      unsink();
+      paintComposerTrack(0);
+    });
+
+    // A mouse or trackpad keeps pointer events; touch is handled above.
+    row.addEventListener("pointerdown", function (e) {
+      if (e.pointerType === "touch" || !gestureAllowed(e.target)) return;
+      start(e.clientX, e.clientY);
+    });
+    row.addEventListener("pointermove", function (e) {
+      if (e.pointerType === "touch") return;
+      move(e, e.clientX, e.clientY);
+    });
+    row.addEventListener("pointerup", function (e) {
+      if (e.pointerType !== "touch") end();
+    });
+    row.addEventListener("pointercancel", function (e) {
+      if (e.pointerType === "touch") return;
+      drag = null;
+      unsink();
+      paintComposerTrack(0);
+    });
   })();
   if (composerNarrow.addEventListener) {
     composerNarrow.addEventListener("change", function () {

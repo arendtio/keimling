@@ -3072,11 +3072,19 @@ button.wide { width: 100%; max-width: 100%; }
     background: transparent;
     box-shadow: none;
   }
-  .composer.is-mobile .composer-row,
-  .composer.is-mobile .composer-row textarea { touch-action: none; }
-  /* A grown field scrolls again; the input is collapsed only at its rest size. */
-  .composer.is-mobile.is-tall .composer-row,
-  .composer.is-mobile.is-tall .composer-row textarea { touch-action: pan-y; }
+  /* Both sidebars can be closed on a phone; a running chat still needs a sign. */
+  .agent-status:not([hidden]) {
+    position: fixed;
+    left: 0.85rem;
+    bottom: calc(var(--composer-h, 9rem) + 0.5rem);
+    z-index: 17;
+    margin: 0;
+    padding: 0 0.1rem;
+    pointer-events: none;
+  }
+  /* The composer reads its own gestures; a scrolling field opts back in inline. */
+  .composer.is-mobile { touch-action: none; }
+
   .composer.is-mobile.is-collapsed { display: none; }
   .composer-restore:not([hidden]) {
     position: fixed;
