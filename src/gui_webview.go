@@ -130,16 +130,22 @@ func openWebViewPreparedImpl(url, title, configPath, localHome string, beforeRun
 		return "relaunch"
 	})
 	// Ensure clicks never navigate the embedded UI away before app.js binds handlers.
-	_ = w.Init(`document.addEventListener("click",function(e){
-  if(typeof keimlingOpenExternal!=="function")return;
-  var a=e.target&&e.target.closest&&e.target.closest("a[href]");
-  if(!a)return;
-  var href=a.getAttribute("href");
-  if(!href||href.charAt(0)==="#"||href.indexOf("javascript:")===0)return;
-  if(a.hasAttribute("download")&&href.indexOf("blob:")===0)return;
-  e.preventDefault();e.stopPropagation();
-  try{keimlingOpenExternal(a.href);}catch(err){}
-},true);`)
+	// This is the only place a WebView link leaves for the system browser: a second
+	// listener in app.js declared the same capture phase and opened every link twice.
+	_ = w.Init(`(function(){
+  function open(e){
+    if(typeof keimlingOpenExternal!=="function")return;
+    var a=e.target&&e.target.closest&&e.target.closest("a[href]");
+    if(!a)return;
+    var href=a.getAttribute("href");
+    if(!href||href.charAt(0)==="#"||href.indexOf("javascript:")===0)return;
+    if(a.hasAttribute("download")&&href.indexOf("blob:")===0)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    try{keimlingOpenExternal(a.href);}catch(err){}
+  }
+  document.addEventListener("click",open,true);
+  document.addEventListener("auxclick",open,true);
+})();`)
 	if beforeRun != nil {
 		if err := beforeRun(); err != nil {
 			return err
