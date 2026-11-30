@@ -65,7 +65,7 @@ function makeNow({ sideTab = "now" } = {}) {
     if (!nodes.has(id)) nodes.set(id, new El("div"));
     return nodes.get(id);
   };
-  ["budget-label", "budget-fill", "now-budget-label", "now-budget-fill", "now-agents", "now-agents-empty"]
+  ["budget-label", "budget-fill", "now-budget-label", "now-budget-fill", "now-agents", "now-agents-empty", "now-watches", "now-watches-empty"]
     .forEach(byID);
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
@@ -84,6 +84,11 @@ function makeNow({ sideTab = "now" } = {}) {
       sandbox.__list = list;
       vm.runInContext("renderNowAgents(__list)", sandbox);
       return nodes.get("now-agents");
+    },
+    renderWatches(list) {
+      sandbox.__watches = list;
+      vm.runInContext("renderNowWatches(__watches)", sandbox);
+      return nodes.get("now-watches");
     },
     setTab(tab) { sandbox.sideTab = tab; },
   };
@@ -151,8 +156,40 @@ test("the Now agent list is left alone while another tab is shown", () => {
   assert.deepEqual(now.attached, []);
 });
 
+test("the Now tab lists this chat's watches with their waking side", () => {
+  const now = makeNow();
+  const list = now.renderWatches([
+    { id: "watch-1", kind: "time", fire_at: new Date(Date.now() + 90 * 60000).toISOString(), message: "check the build" },
+    { id: "watch-2", kind: "file", path: "/tmp/log", message: "watch the log" },
+  ]);
+  assert.deepEqual(list.children.map((row) => row.children[0].textContent), ["in 2h", "on /tmp/log"]);
+  assert.deepEqual(list.children.map((row) => row.children[1].textContent), ["check the build", "watch the log"]);
+  assert.equal(now.nodes.get("now-watches-empty").hidden, true);
+});
+
+test("a recurring watch shows its interval next to the next fire time", () => {
+  const now = makeNow();
+  const list = now.renderWatches([
+    { id: "watch-3", kind: "interval", every: "30m", fire_at: new Date(Date.now() + 60000).toISOString(), message: "poll the queue" },
+  ]);
+  assert.equal(list.children[0].children[0].textContent, "every 30m · in 1m");
+});
+
+test("an empty watch list keeps the quiet hint", () => {
+  const now = makeNow();
+  const list = now.renderWatches([]);
+  assert.equal(list.children.length, 0);
+  assert.equal(now.nodes.get("now-watches-empty").hidden, false);
+});
+
+test("the Now watch list is left alone while another tab is shown", () => {
+  const now = makeNow({ sideTab: "agents" });
+  const list = now.renderWatches([{ id: "watch-1", message: "check the build" }]);
+  assert.equal(list.children.length, 0);
+});
+
 test("the Now blocks keep their own ids and follow the Performance block", () => {
-  const ids = ["now-budget-label", "now-budget-fill", "now-agents", "now-agents-empty"];
+  const ids = ["now-budget-label", "now-budget-fill", "now-watches", "now-watches-empty", "now-agents", "now-agents-empty"];
   ids.forEach((id) => {
     const count = (html.match(new RegExp('id="' + id + '"', "g")) || []).length;
     assert.equal(count, 1, `expected one #${id}`);
@@ -161,6 +198,7 @@ test("the Now blocks keep their own ids and follow the Performance block", () =>
   const perf = html.indexOf('id="side-perf"');
   const budget = html.indexOf('id="now-budget-label"');
   const plan = html.indexOf('id="side-plan"');
+  const watches = html.indexOf('id="now-watches"');
   const agents = html.indexOf('id="now-agents"');
-  assert.ok(perf > 0 && budget > perf && plan > budget && agents > plan);
+  assert.ok(perf > 0 && budget > perf && plan > budget && watches > plan && agents > watches);
 });

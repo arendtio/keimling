@@ -223,6 +223,7 @@ func newAppServer(opts appServerOpts) *appServer {
 	s.mux.Handle("/api/threads/low-context", s.requireSecret(http.HandlerFunc(s.handleLowContext)))
 	s.mux.Handle("/api/threads/deliver", s.requireSecret(http.HandlerFunc(s.handleThreadDeliver)))
 	s.mux.Handle("/api/context", s.requireSecret(http.HandlerFunc(s.handleContext)))
+	s.mux.Handle("/api/watches", s.requireSecret(http.HandlerFunc(s.handleWatches)))
 	s.mux.Handle("/api/instance/reset", s.requireSecret(http.HandlerFunc(s.handleInstanceReset)))
 	s.mux.Handle("/api/compact", s.requireSecret(http.HandlerFunc(s.handleCompact)))
 	s.mux.Handle("/api/skills", s.requireSecret(http.HandlerFunc(s.handleSkills)))
@@ -1078,6 +1079,41 @@ func (s *appServer) handleContext(w http.ResponseWriter, r *http.Request) {
 		"budget":   b,
 		"raw":      raw,
 	})
+}
+
+// handleWatches lists the watches a chat holds, so the sidebar can show what
+// will wake it while it sits idle.
+func (s *appServer) handleWatches(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"watches": s.viewedWatches()})
+}
+
+// viewedWatches reads the watch file of the chat on screen, not the one a run
+// may be writing.
+func (s *appServer) viewedWatches() []AgentWatch {
+	list := []AgentWatch{}
+	if s.agent == nil {
+		return list
+	}
+	var path string
+	if id := strings.TrimSpace(s.agent.Cfg.AgentInstanceID); id != "" {
+		path = agentInstanceWatchesPath(id)
+	} else if ws := strings.TrimSpace(s.agent.Cfg.WorkspaceID); ws != "" {
+		if th := s.viewedThread(); isWorkspaceThreadID(th) {
+			path = threadWatchesPath(ws, th)
+		}
+	}
+	if path == "" {
+		return list
+	}
+	if found, err := readWatches(path); err == nil && found != nil {
+		return found
+	}
+	return list
 }
 
 // viewedContextBudget is the context fill of the chat on screen.

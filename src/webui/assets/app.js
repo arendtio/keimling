@@ -3962,6 +3962,7 @@
       loadMcpList().catch(function () {})
     ];
     if (sideTab === "agents" || sideTab === "now") jobs.push(loadAgentBoard());
+    if (sideTab === "now") jobs.push(loadNowWatches());
     return Promise.all(jobs);
   }
 
@@ -4541,6 +4542,7 @@
       if (!connected) return;
       loadAgents({ poll: true });
       if (sideTab === "agents" || sideTab === "now") loadAgentBoard();
+      if (sideTab === "now") loadNowWatches();
       if (artifactPane && !artifactPane.hidden) {
         loadApprovals();
         if (sideTab === "gateways") loadGateways();
@@ -10218,6 +10220,7 @@
     if (tab === "now") {
       renderSidePerf();
       loadAgentBoard();
+      loadNowWatches();
       loadApprovals();
     }
     if (tab === "timings") {
@@ -11160,6 +11163,74 @@
       row.appendChild(phase);
       holder.appendChild(row);
     });
+  }
+
+  var nowWatchesDrawn = null;
+
+  // A short distance to a wake: minutes, then hours, then days.
+  function watchAgoLabel(ms) {
+    var min = Math.round(ms / 60000);
+    if (min <= 0) return "now";
+    if (min < 60) return "in " + min + "m";
+    var hrs = Math.round(min / 60);
+    if (hrs < 48) return "in " + hrs + "h";
+    return "in " + Math.round(hrs / 24) + "d";
+  }
+
+  // The waking side of a watch: when it fires, or what it waits for.
+  function watchWhenLabel(w) {
+    var kind = w.kind || "time";
+    if (kind === "file") return "on " + (w.path || "a file");
+    if (kind === "command") return "on " + (w.command || "a command");
+    var parts = [];
+    if (w.every) parts.push("every " + w.every);
+    if (w.fire_at) {
+      var fire = new Date(w.fire_at);
+      if (!isNaN(fire.getTime())) parts.push(watchAgoLabel(fire.getTime() - Date.now()));
+    }
+    return parts.join(" · ") || "armed";
+  }
+
+  // Compact list of this chat's watches above the agent list.
+  function renderNowWatches(list) {
+    var holder = document.getElementById("now-watches");
+    if (!holder) return;
+    if (sideTab !== "now") return;
+    // Timed watches first by fire time; event watches have none.
+    var items = (list || []).slice().sort(function (a, b) {
+      return (Date.parse(a.fire_at) || Infinity) - (Date.parse(b.fire_at) || Infinity);
+    });
+    var sig = JSON.stringify(items.map(function (w) {
+      return [w.id, w.kind || "", w.message || "", w.path || "", w.command || "", w.every || "", w.exited || ""];
+    }));
+    if (sig === nowWatchesDrawn) return;
+    nowWatchesDrawn = sig;
+    holder.innerHTML = "";
+    var empty = document.getElementById("now-watches-empty");
+    if (empty) empty.hidden = items.length > 0;
+    items.forEach(function (w) {
+      var row = document.createElement("li");
+      row.className = "now-watch" + (w.exited ? " exited" : "");
+      var when = document.createElement("span");
+      when.className = "now-watch-when";
+      when.textContent = watchWhenLabel(w);
+      var what = document.createElement("span");
+      what.className = "now-watch-what";
+      what.textContent = w.message || w.id;
+      what.title = [w.id, w.condition ? w.condition + (w.value ? " " + w.value : "") : "", w.last ? "last: " + w.last : ""]
+        .filter(Boolean).join("\n");
+      row.appendChild(when);
+      row.appendChild(what);
+      holder.appendChild(row);
+    });
+  }
+
+  function loadNowWatches() {
+    if (!connected) return Promise.resolve();
+    return fetch(apiURL("/api/watches"), { headers: headers() })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j && j.error) || r.status); return j; }); })
+      .then(function (j) { renderNowWatches((j && j.watches) || []); })
+      .catch(function () { renderNowWatches([]); });
   }
 
   var agentBoardDrawn = "";

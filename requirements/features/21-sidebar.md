@@ -171,3 +171,13 @@ The side area is the place for what the user looks at beside the chat. Artifacts
 - **Fit criterion:** A turn that calls a local tool and an MCP tool shows both under tool execution. A turn where the provider took seconds to answer shows that under the wait for the first token instead of inflating thinking. Summing the buckets plus rest yields the turn length. Reloading the chat keeps every finished turn. Rest only carries what no bucket explains.
 - **Priority:** shall
 - **Status:** confirmed
+
+## REQ-SB-17 The Now view lists the watches of the open chat
+
+- **Bin:** explicit requirement
+- **Statement:** Above the list of working agents, the Now view shall list the watches that the chat on screen holds, each as one compact row that says when or on what the watch fires and what its message is. A watch whose process ended shall show that. With no watch set, the view shall say so in one short line. The list shall follow the chat on screen, so a watch armed in another chat is not shown here.
+- **Origin:** User, 2026-11-30 (quote: "unmittelbar darüber hätte ich aber gerne auch noch eine Liste an Watches, die aktuell relevant sind, also die in dem aktuellen Chat angezeigt werden oder dort hinterlegt sind" and "es sagt dann, okay, ich bin idle … aber er hat sich eben einen Alarm gestellt, um dann später wieder geweckt zu werden" and "gerne in einer kompakten Ansicht").
+- **Rationale:** An idle agent that armed a wake looks the same as one that has nothing planned. Without the list the user cannot see what will wake the chat later, and cannot judge whether a wake is still wanted.
+- **Fit criterion:** A chat with a time watch in two hours and a file watch lists both: the first with its remaining time, the second with its path. A recurring watch shows its interval as well. With no watch the list is empty and says so. Switching the chat changes the list. The rows stay one line each and truncate rather than wrap.
+- **Priority:** shall
+- **Status:** confirmed

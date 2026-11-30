@@ -1123,3 +1123,50 @@ func TestGrowthReachesEventStream(t *testing.T) {
 		t.Fatal("no growth event")
 	}
 }
+
+func TestWatchesEndpointListsTheViewedThreadWatches(t *testing.T) {
+	withTempAgentHomes(t)
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, _, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := []AgentWatch{
+		{ID: "watch-1", Kind: "time", FireAt: time.Now().Add(time.Hour).UTC(), Message: "check the build"},
+		{ID: "watch-2", Kind: "file", Path: "/tmp/x", Message: "watch the file"},
+	}
+	if err := writeWatches(threadWatchesPath(ws.ID, th.ID), list); err != nil {
+		t.Fatal(err)
+	}
+	// The wake loop starts from the workspace at construction; set it afterwards
+	// so this bare agent leaves no loop running in the test binary.
+	agent := &Agent{}
+	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: agent})
+	agent.Cfg = Config{WorkspaceID: ws.ID, ThreadID: th.ID}
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/watches", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated watches: %d", rec.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/watches", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("watches: %d %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Watches []AgentWatch `json:"watches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Watches) != 2 || body.Watches[0].Message != "check the build" || body.Watches[1].Kind != "file" {
+		t.Fatalf("watches: %#v", body.Watches)
+	}
+}
