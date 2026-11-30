@@ -589,6 +589,7 @@ func (a *Agent) respondMain(ctx context.Context, input []json.RawMessage, extra 
 	if a == nil || a.Client == nil {
 		return Response{}, fmt.Errorf("no API client")
 	}
+	ctx = withSendHook(ctx, a.beginWaiting)
 	a.syncInstanceWorkspace()
 	t := a.callChatTarget()
 	input = prepareReasoningInput(input, t.ProviderID, t.Model, a.reasoningOwnerMap())
@@ -602,7 +603,7 @@ func (a *Agent) respondMain(ctx context.Context, input []json.RawMessage, extra 
 		defer func() { a.Client.chatTools = nil }()
 	}
 	a.withChatEndpoint(func(model, reasoning string) {
-		resp, err = a.Client.Respond(ctx, model, reasoning, input, a.Cfg.Web, a.Cfg.OutputFilter, a.modelInstructions(), extra, a.instanceToolGrant())
+		resp, err = a.Client.Respond(ctx, model, reasoning, withVolatileContext(input, a.volatileInstructions()), a.Cfg.Web, a.Cfg.OutputFilter, a.modelInstructions(), extra, a.instanceToolGrant())
 	})
 	a.keepLastChatRequest()
 	return resp, err

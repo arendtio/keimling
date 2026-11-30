@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"testing"
@@ -89,5 +90,30 @@ func TestTimingRowSurvivesResumeWithoutEnteringHistory(t *testing.T) {
 	defer reopened.Close()
 	if len(reopened.History) != 1 {
 		t.Fatalf("history = %d items, want 1 (timing row must stay out)", len(reopened.History))
+	}
+}
+
+func TestTurnTimingsWaitForFirstTokenStartsAtSend(t *testing.T) {
+	a := &Agent{Turn: newTurnTimings(time.Now())}
+	a.beginModelCall()
+	time.Sleep(30 * time.Millisecond) // slot wait and request build
+	a.beginWaiting()
+	time.Sleep(10 * time.Millisecond)
+	a.Turn.closePhase()
+	ms := a.Turn.snapshot(time.Now(), false)["ms"].(map[string]int64)
+	if ms[timePrep] < 20 {
+		t.Fatalf("prep = %d ms, want the slot wait", ms[timePrep])
+	}
+	if ms[timeWaiting] > 25 {
+		t.Fatalf("waiting = %d ms, slot wait leaked in", ms[timeWaiting])
+	}
+}
+
+func TestSendHookReachesTheTransport(t *testing.T) {
+	fired := 0
+	fireSendHook(withSendHook(context.Background(), func() { fired++ }))
+	fireSendHook(context.Background())
+	if fired != 1 {
+		t.Fatalf("hook fired %d times, want 1", fired)
 	}
 }

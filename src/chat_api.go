@@ -90,6 +90,7 @@ func (c *Client) openChatAPI(ctx context.Context, url string, body []byte, famil
 		c.apiAuth(request, family)
 		streamHTTP := *c.HTTP
 		streamHTTP.Timeout = 0
+		fireSendHook(ctx)
 		res, e := streamHTTP.Do(request)
 		if e == nil {
 			return res, nil

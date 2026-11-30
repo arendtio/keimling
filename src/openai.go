@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -247,6 +249,8 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 	reqBody["reasoning"] = map[string]any{"effort": reasoning, "summary": "detailed"}
 	if isOpenRouter(c.BaseURL) {
 		delete(reqBody, "include")
+	} else if documentsPromptCacheKey(c.BaseURL) {
+		reqBody["prompt_cache_key"] = promptCacheKey(model, instructions)
 	}
 	b, _ := json.Marshal(reqBody)
 	c.builtChatBody = append([]byte(nil), b...)
@@ -271,6 +275,7 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 		request.Header.Set("Content-Type", "application/json")
 		streamHTTP := *c.HTTP
 		streamHTTP.Timeout = 0 // Long-running streams use the task context for cancellation.
+		fireSendHook(ctx)
 		res, e := streamHTTP.Do(request)
 		retry := false
 		if e != nil {
@@ -335,6 +340,21 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 	}
 	return Response{}, lastErr
 
+}
+
+// promptCacheKey pins a request to the cache entry of its static prefix, so the
+// provider routes every step of a session to the same warm cache instead of
+// prefilling the conversation again.
+func promptCacheKey(model, instructions string) string {
+	sum := sha256.Sum256([]byte(model + "\x00" + instructions))
+	return hex.EncodeToString(sum[:16])
+}
+
+// documentsPromptCacheKey reports whether the endpoint is known to accept the
+// field. Other OpenAI-compatible servers answer with an error to unknown keys.
+func documentsPromptCacheKey(baseURL string) bool {
+	h := strings.ToLower(baseURL)
+	return strings.Contains(h, "api.openai.com") || strings.Contains(h, "openai.azure.com")
 }
 
 // readResponseStream reconstructs the authoritative completed response from SSE.

@@ -69,3 +69,38 @@ func TestModelInputSkipsArchivalLeaves(t *testing.T) {
 		t.Fatal("recent user turn missing")
 	}
 }
+
+func TestModelInputKeepsVolatileBlocksAtTheEnd(t *testing.T) {
+	a := &Agent{
+		Cfg:     Config{ContextLimit: 100000},
+		Charter: &Charter{Version: 1, Goal: "goal"},
+		History: []json.RawMessage{
+			[]byte(`{"role":"user","content":"hello"}`),
+			[]byte(`{"role":"assistant","content":"hi"}`),
+		},
+	}
+	in := a.modelInput()
+	if len(in) < 4 {
+		t.Fatalf("items = %d", len(in))
+	}
+	// The provider caches the prefix, so the changing blocks must trail.
+	charter, budget := string(in[len(in)-2]), string(in[len(in)-1])
+	if !strings.Contains(charter, "project_charter") || !strings.Contains(budget, "context_budget") {
+		t.Fatalf("tail = %s | %s", charter, budget)
+	}
+	if !strings.Contains(string(in[0]), "hello") {
+		t.Fatalf("history does not start the input: %s", in[0])
+	}
+}
+
+func TestVolatileContextGoesLast(t *testing.T) {
+	items := []json.RawMessage{[]byte(`{"role":"user","content":"hi"}`)}
+	bare := withVolatileContext(items, "  ")
+	if len(bare) != 1 {
+		t.Fatalf("empty block added an item: %d", len(bare))
+	}
+	with := withVolatileContext(items, "Credential vault: unlocked.")
+	if len(with) != 2 || !strings.Contains(string(with[1]), "Credential vault") {
+		t.Fatalf("volatile block: %v", with)
+	}
+}

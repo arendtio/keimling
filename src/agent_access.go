@@ -479,12 +479,45 @@ func (a *Agent) modelInstructions() string {
 		if cat := strings.TrimSpace(a.skillsCatalogBlock()); cat != "" {
 			base += "\n\n" + cat
 		}
-		if cred := strings.TrimSpace(credentialStatusPrompt(a.Credentials)); cred != "" {
-			base += "\n\n" + cred
-		}
-		return a.withModelNote(a.withBuiltinList(a.withMCPCatalog(base)))
+		return a.withModelNote(a.withBuiltinList(base))
 	}
-	return a.withModelNote(a.withBuiltinList(a.withMCPCatalog(a.agentInstanceInstructions())))
+	return a.withModelNote(a.withBuiltinList(a.agentInstanceInstructions()))
+}
+
+// volatileInstructions are the prompt blocks that change while a session runs:
+// an unlocked vault, a newly connected MCP server. The main call sends them at
+// the end of the input, so a change costs one short prefill instead of the whole
+// cached prefix.
+func (a *Agent) volatileInstructions() string {
+	if a == nil {
+		return ""
+	}
+	var parts []string
+	if cred := strings.TrimSpace(credentialStatusPrompt(a.Credentials)); cred != "" {
+		parts = append(parts, cred)
+	}
+	if a.MCP != nil {
+		if cat := strings.TrimSpace(a.MCP.serverCatalog()); cat != "" {
+			parts = append(parts, cat)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// withVolatileContext appends the prompt blocks that change during a session to
+// the end of the input, where a change cannot invalidate the cached prefix.
+func withVolatileContext(items []json.RawMessage, block string) []json.RawMessage {
+	block = strings.TrimSpace(block)
+	if block == "" {
+		return items
+	}
+	item, err := json.Marshal(map[string]string{"role": "developer", "content": block})
+	if err != nil {
+		return items
+	}
+	out := make([]json.RawMessage, 0, len(items)+1)
+	out = append(out, items...)
+	return append(out, item)
 }
 
 // withModelNote appends the answering model's own instructions. An empty note adds nothing.
@@ -531,9 +564,6 @@ func (a *Agent) agentInstanceInstructions() string {
 	}
 	if cat := strings.TrimSpace(a.enabledSkillsCatalog()); cat != "" {
 		parts = append(parts, cat)
-	}
-	if cred := strings.TrimSpace(credentialStatusPrompt(a.Credentials)); cred != "" {
-		parts = append(parts, cred)
 	}
 	work := strings.TrimSuffix(sharedWorkInstructions(), "The user controls the PTY directly. ")
 	parts = append(parts, "How to use tools:\n"+strings.TrimSpace(work))

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,11 +28,12 @@ func (c *Client) respondMessages(ctx context.Context, model, instructions string
 		"messages":   messagesTurns(turns),
 	}
 	if s := strings.TrimSpace(strings.TrimSpace(instructions) + "\n\n" + system); s != "" {
-		body["system"] = s
+		body["system"] = cachedSystem(s)
 	}
 	if len(tools) > 0 {
-		body["tools"] = messagesTools(tools)
+		body["tools"] = cachedTools(tools)
 	}
+	messagesCacheLastTurn(body["messages"])
 	b, err := json.Marshal(body)
 	if err != nil {
 		return Response{}, err
@@ -62,6 +64,91 @@ func messagesTools(tools []map[string]any) []map[string]any {
 		})
 	}
 	return out
+}
+
+// anthropicCache marks a block as cacheable for about five minutes. Claude then
+// reuses the prefill of everything up to that breakpoint.
+func anthropicCache() map[string]any {
+	return map[string]any{"type": "ephemeral"}
+}
+
+func cachedSystem(s string) []map[string]any {
+	return []map[string]any{{"type": "text", "text": s, "cache_control": anthropicCache()}}
+}
+
+// cachedTools puts the breakpoint on the last tool: the tool list is the first,
+// stable part of the prefix and the same on every step of a session.
+func cachedTools(tools []map[string]any) []map[string]any {
+	out := messagesTools(tools)
+	if len(out) > 0 {
+		out[len(out)-1]["cache_control"] = anthropicCache()
+	}
+	return out
+}
+
+// messagesCacheLastTurn marks the newest block, so the growing conversation
+// stays a cache hit and only the new turn is prefilled.
+func messagesCacheLastTurn(messages any) {
+	msgs, ok := messages.([]map[string]any)
+	if !ok || len(msgs) == 0 {
+		return
+	}
+	last := msgs[len(msgs)-1]
+	switch content := last["content"].(type) {
+	case string:
+		last["content"] = []map[string]any{{"type": "text", "text": content, "cache_control": anthropicCache()}}
+	case []map[string]any:
+		if len(content) > 0 {
+			content[len(content)-1]["cache_control"] = anthropicCache()
+		}
+	}
+}
+
+// warmedPrefixes remembers the prefixes this process already warmed.
+var warmedPrefixes sync.Map
+
+// prewarmPromptCache writes the static prompt prefix into the provider cache in
+// the background, so the user's first turn does not wait for the prefill. Only
+// the Messages format has a request that reads a prompt without generating it.
+func (a *Agent) prewarmPromptCache() {
+	if a == nil || a.Client == nil || apiFamily(a.Client.BaseURL) != apiMessages {
+		return
+	}
+	model := strings.TrimSpace(a.callChatTarget().Model)
+	instructions := strings.TrimSpace(a.modelInstructions())
+	if model == "" || instructions == "" {
+		return
+	}
+	tools := filterGrantedTools(definitions(a.Cfg.Web, a.Cfg.OutputFilter, a.chatExtraTools()), a.instanceToolGrant())
+	key := promptCacheKey(model, instructions)
+	if _, seen := warmedPrefixes.LoadOrStore(key, true); seen {
+		return
+	}
+	turns := []chatTurn{{Role: "user", Text: "warm"}}
+	if _, parsed, err := historyTurns([]json.RawMessage{mustRaw(map[string]any{"type": "message", "role": "user", "content": "warm"})}); err == nil {
+		turns = parsed
+	}
+	body := map[string]any{
+		"model": model, "max_tokens": 0, "stream": false,
+		"messages": turns,
+		"system":   cachedSystem(instructions),
+	}
+	if len(tools) > 0 {
+		body["tools"] = cachedTools(tools)
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return
+	}
+	c := a.Client
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	res, err := c.openChatAPI(ctx, c.apiEndpoint(model), b, apiMessages)
+	if err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+	res.Body.Close()
 }
 
 func messagesTurns(turns []chatTurn) []map[string]any {

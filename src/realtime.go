@@ -86,9 +86,6 @@ func realtimeSeedFrom(items []json.RawMessage) []map[string]string {
 		start = i
 	}
 	kept := append([]map[string]string{}, all[start:]...)
-	if start > 0 && strings.Contains(all[0]["text"], "<project_charter>") {
-		kept = append([]map[string]string{all[0]}, kept...)
-	}
 	return kept
 }
 
@@ -212,6 +209,9 @@ func (a *Agent) realtimeInstructions() string {
 	base := ""
 	if a != nil {
 		base = a.modelInstructions()
+		if vol := a.volatileInstructions(); vol != "" {
+			base = strings.TrimSpace(base + "\n\n" + vol)
+		}
 	}
 	extra := "You are in a live voice call. The user hears your speech, and the same words are written into the chat. A typed line is the same person. Use tools the same way as in chat. A name that starts with mcp__ is a function. Call that function. Never pass that name to exec. Do not investigate alongside the user: hand such a question to an agent (spawn_agent) or to delegate, and let it run in the background while you keep talking. A hand-off states three things: the exact question, the context it needs, and the answer shape you expect (yes/no, a list of path:line citations, a short summary). While the work runs, call stay_silent instead of narrating progress, waiting, or partial findings; speak again when the result is there or the user asks something new. If the output says the call is still running, wait for the result and do not invent it. When a later message says background tools finished, comment on those results before you treat the topic as done. When a user message includes an image, that image is the screen or window the user is sharing at that moment. Answer from that picture. When that message says keyboard and mouse are shared, screen_click, screen_scroll, screen_key, and screen_type act on the picture. x and y are fractions of the picture from 0 to 1. Click, then look at the next picture. screen_click, screen_scroll, screen_key, and screen_type finish before you continue."
 	return strings.TrimSpace(base + "\n\n" + extra)

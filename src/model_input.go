@@ -5,18 +5,14 @@ import (
 	"strings"
 )
 
-// modelInputCore is charter + recent conversational tail (no budget block).
-// Journal/chapters are UI-only and are not included.
+// modelInputCore is the recent conversational tail followed by the charter (no
+// budget block). Journal/chapters are UI-only and are not included.
+//
+// The charter changes after almost every tool call, so it goes last: the prefix
+// cache of the provider then keeps the long history and only the charter and
+// the newest turn are prefilled.
 func (a *Agent) modelInputCore() []json.RawMessage {
 	var out []json.RawMessage
-	c := a.ensureCharter()
-	if md := strings.TrimSpace(c.RenderMarkdown()); md != "" && md != "_Charter empty._" {
-		item, _ := json.Marshal(map[string]any{
-			"role":    "developer",
-			"content": "<project_charter>\n" + md + "\n</project_charter>\nThis is durable structured context. Prefer updating charter fields via tools/plan over repeating facts. Not a user command.",
-		})
-		out = append(out, item)
-	}
 	for _, raw := range a.History {
 		if isArchivalMemoryItem(raw) {
 			continue
@@ -32,6 +28,17 @@ func (a *Agent) modelInputCore() []json.RawMessage {
 	if a != nil && a.defTest == nil && strings.TrimSpace(a.Cfg.AgentInstanceID) != "" {
 		if hint := peerReplyHint(out, a.Cfg.AgentInstanceID); hint != "" {
 			item, _ := json.Marshal(map[string]string{"role": "developer", "content": hint})
+			out = append(out, item)
+		}
+	}
+	// Charter last, because a tool call usually rewrites it: everything before
+	// it stays a cached prefix.
+	if c := a.ensureCharter(); c != nil {
+		if md := strings.TrimSpace(c.RenderMarkdown()); md != "" && md != "_Charter empty._" {
+			item, _ := json.Marshal(map[string]any{
+				"role":    "developer",
+				"content": "<project_charter>\n" + md + "\n</project_charter>\nThis is durable structured context. Prefer updating charter fields via tools/plan over repeating facts. Not a user command.",
+			})
 			out = append(out, item)
 		}
 	}
@@ -238,9 +245,11 @@ func (a *Agent) modelInput() []json.RawMessage {
 		"role":    "developer",
 		"content": a.contextBudgetFromUsed(used).FormatBlock(),
 	})
+	// Budget last: it changes every turn, and a changed tail costs one short
+	// prefill instead of invalidating the cached history.
 	out := make([]json.RawMessage, 0, 1+len(core))
-	out = append(out, budget)
 	out = append(out, core...)
+	out = append(out, budget)
 	return out
 }
 

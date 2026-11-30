@@ -361,6 +361,9 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 		uiHistory = nil
 		threadID = viewID
 	}
+	// The reader just opened this thread: warm its prompt cache in the
+	// background, so the next message does not wait for the prefill.
+	go s.prewarmThreadPrompt(threadID, path)
 	if items, lines, err := visibleJournal(path); err == nil && len(items) > 0 {
 		uiHistory = items
 		branchLines = lines
@@ -3980,6 +3983,25 @@ func (s *appServer) startForkedRunWake(threadID, text, ws string, item AgentQueu
 		finished = err == nil || ctx.Err() != nil
 	}()
 	return nil
+}
+
+// prewarmThreadPrompt fills the provider cache for the thread a reader just
+// opened. It is a head start only: every failure stays silent.
+func (s *appServer) prewarmThreadPrompt(threadID, sessionPath string) {
+	if s == nil || s.agent == nil || s.agent.Client == nil {
+		return
+	}
+	warm := &Agent{
+		Cfg:         s.agent.Cfg,
+		Client:      s.agent.Client,
+		MCP:         s.agent.MCP,
+		Credentials: s.agent.Credentials,
+		Skills:      s.agent.Skills,
+		Shares:      s.agent.Shares,
+	}
+	warm.Cfg.ThreadID = threadID
+	warm.Cfg.SessionPath = sessionPath
+	warm.prewarmPromptCache()
 }
 
 func (s *appServer) emitFork(a *Agent, kind, text string) {

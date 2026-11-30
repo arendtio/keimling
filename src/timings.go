@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"time"
@@ -9,6 +10,7 @@ import (
 // Turn timing buckets. A turn runs from the user message until the agent is
 // idle again; anything not attributed below lands in "rest".
 const (
+	timePrep       = "prep"       // turn started → request leaves (slot wait, request build)
 	timeWaiting    = "waiting"    // request sent → first streamed token
 	timeThinking   = "thinking"   // reasoning streamed to the UI
 	timeAnswer     = "answer"     // visible assistant text streaming
@@ -22,7 +24,7 @@ const (
 )
 
 var turnTimingCats = []string{
-	timeWaiting, timeThinking, timeAnswer, timeToolArgs, timeToolRun,
+	timePrep, timeWaiting, timeThinking, timeAnswer, timeToolArgs, timeToolRun,
 	timeFilter, timeReview, timeApproval, timeAutopilot, timeCompaction,
 }
 
@@ -122,10 +124,31 @@ func (a *Agent) beginTurnTimings() {
 	a.emitTurnTimings()
 }
 
-// beginModelCall opens the request window. Time until the first delta is the
-// time to first token, not thinking.
+// beginModelCall opens the request window. The model slot and the request build
+// happen inside it, so this is not yet the wait for the model.
 func (a *Agent) beginModelCall() {
-	a.Turn.markPhase(timeWaiting)
+	a.Turn.markPhase(timePrep)
+}
+
+// beginWaiting splits at the moment the request really leaves. Without it a
+// queued slot would be reported as time to first token.
+func (a *Agent) beginWaiting() {
+	if a.Turn != nil {
+		a.Turn.markPhase(timeWaiting)
+	}
+}
+
+// sendHookKey carries the split point from respondMain into the transport.
+type sendHookKey struct{}
+
+func withSendHook(ctx context.Context, f func()) context.Context {
+	return context.WithValue(ctx, sendHookKey{}, f)
+}
+
+func fireSendHook(ctx context.Context) {
+	if f, ok := ctx.Value(sendHookKey{}).(func()); ok && f != nil {
+		f()
+	}
 }
 
 func (a *Agent) addTurn(cat string, since time.Time) {

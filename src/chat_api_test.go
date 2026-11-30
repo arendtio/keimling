@@ -343,14 +343,15 @@ func TestRespondMessagesStream(t *testing.T) {
 	}
 	var sent struct {
 		MaxTokens int              `json:"max_tokens"`
-		System    string           `json:"system"`
+		System    json.RawMessage  `json:"system"`
 		Stream    bool             `json:"stream"`
 		Messages  []map[string]any `json:"messages"`
 	}
 	if err := json.Unmarshal(body, &sent); err != nil {
 		t.Fatal(err)
 	}
-	if sent.MaxTokens == 0 || !sent.Stream || !strings.Contains(sent.System, "be brief") {
+	// The system prompt travels as a cached block, so Claude reuses the prefill.
+	if sent.MaxTokens == 0 || !sent.Stream || !strings.Contains(string(sent.System), "be brief") || !strings.Contains(string(sent.System), "cache_control") {
 		t.Fatalf("sent %#v", sent)
 	}
 	// The tool result must travel as a user turn with a tool_result block.

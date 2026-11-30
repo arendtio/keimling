@@ -355,14 +355,3 @@ func (a *Agent) loadMCPTools(server, query string) string {
 		return a.instanceToolGranted(name)
 	})
 }
-
-func (a *Agent) withMCPCatalog(base string) string {
-	if a == nil || a.MCP == nil {
-		return base
-	}
-	cat := a.MCP.serverCatalog()
-	if cat == "" {
-		return base
-	}
-	return strings.TrimSpace(base) + "\n\n" + cat
-}

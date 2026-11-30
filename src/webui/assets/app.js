@@ -7774,6 +7774,7 @@
 
   // Timings tab: where the wall clock of a turn went (server-measured).
   var TIMING_CATS = [
+    ["prep", "Request prep (model slot)"],
     ["waiting", "Wait for first token"],
     ["thinking", "Thinking (streamed)"],
     ["answer", "Answer"],
