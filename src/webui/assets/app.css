@@ -3045,6 +3045,24 @@ button.wide { width: 100%; max-width: 100%; }
     background: transparent;
     box-shadow: none;
   }
+  .composer.is-mobile.is-collapsed { display: none; }
+  .composer-restore:not([hidden]) {
+    position: fixed;
+    right: 0.85rem;
+    bottom: calc(0.85rem + env(safe-area-inset-bottom, 0px));
+    z-index: 16;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.4rem;
+    height: 2.4rem;
+    padding: 0;
+    border-radius: 99px;
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--chrome) 90%, var(--panel));
+    box-shadow: 0 6px 18px color-mix(in srgb, #000 24%, transparent);
+  }
+  .composer-restore svg { width: 1.1rem; height: 1.1rem; }
   .nav-toggle {
     display: inline-flex;
     align-items: center;
@@ -3393,10 +3411,21 @@ button.wide { width: 100%; max-width: 100%; }
   min-height: 0;
   flex: 1 1 auto;
 }
+/* Fullscreen is a cinema surface in both schemes: the theme's dark roles keep
+   every page readable there, including the chat-ref bar at the bottom. */
 .side-panel:fullscreen,
 .side-panel:-webkit-full-screen {
   display: flex;
-  background: var(--chrome);
+  --bg: var(--theme-bg-dark);
+  --chrome: var(--theme-bg-dark);
+  --panel: var(--theme-surface-dark);
+  --panel-2: var(--theme-surface2-dark);
+  --line: var(--theme-line-dark);
+  --fg: var(--theme-fg-dark);
+  --muted: var(--theme-muted-dark);
+  --accent: var(--theme-accent-dark);
+  --accent-ink: #0c1a14;
+  background: var(--bg);
   color: var(--fg);
   overflow: auto;
   padding: 1rem 1.25rem;

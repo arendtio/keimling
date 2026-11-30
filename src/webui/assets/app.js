@@ -403,6 +403,7 @@
   var composerMobile = composerNarrow.matches;
   var composerPageId = "text";
   var composerPageThread = "";
+  var composerCollapsed = false;
   var realtimeReady = false;
   var callLive = false;
   var callMuted = false;
@@ -3025,7 +3026,8 @@
       dock: ["M4 5h16v14H4z", "M15 5v14"],
       focus: ["M9 5H5v4", "M15 5h4v4", "M19 15v4h-4", "M5 15v4h4"],
       fullscreen: ["M14 4h6v6", "M20 4l-5 5", "M4 10V4h6", "M4 4l5 5", "M4 14v6h6", "M4 20l5-5", "M14 20h6v-6", "M20 20l-5-5"],
-      close: ["M6 6l12 12", "M18 6L6 18"]
+      close: ["M6 6l12 12", "M18 6L6 18"],
+      chat: ["M4.5 5.5h15v9.5h-9.1L6 18.6V15H4.5z"]
     };
     var turn = name === "hangup" ? 135 : 0;
     strokes = strokes[turn ? "phone" : name] || ["M12 5v14", "M5 12h14"];
@@ -14056,14 +14058,40 @@
   document.querySelectorAll(".composer-dot").forEach(function (dot) {
     dot.addEventListener("click", function () { showComposerPage(dot.getAttribute("data-page")); });
   });
+  // Sideways turns the page, downwards gets the input out of the way for reading.
+  var composerRestore = document.getElementById("composer-restore");
+  function setComposerCollapsed(on) {
+    if (composerCollapsed === on) return;
+    composerCollapsed = on;
+    var form = document.getElementById("composer");
+    if (form) form.classList.toggle("is-collapsed", on);
+    if (composerRestore) composerRestore.hidden = !(on && composerMobile);
+    pinComposer();
+  }
+  if (composerRestore) {
+    composerRestore.addEventListener("click", function () { setComposerCollapsed(false); });
+  }
   (function bindComposerSwipe() {
     var row = document.querySelector(".composer-row");
     if (!row) return;
     var drag = null;
+    function sink(dy) {
+      var form = document.getElementById("composer");
+      if (!form) return;
+      form.style.transform = "translateY(" + Math.max(0, dy) + "px)";
+      form.style.opacity = String(Math.max(0.2, 1 - Math.max(0, dy) / 220));
+    }
+    function unsink() {
+      var form = document.getElementById("composer");
+      if (!form) return;
+      form.style.transform = "";
+      form.style.opacity = "";
+    }
     row.addEventListener("pointerdown", function (e) {
-      if (!composerMobile || composerPageList().length < 2) return;
-      if (e.target.closest && e.target.closest("button, a, input, label")) return;
-      drag = { x: e.clientX, y: e.clientY, dx: 0, locked: false };
+      if (!composerMobile || composerCollapsed) return;
+      if (e.target.closest && e.target.closest("button, a, label")) return;
+      // A thumb usually rests in the text field, so downward drags start there too.
+      drag = { x: e.clientX, y: e.clientY, dx: 0, dy: 0, axis: "", locked: false, field: !!(e.target.closest && e.target.closest("input, textarea")) };
     });
     row.addEventListener("pointermove", function (e) {
       if (!drag) return;
@@ -14071,17 +14099,21 @@
       var dy = e.clientY - drag.y;
       if (!drag.locked) {
         if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
-        if (Math.abs(dy) > Math.abs(dx)) {
-          drag = null;
-          return;
-        }
         drag.locked = true;
-        var track = document.getElementById("composer-track");
-        if (track) track.classList.add("is-dragging");
+        drag.axis = Math.abs(dy) > Math.abs(dx) ? "y" : "x";
+        if (drag.axis === "y" && dy < 0) { drag = null; return; }
+        // A horizontal drag inside the field stays a text selection.
+        if (drag.axis === "x" && (drag.field || composerPageList().length < 2)) { drag = null; return; }
+        if (drag.axis === "x") {
+          var track = document.getElementById("composer-track");
+          if (track) track.classList.add("is-dragging");
+        }
         try { row.setPointerCapture(e.pointerId); } catch (err) {}
       }
       drag.dx = dx;
-      paintComposerTrack(composerRubber(dx));
+      drag.dy = dy;
+      if (drag.axis === "y") sink(dy);
+      else paintComposerTrack(composerRubber(dx));
     });
     function endDrag() {
       var g = drag;
@@ -14089,7 +14121,13 @@
       var track = document.getElementById("composer-track");
       if (track) track.classList.remove("is-dragging");
       if (!g || !g.locked) {
+        unsink();
         paintComposerTrack(0);
+        return;
+      }
+      if (g.axis === "y") {
+        unsink();
+        if (g.dy > 56) setComposerCollapsed(true);
         return;
       }
       var list = composerPageList();
@@ -14104,6 +14142,7 @@
   if (composerNarrow.addEventListener) {
     composerNarrow.addEventListener("change", function () {
       composerMobile = composerNarrow.matches;
+      if (!composerMobile) setComposerCollapsed(false);
       setComposerMore(false);
       placeComposerControls();
       placeChapters();
