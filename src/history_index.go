@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -42,25 +41,17 @@ type HistoryIndex struct {
 const historyIndexVersion = 2
 
 func originalEvents(path string) ([]json.RawMessage, error) {
-	f, e := os.Open(path)
-	if e != nil {
-		return nil, e
+	rows, err := readJournalRows(path)
+	if err != nil {
+		return nil, err
 	}
-	defer f.Close()
-	scan := bufio.NewScanner(f)
-	scan.Buffer(make([]byte, 4096), 64<<20)
 	events := []json.RawMessage{}
-	for scan.Scan() {
-		var record struct {
-			Type   string          `json:"type"`
-			Branch string          `json:"branch"`
-			Item   json.RawMessage `json:"item"`
-		}
-		if json.Unmarshal(scan.Bytes(), &record) == nil && record.Type == "item" && record.Branch == "" {
-			events = append(events, record.Item)
+	for _, row := range rows {
+		if row.Type == "item" && row.Branch == "" {
+			events = append(events, row.Item)
 		}
 	}
-	return events, scan.Err()
+	return events, nil
 }
 func eventLabel(raw json.RawMessage) string {
 	var v struct {

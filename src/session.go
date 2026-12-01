@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -25,39 +24,23 @@ func OpenJournal(path string, resume bool) (*Journal, error) {
 	var history []json.RawMessage
 	var view []json.RawMessage
 	if resume {
-		f, err := os.Open(path)
+		rows, err := readJournalRows(path)
 		if err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
-		if err == nil {
-			scanner := bufio.NewScanner(f)
-			scanner.Buffer(make([]byte, 4096), 5<<20)
-			for scanner.Scan() {
-				var row struct {
-					Type   string          `json:"type"`
-					Branch string          `json:"branch"`
-					Item   json.RawMessage `json:"item"`
-				}
-				if json.Unmarshal(scanner.Bytes(), &row) == nil {
-					if row.Branch != "" {
-						continue
-					}
-					if row.Type == "item" && len(row.Item) > 0 {
-						history = append(history, row.Item)
-						view = append(view, row.Item)
-					}
-					if row.Type == "checkpoint" && len(row.Item) > 0 {
-						var snap []json.RawMessage
-						if json.Unmarshal(row.Item, &snap) == nil {
-							view = snap
-						}
-					}
-				}
+		for _, row := range rows {
+			if row.Branch != "" {
+				continue
 			}
-			err = scanner.Err()
-			_ = f.Close()
-			if err != nil {
-				return nil, err
+			if row.Type == "item" && len(row.Item) > 0 {
+				history = append(history, row.Item)
+				view = append(view, row.Item)
+			}
+			if row.Type == "checkpoint" && len(row.Item) > 0 {
+				var snap []json.RawMessage
+				if json.Unmarshal(row.Item, &snap) == nil {
+					view = snap
+				}
 			}
 		}
 	}

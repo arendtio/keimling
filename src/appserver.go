@@ -4051,10 +4051,20 @@ func (s *appServer) startForkedRunWake(threadID, text, ws string, item AgentQueu
 	return nil
 }
 
+// prewarmedThreads remembers which threads this process already warmed.
+var prewarmedThreads sync.Map
+
 // prewarmThreadPrompt fills the provider cache for the thread a reader just
 // opened. It is a head start only: every failure stays silent.
 func (s *appServer) prewarmThreadPrompt(threadID, sessionPath string) {
 	if s == nil || s.agent == nil || s.agent.Client == nil {
+		return
+	}
+	// One warm per thread. Building the instructions (AGENTS.md files, skills
+	// catalog, plugin rules) costs more than the warm, and this runs on every
+	// session GET, not only when the reader opens the thread.
+	// shortcut: a changed instruction prefix is warmed again only after a restart.
+	if _, seen := prewarmedThreads.LoadOrStore(sessionPath+"\x00"+s.agent.Client.BaseURL, true); seen {
 		return
 	}
 	warm := &Agent{

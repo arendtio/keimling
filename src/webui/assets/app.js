@@ -3996,7 +3996,7 @@
     hideApproval();
     return loadSession()
       .then(function () {
-        connectEvents();
+        connectEvents(true);
         return Promise.all([loadWorkspaces(), loadThreads(), loadAgents(), refreshSidebar()]);
       })
       .then(function () {
@@ -4013,7 +4013,7 @@
     hideApproval();
     return loadSession()
       .then(function () {
-        connectEvents();
+        connectEvents(true);
         return Promise.all([loadWorkspaces(), loadThreads(), loadAgents(), refreshSidebar()]);
       })
       .then(function () {
@@ -4403,7 +4403,7 @@
         return loadSession();
       })
       .then(function () {
-        connectEvents();
+        connectEvents(true);
         return Promise.all([loadThreads(), loadAgents(), refreshSidebar()]);
       })
       .catch(function (err) {
@@ -4432,7 +4432,7 @@
         return loadSession();
       })
       .then(function () {
-        connectEvents();
+        connectEvents(true);
         return Promise.all([loadThreads(), loadAgents(), refreshSidebar()]);
       })
       .catch(function (err) {
@@ -7967,7 +7967,9 @@
     });
   }
 
-  function connectEvents() {
+  // skipResync: the caller just loaded the session itself. A second GET there
+  // costs a full journal parse on the server for the same answer.
+  function connectEvents(skipResync) {
     if (es) es.close();
     var ctrl = new AbortController();
     fetch(apiURL("/events"), { headers: headers(), signal: ctrl.signal })
@@ -7975,7 +7977,7 @@
         if (!r.ok) throw new Error("events " + r.status);
         // A fresh stream is the moment to trust the server again: a run that
         // ended while this tab was disconnected never sent its idle event.
-        loadSession().catch(function () {});
+        if (!skipResync) loadSession().catch(function () {});
         var reader = r.body.getReader();
         var dec = new TextDecoder();
         var buf = "";
@@ -8151,14 +8153,14 @@
           var started = String(j.started_at);
           if (backendStartedAt && started === backendStartedAt) {
             stopBackendPoll();
-            connectEvents();
+            connectEvents(true);
             loadSession().catch(function () {});
             return;
           }
           if (!backendStartedAt) {
             backendStartedAt = started;
             stopBackendPoll();
-            connectEvents();
+            connectEvents(true);
             loadSession().catch(function () {});
             return;
           }
@@ -8378,7 +8380,7 @@
         showApp();
         // applySession ran setState while connected was still false — refresh controls.
         setState(agentState);
-        connectEvents();
+        connectEvents(true);
         loadThemeFromGuiPrefs();
         loadWorkspaces();
         loadThreads();
@@ -12113,7 +12115,7 @@
         return loadSession();
       })
       .then(function () {
-        connectEvents();
+        connectEvents(true);
         return Promise.all([loadThreads(), loadAgents(), refreshSidebar()]);
       })
       .then(function () {

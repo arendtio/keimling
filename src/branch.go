@@ -10,6 +10,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // A continuation points at journal lines and charter revisions. It does not
@@ -117,7 +119,51 @@ func writeFileAtomic(path string, body []byte) error {
 	return os.Rename(tmp, path)
 }
 
+// journalRowsCache keeps recently parsed journals. A GUI session GET and a
+// thread switch each read the same file several times per request; the JSONL
+// parse dominates. The entry is validated by mtime and size, so an appended
+// journal re-reads on its own. Rows are read-only for callers.
+// shortcut: mtime+size identity, a rewrite to equal size within the mtime
+// granularity would go unnoticed; the journal is append-only in practice.
+var journalRowsMu sync.Mutex
+var journalRowsCache = map[string]journalRowsEntry{}
+
+const journalRowsCacheMax = 4
+
+type journalRowsEntry struct {
+	mod  time.Time
+	size int64
+	rows []journalRow
+}
+
 func readJournalRows(path string) ([]journalRow, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	journalRowsMu.Lock()
+	if e, ok := journalRowsCache[path]; ok && e.mod.Equal(st.ModTime()) && e.size == st.Size() {
+		journalRowsMu.Unlock()
+		return e.rows, nil
+	}
+	journalRowsMu.Unlock()
+	rows, err := parseJournalRows(path)
+	if err != nil {
+		return nil, err
+	}
+	journalRowsMu.Lock()
+	if len(journalRowsCache) >= journalRowsCacheMax {
+		for k := range journalRowsCache {
+			delete(journalRowsCache, k)
+			break
+		}
+	}
+	journalRowsCache[path] = journalRowsEntry{mod: st.ModTime(), size: st.Size(), rows: rows}
+	journalRowsMu.Unlock()
+	return rows, nil
+}
+
+func parseJournalRows(path string) ([]journalRow, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err

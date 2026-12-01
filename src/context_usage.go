@@ -1,15 +1,59 @@
 package main
 
+import (
+	"encoding/binary"
+	"encoding/json"
+	"hash/fnv"
+	"sync"
+)
+
+// contextEstimateCache memoizes rawModelContextEstimate. The GUI asks for it
+// after every message, tool result and history entry, and the estimate walks
+// the whole history (normalizeResponseInput unmarshals and re-marshals every
+// item). The key is a hash of the model input itself, so the cache cannot go
+// stale: different input means a different key.
+var contextEstimateCache struct {
+	mu  sync.Mutex
+	key uint64
+	val int
+	set bool
+}
+
+func modelInputFingerprint(core []json.RawMessage) uint64 {
+	h := fnv.New64a()
+	var n [8]byte
+	for _, raw := range core {
+		binary.LittleEndian.PutUint64(n[:], uint64(len(raw)))
+		_, _ = h.Write(n[:])
+		_, _ = h.Write(raw)
+	}
+	return h.Sum64()
+}
+
 // rawModelContextEstimate is the local heuristic for charter + recent tail + budget overhead.
 func (a *Agent) rawModelContextEstimate() int {
 	if a == nil {
 		return budgetBlockOverhead
 	}
 	core := a.modelInputCore()
+	key := modelInputFingerprint(core)
+	contextEstimateCache.mu.Lock()
+	if contextEstimateCache.set && contextEstimateCache.key == key {
+		val := contextEstimateCache.val
+		contextEstimateCache.mu.Unlock()
+		return val
+	}
+	contextEstimateCache.mu.Unlock()
 	if normalized, err := normalizeResponseInput(core); err == nil {
 		core = normalized
 	}
-	return contextEstimate(core) + budgetBlockOverhead
+	est := contextEstimate(core) + budgetBlockOverhead
+	contextEstimateCache.mu.Lock()
+	contextEstimateCache.key = key
+	contextEstimateCache.val = est
+	contextEstimateCache.set = true
+	contextEstimateCache.mu.Unlock()
+	return est
 }
 
 // contextOccupancyEstimate calibrates the raw JSON-size heuristic against the
