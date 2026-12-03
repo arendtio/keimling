@@ -357,7 +357,7 @@ func (a *Agent) runDataProgram(ctx context.Context, reader *bufio.Reader, args s
 		} else {
 			resolved = resolveToolPath(ctx, path)
 		}
-		v, err := fileRefValue(resolved)
+		v, err := a.fileRefValue(resolved)
 		if err != nil {
 			return nil, dataErr("TOOL", err.Error())
 		}
@@ -456,9 +456,9 @@ func (a *Agent) resolveDataAddress(ref string) (any, error) {
 		if err != nil {
 			return nil, dataErr("INVALID_REF", err.Error())
 		}
-		return fileRefValue(path)
+		return a.fileRefValue(path)
 	}
-	return fileRefValue(ref)
+	return a.fileRefValue(ref)
 }
 
 func (a *Agent) historySectionValue(id string) (any, error) {
@@ -498,8 +498,8 @@ func (a *Agent) historySectionValue(id string) (any, error) {
 	return out, nil
 }
 
-func fileRefValue(path string) (any, error) {
-	if privatePath(path) {
+func (a *Agent) fileRefValue(path string) (any, error) {
+	if !a.yolo() && privatePath(path) {
 		return nil, dataErr("INVALID_REF", "access denied")
 	}
 	st, err := os.Stat(path)

@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestApprovalFloors(t *testing.T) {
 	cases := []struct {
@@ -61,5 +67,100 @@ func TestToolAskOverride(t *testing.T) {
 	}
 	if g := gateTool(false, "yolo", "search_history", "{}", false, ask); !g.Allow {
 		t.Fatalf("yolo still allows: %+v", g)
+	}
+}
+
+// A protected path must not be reachable through exec while read_file refuses
+// it, and ask mode must not approve a read that forceApprovalIn rejects.
+func TestExecIsHeldToThePrivatePathRule(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	secret := filepath.Join(home, ".ssh", "id_ed25519")
+
+	for _, cmd := range []string{
+		"cat " + secret,
+		"cat ~/.ssh/id_ed25519",
+		"grep -r key ~/.aws/",
+		"ls -la ~/.ssh",
+	} {
+		if cmdTouch := commandTouchesPrivatePath(cmd); !cmdTouch {
+			t.Errorf("%q should touch a protected path", cmd)
+		}
+		args := `{"command":` + jsonQuote(cmd) + `}`
+		if forced, why := forceApproval("exec", args); !forced {
+			t.Errorf("%q: must force approval, got why=%q", cmd, why)
+		}
+		if autoApproved("exec", args) {
+			t.Errorf("%q must not be auto-approved", cmd)
+		}
+	}
+	for _, cmd := range []string{"ls -la", "cat README.md", "go test ./...", "grep -n foo src/policy.go"} {
+		if commandTouchesPrivatePath(cmd) {
+			t.Errorf("%q is an ordinary command, not a protected path", cmd)
+		}
+	}
+}
+
+// ask mode used to approve read_file before the forced check ran, so the same
+// file was reachable through read_file but not through exec.
+func TestAskModeStillAsksForProtectedPaths(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	args := `{"path":` + jsonQuote(filepath.Join(home, ".ssh", "id_ed25519")) + `}`
+	if g := gateToolCall(false, "ask", "read_file", args, false); !g.Ask {
+		t.Fatalf("ask mode must ask for a protected path: %+v", g)
+	}
+	if g := gateToolCall(false, "ask", "read_file", `{"path":"README.md"}`, false); !g.Allow {
+		t.Fatalf("an ordinary read stays allowed: %+v", g)
+	}
+}
+
+// yolo is the mode that may do everything: the tool bodies must not refuse
+// what the gate allows.
+func TestYoloToolBodiesDoNotRefuse(t *testing.T) {
+	dir := t.TempDir()
+	// t.TempDir() lives under os.TempDir(), which counts as a workspace side
+	// root; a sibling of it would still be allowed. Use a base outside it.
+	outsideDir, err := os.MkdirTemp("/var/tmp", "yolo-probe-")
+	if err != nil {
+		t.Skip("no writable base outside the temp root: ", err)
+	}
+	defer os.RemoveAll(outsideDir)
+
+	ctx := context.WithValue(context.Background(), modeKey{}, "yolo")
+	ctx = context.WithValue(ctx, wsRootKey{}, dir)
+
+	outside := filepath.Join(outsideDir, "yolo-outside.txt")
+	if _, err := writeFileIn(ctx, outside, "x"); err != nil {
+		t.Fatalf("yolo write outside the workspace: %v", err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("yolo write did not land: %v", err)
+	}
+	if _, err := writeFileIn(ctx, filepath.Join(dir, "inside.txt"), "x"); err != nil {
+		t.Fatalf("yolo write inside: %v", err)
+	}
+
+	home, _ := os.UserHomeDir()
+	prot := filepath.Join(home, ".ssh", "id_ed25519")
+	if got := executeToolWithEnv(ctx, "read_file", `{"path":`+jsonQuote(prot)+`}`, nil); strings.HasPrefix(got, "access denied") {
+		t.Fatalf("yolo read of a protected path: %s", got)
+	}
+
+	if _, err := editFileIn(ctx, filepath.Join(dir, "inside.txt"), "x", "y", false); err != nil {
+		t.Fatalf("yolo edit: %v", err)
+	}
+
+	// without yolo the same calls stay refused
+	plain := context.WithValue(context.Background(), wsRootKey{}, dir)
+	if _, err := writeFileIn(plain, outside, "x"); err == nil {
+		t.Fatal("write outside the workspace must fail outside yolo")
+	}
+	if got := executeToolWithEnv(plain, "read_file", `{"path":`+jsonQuote(prot)+`}`, nil); !strings.HasPrefix(got, "access denied") {
+		t.Fatalf("protected read must still be refused: %s", got)
 	}
 }

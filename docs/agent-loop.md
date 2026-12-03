@@ -71,9 +71,14 @@ between” fold.
 
 | Mode | Behaviour |
 | --- | --- |
-| `ask` | Confirm write operations and system changes |
+| `ask` | Confirm write operations and system changes; protected paths and writes outside the workspace still ask |
 | `auto` | Routine development work runs directly; everything else is judged by a separate review model; critical actions stay protected |
-| `yolo` | Skip approvals as configured; only for isolated environments |
+| `yolo` | No approval gate and no path check in the tool bodies; every tool may reach anywhere. Only for isolated environments |
+
+The same rules apply to every tool, not just to the file tools. A shell command
+that names a protected path (`~/.ssh`, `~/.aws`, the gcloud credentials, the
+keyrings, `/proc/self/environ`) forces approval exactly like `read_file` on that
+path does, so `exec` is not the cheaper way around a rule.
 
 In `auto` mode these run without asking, as long as they stay inside the
 working directory and are not critical commands: reads, ordinary file edits

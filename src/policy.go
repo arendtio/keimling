@@ -156,9 +156,45 @@ func forceApprovalIn(name, args, root, cwd string) (bool, string) {
 		if matchesHardCritical(a.Command) {
 			return true, "hard floor: privileged, destructive, remote, or secret-sensitive command"
 		}
+		if commandTouchesPrivatePath(a.Command) {
+			return true, "protected path"
+		}
 		return false, ""
 	}
 	return true, "unknown tool"
+}
+
+// commandTouchesPrivatePath reports whether a shell command names a protected
+// path. The scan is deliberately shallow: it catches the literal forms a model
+// writes most often (`cat ~/.ssh/id_rsa`), so exec is held to the same rule as
+// read_file instead of being the cheaper way around it.
+func commandTouchesPrivatePath(command string) bool {
+	for _, tok := range strings.FieldsFunc(command, func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', ';', '|', '&', '(', ')', '\'', '"', '`', '<', '>', '=', ',':
+			return true
+		}
+		return false
+	}) {
+		if privatePath(expandHome(tok)) {
+			return true
+		}
+	}
+	return false
+}
+
+// expandHome turns a leading ~ into the home directory. The other tools resolve
+// paths through locatePath; a shell command keeps its own text, so the check
+// has to do it here.
+func expandHome(p string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return p
+	}
+	return filepath.Join(home, strings.TrimPrefix(p, "~"))
 }
 
 // routinePrograms are formatters, linters, build and test runners whose normal
@@ -350,6 +386,9 @@ func autoApprovedIn(name, args, root, cwd string) bool {
 		if strings.TrimSpace(a.Command) == "" || matchesHardCritical(a.Command) {
 			return false
 		}
+		if commandTouchesPrivatePath(a.Command) {
+			return false
+		}
 		return routineCommand(a.Command)
 	}
 	return false
@@ -529,7 +568,12 @@ func gateToolIn(agent bool, mode, name, args string, whitelisted bool, ask map[s
 	if name == "delete_agent" {
 		return toolGate{Ask: true, Reason: "deleting an agent instance"}
 	}
+	// ask mode approves the quiet reads, but a protected path must not slip
+	// through: exec on the same file is checked, so read_file is here too.
 	if mode == "ask" && (name == "read_file" || name == "activate_skill" || name == "read_skill_file" || name == "show_artifact") {
+		if forced, why := forceApprovalIn(name, args, root, cwd); forced {
+			return toolGate{Ask: true, Reason: why}
+		}
 		return toolGate{Allow: true}
 	}
 	if mode == "auto" {

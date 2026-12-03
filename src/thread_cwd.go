@@ -20,7 +20,23 @@ type threadCwd struct {
 type (
 	cwdSlotKey struct{}
 	wsRootKey  struct{}
+	modeKey    struct{}
 )
+
+// yolo reports whether this agent runs without any gate or path check.
+func (a *Agent) yolo() bool {
+	return a != nil && a.Cfg.Mode == "yolo"
+}
+
+// yoloMode reports whether this run may touch anything. yolo switches off the
+// path checks in the tool bodies as well, not only the approval gate.
+func yoloMode(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	s, _ := ctx.Value(modeKey{}).(string)
+	return s == "yolo"
+}
 
 func (s *threadCwd) get() string {
 	if s == nil {
@@ -50,6 +66,7 @@ func (a *Agent) bindDirs(ctx context.Context) context.Context {
 	root := strings.TrimSpace(a.Cfg.WorkspaceRoot)
 	ctx = context.WithValue(ctx, wsRootKey{}, root)
 	ctx = context.WithValue(ctx, cwdSlotKey{}, a.cwdSlot())
+	ctx = context.WithValue(ctx, modeKey{}, a.Cfg.Mode)
 	return ctx
 }
 

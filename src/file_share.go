@@ -77,12 +77,13 @@ func normalizeShareAs(as string) (string, error) {
 }
 
 func (h *fileShareHub) Register(path, as string) (token, url string, err error) {
-	return h.register(path, as, nil)
+	return h.register(path, as, nil, false)
 }
 
 // register serves path when it is inside the working directory or one of extraRoots.
 // Artifact snapshots live under the workspace data dir, outside the working directory.
-func (h *fileShareHub) register(path, as string, extraRoots []string) (token, url string, err error) {
+// anyPath is the yolo case: no root and no protected-path check.
+func (h *fileShareHub) register(path, as string, extraRoots []string, anyPath bool) (token, url string, err error) {
 	disp, err := normalizeShareAs(as)
 	if err != nil {
 		return "", "", err
@@ -91,10 +92,10 @@ func (h *fileShareHub) register(path, as string, extraRoots []string) (token, ur
 	if err != nil {
 		return "", "", fmt.Errorf("invalid path")
 	}
-	if !pathAllowed(abs, extraRoots) {
+	if !anyPath && !pathAllowed(abs, extraRoots) {
 		return "", "", fmt.Errorf("path outside working directory")
 	}
-	if privatePath(abs) {
+	if !anyPath && privatePath(abs) {
 		return "", "", fmt.Errorf("protected path")
 	}
 	st, err := os.Lstat(abs)
@@ -237,14 +238,17 @@ func (a *Agent) shareFile(argsJSON string) string {
 		a.Shares.SetPublicBase(base)
 	}
 	abs := resolveToolPath(a.bindDirs(context.Background()), x.Path)
-	if !pathInWorkspace(a.bindDirs(context.Background()), abs) {
+	if !a.yolo() && !pathInWorkspace(a.bindDirs(context.Background()), abs) {
 		return "share_file error: path outside working directory"
 	}
 	var extra []string
 	if root := strings.TrimSpace(a.Cfg.WorkspaceRoot); root != "" {
 		extra = []string{root}
 	}
-	token, url, err := a.Shares.register(abs, x.As, extra)
+	if a.yolo() {
+		extra = append(extra, filepath.Dir(abs))
+	}
+	token, url, err := a.Shares.register(abs, x.As, extra, a.yolo())
 	if err != nil {
 		return "share_file error: " + err.Error()
 	}

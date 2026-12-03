@@ -15,6 +15,9 @@
   The temp directory and this workspace's artifact directory count as part of the
   workspace. Both sides are canonicalised before the check, so a symlink cannot
   carry a write past the boundary.
+- Every tool obeys the same rule, `exec` included: a command that names a
+  protected path forces approval like `read_file` on that path, and `auto` does
+  not run it directly. Only `yolo` skips both the gate and these body checks.
 
 ## Observability
 

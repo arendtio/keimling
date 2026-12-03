@@ -132,7 +132,7 @@ func (a *Agent) delegateMaterial(source string) (string, int64, error) {
 // delegateFile reads a path up to eight model windows. The read grows with the
 // current model. span is the file size, which can be larger than the text read.
 func (a *Agent) delegateFile(path string) (string, int64, error) {
-	if privatePath(path) {
+	if !a.yolo() && privatePath(path) {
 		return "", 0, errors.New("access denied")
 	}
 	f, err := os.Open(path)

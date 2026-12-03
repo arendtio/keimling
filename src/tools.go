@@ -132,7 +132,7 @@ func truncate(s string, n int) string {
 	return s
 }
 func privatePath(path string) bool {
-	p, err := filepath.Abs(path)
+	p, err := filepath.Abs(expandHome(path))
 	if err != nil {
 		return true
 	}
@@ -259,7 +259,7 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 		if !chatRef(x.Path) {
 			x.Path = resolveToolPath(ctx, x.Path)
 		}
-		if privatePath(x.Path) {
+		if !yoloMode(ctx) && privatePath(x.Path) {
 			return "access denied: protected path"
 		}
 		label := x.Path

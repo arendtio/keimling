@@ -88,7 +88,7 @@ func (a *Agent) showArtifact(argsJSON string) string {
 	}
 	ctx := a.bindDirs(context.Background())
 	x.Path = resolveToolPath(ctx, x.Path)
-	if !pathInWorkspace(ctx, x.Path) {
+	if !a.yolo() && !pathInWorkspace(ctx, x.Path) {
 		return "show_artifact error: path outside working directory"
 	}
 	// Snapshot into workspace side data, then serve that copy.
@@ -102,7 +102,7 @@ func (a *Agent) showArtifact(argsJSON string) string {
 			extra = []string{workspaceArtifactsDir(id)}
 		}
 	}
-	token, url, err := a.Shares.register(servePath, "view", extra)
+	token, url, err := a.Shares.register(servePath, "view", extra, a.yolo())
 	if err != nil {
 		return "show_artifact error: " + err.Error()
 	}

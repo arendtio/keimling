@@ -14,14 +14,16 @@ func editFile(path, oldString, newString string, replaceAll bool) (string, error
 }
 
 func editFileIn(ctx context.Context, path, oldString, newString string, replaceAll bool) (string, error) {
-	if privatePath(path) {
-		return "", fmt.Errorf("access denied: protected path")
-	}
-	if chatRef(path) || chatRecordPath(path) {
-		return "", fmt.Errorf("a chat journal is read-only")
-	}
-	if !pathInWorkspace(ctx, path) {
-		return "", fmt.Errorf("write outside working directory")
+	if !yoloMode(ctx) {
+		if privatePath(path) {
+			return "", fmt.Errorf("access denied: protected path")
+		}
+		if chatRef(path) || chatRecordPath(path) {
+			return "", fmt.Errorf("a chat journal is read-only")
+		}
+		if !pathInWorkspace(ctx, path) {
+			return "", fmt.Errorf("write outside working directory")
+		}
 	}
 	if oldString == "" {
 		return "", fmt.Errorf("old_string must not be empty; use write_file to create or overwrite")
@@ -70,14 +72,16 @@ func writeFile(path, content string) (string, error) {
 }
 
 func writeFileIn(ctx context.Context, path, content string) (string, error) {
-	if privatePath(path) {
-		return "", fmt.Errorf("access denied: protected path")
-	}
-	if chatRef(path) || chatRecordPath(path) {
-		return "", fmt.Errorf("a chat journal is read-only")
-	}
-	if !pathInWorkspace(ctx, path) {
-		return "", fmt.Errorf("write outside working directory")
+	if !yoloMode(ctx) {
+		if privatePath(path) {
+			return "", fmt.Errorf("access denied: protected path")
+		}
+		if chatRef(path) || chatRecordPath(path) {
+			return "", fmt.Errorf("a chat journal is read-only")
+		}
+		if !pathInWorkspace(ctx, path) {
+			return "", fmt.Errorf("write outside working directory")
+		}
 	}
 	if len(content) > 1<<20 {
 		return "", fmt.Errorf("content too large")
