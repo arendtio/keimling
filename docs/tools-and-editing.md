@@ -85,6 +85,19 @@ Skills use progressive disclosure: catalog names/descriptions in context, full
 `~/.config/keimling/skills/` and project-local skill roots. Skill instructions
 can never override approval or safety rules.
 
+`search_skills` looks up the public [skills.sh](https://skills.sh) directory
+(`GET /api/search`). `preview_skill` downloads one hit (`owner/repo` plus skill
+name) into the preview cache and returns its `SKILL.md`, its file list and the
+advisory AI review, so the user can read it in the chat. `install_skill` takes
+that `preview_id`, installs the bundle like a URL install, and always leaves the
+skill **off**: only the user turns it on in Settings → Skills. Activation is
+never the model's decision, even with `auto_enable_new` on.
+
+Settings → Behaviour has one switch, *Skills from skills.sh*
+(`features.skills_sh`). Off drops `search_skills`, `preview_skill` and
+`install_skill` from the tool list, so the model cannot reach the directory at
+all; the installed skills keep working.
+
 **AGENTS.md** (agents.md convention) is loaded into model instructions on each
 turn:
 

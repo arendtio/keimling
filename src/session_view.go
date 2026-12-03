@@ -291,7 +291,7 @@ func toolTextFailed(s string) bool {
 		"patch failed:", "hash mismatch", "file hash mismatch",
 		"invalid line range", "invalid status", "invalid tool arguments",
 		"access denied:", "plan too long",
-		"activate_skill:", "read_skill_file:", "show_artifact error:",
+		"activate_skill:", "read_skill_file:", "search_skills:", "preview_skill:", "install_skill:", "show_artifact error:",
 	} {
 		if strings.HasPrefix(s, p) {
 			return true

@@ -233,6 +233,7 @@
   var setApprovalPolicy = document.getElementById("set-approval-policy");
   var setToolAsk = document.getElementById("set-tool-ask");
   var setArtifactProxy = document.getElementById("set-artifact-proxy");
+  var setSkillsSh = document.getElementById("set-skills-sh");
   var setOutputFilter = document.getElementById("set-output-filter");
   var setOverrideAgentMode = document.getElementById("set-override-agent-mode");
   var editAutopilotText = document.getElementById("edit-autopilot-text");
@@ -2493,6 +2494,7 @@
     if (setApprovalPolicy) setApprovalPolicy.value = approvalPolicyBaseline;
     renderToolAsk(j.tool_ask);
     if (setArtifactProxy) setArtifactProxy.checked = !!j.artifact_proxy;
+    if (setSkillsSh) setSkillsSh.checked = j.skills_sh !== false;
     if (setOutputFilter) setOutputFilter.checked = !!j.output_filter;
     if (setOverrideAgentMode) setOverrideAgentMode.checked = !!j.override_agent_mode;
     if (setAutopilotInstructionsUndo) setAutopilotInstructionsUndo.hidden = true;
@@ -2652,6 +2654,7 @@
       mcp_parallel: setMCPParallel ? parseInt(setMCPParallel.value, 10) : 10,
       idle_sound: !!(setIdleSound && setIdleSound.checked),
       idle_notify: !!(setIdleNotify && setIdleNotify.checked),
+      skills_sh: !!(setSkillsSh && setSkillsSh.checked),
       output_filter: !!(setOutputFilter && setOutputFilter.checked),
     };
     if (agentSettingsLoaded) {

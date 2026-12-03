@@ -53,8 +53,10 @@ type Config struct {
 	DisableExternal                                                          bool
 	Search                                                                   searchConfig
 	Web                                                                      bool
-	OutputFilter                                                             bool // side model condenses long exec output
-	CompactParallel                                                          bool // parallel leaf distill/summarize (API); off for local models
+	// SkillsOff hides the skills.sh search, preview and install tools.
+	SkillsOff       bool
+	OutputFilter    bool // side model condenses long exec output
+	CompactParallel bool // parallel leaf distill/summarize (API); off for local models
 	// OverrideAgentMode keeps the user mode instead of the definition mode.
 	OverrideAgentMode      bool
 	MaxSteps, ContextLimit int
@@ -121,6 +123,7 @@ type fileConfig struct {
 		IdleSound               bool            `json:"idle_sound,omitempty"`
 		IdleNotify              bool            `json:"idle_notify,omitempty"`
 		OutputFilter            bool            `json:"output_filter,omitempty"`
+		SkillsSh                *bool           `json:"skills_sh,omitempty"`
 	} `json:"features"`
 	Reasoning             string                     `json:"reasoning,omitempty"`
 	VoiceModel            string                     `json:"voice_model,omitempty"`
@@ -620,7 +623,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer journal.Close()
-	c := Config{Model: *model, CompactionModel: *compactionModel, Mode: *mode, Key: key, SessionPath: *session, VoiceModel: *voiceModel, VoiceProviderID: voiceProviderID, RealtimeModel: strings.TrimSpace(fc.RealtimeModel), RealtimeProviderID: realtimeProviderID, RealtimeVoice: strings.TrimSpace(fc.RealtimeVoice), HasModelProvider: len(fc.ModelProviders) > 0, DisableExternal: *disableExternal, Search: fc.Search, Web: *web, CompactParallel: *compactParallel, MaxSteps: *steps, ContextLimit: *ctxLimit, MCPParallel: mcpParallelLimit(fc.MCPParallel), ReviewModel: *reviewModel, ApprovalPolicy: policyText, ApprovalPolicyReplace: policyReplace, ToolAsk: fc.Features.ToolAsk, ArtifactProxy: fc.Features.ArtifactProxy, Reasoning: *reasoning, BaseURL: resolvedURL, DelegateFast: *delegateFast, DelegateBalanced: *delegateBalanced, DelegateDeep: *delegateDeep, Autopilot: *pilot, AutopilotInstructions: strings.TrimSpace(fc.Features.AutopilotInstructions), ExternalClient: externalClient, PilotModel: *pilotModel, PilotReasoning: *pilotReasoning, ConfigPath: *configPath, PublicURL: strings.TrimRight(strings.TrimSpace(*publicURL), "/"), WorkspaceID: ws.ID, WorkspaceRoot: ws.Root, ThreadID: threadID, AgentInstanceID: agentInstanceID, AgentInstructions: agentInstructions, AllowedWorkspaces: allowedWorkspaces, OverrideAgentMode: fc.OverrideAgentMode}
+	c := Config{Model: *model, CompactionModel: *compactionModel, Mode: *mode, Key: key, SessionPath: *session, VoiceModel: *voiceModel, VoiceProviderID: voiceProviderID, RealtimeModel: strings.TrimSpace(fc.RealtimeModel), RealtimeProviderID: realtimeProviderID, RealtimeVoice: strings.TrimSpace(fc.RealtimeVoice), HasModelProvider: len(fc.ModelProviders) > 0, DisableExternal: *disableExternal, Search: fc.Search, Web: *web, SkillsOff: fc.Features.SkillsSh != nil && !*fc.Features.SkillsSh, CompactParallel: *compactParallel, MaxSteps: *steps, ContextLimit: *ctxLimit, MCPParallel: mcpParallelLimit(fc.MCPParallel), ReviewModel: *reviewModel, ApprovalPolicy: policyText, ApprovalPolicyReplace: policyReplace, ToolAsk: fc.Features.ToolAsk, ArtifactProxy: fc.Features.ArtifactProxy, Reasoning: *reasoning, BaseURL: resolvedURL, DelegateFast: *delegateFast, DelegateBalanced: *delegateBalanced, DelegateDeep: *delegateDeep, Autopilot: *pilot, AutopilotInstructions: strings.TrimSpace(fc.Features.AutopilotInstructions), ExternalClient: externalClient, PilotModel: *pilotModel, PilotReasoning: *pilotReasoning, ConfigPath: *configPath, PublicURL: strings.TrimRight(strings.TrimSpace(*publicURL), "/"), WorkspaceID: ws.ID, WorkspaceRoot: ws.Root, ThreadID: threadID, AgentInstanceID: agentInstanceID, AgentInstructions: agentInstructions, AllowedWorkspaces: allowedWorkspaces, OverrideAgentMode: fc.OverrideAgentMode}
 	a := &Agent{Cfg: c, Client: NewClient(key), Journal: journal, History: journal.History, Shares: newFileShareHub(), Skills: LoadSkillRegistry(""), MCP: NewMCPManager(), Credentials: NewCredentialBroker(*configPath)}
 	a.Client.Spend = agentSpendHook(a)
 	a.Cfg.ConversationMode = a.Cfg.Mode

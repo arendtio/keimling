@@ -135,7 +135,7 @@ type ghTreeResp struct {
 	Tree []ghTreeEntry `json:"tree"`
 }
 
-func githubListSkillFiles(ctx context.Context, loc githubSkillLoc) ([]string, error) {
+func githubTree(ctx context.Context, loc githubSkillLoc) ([]ghTreeEntry, error) {
 	api := fmt.Sprintf("https://api.github.com/repos/%s/%s/git/trees/%s?recursive=1", loc.Owner, loc.Repo, url.PathEscape(loc.Ref))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api, nil)
 	if err != nil {
@@ -157,12 +157,35 @@ func githubListSkillFiles(ctx context.Context, loc githubSkillLoc) ([]string, er
 	if err := json.Unmarshal(body, &tree); err != nil {
 		return nil, err
 	}
+	return tree.Tree, nil
+}
+
+// githubSkillDirs lists every directory of a repository that holds a SKILL.md.
+func githubSkillDirs(ctx context.Context, loc githubSkillLoc) ([]string, error) {
+	entries, err := githubTree(ctx, loc)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, e := range entries {
+		if e.Type == "blob" && strings.EqualFold(filepath.Base(e.Path), "SKILL.md") {
+			dirs = append(dirs, filepath.ToSlash(filepath.Dir(e.Path)))
+		}
+	}
+	return dirs, nil
+}
+
+func githubListSkillFiles(ctx context.Context, loc githubSkillLoc) ([]string, error) {
+	tree, err := githubTree(ctx, loc)
+	if err != nil {
+		return nil, err
+	}
 	prefix := loc.Dir
 	if prefix != "" {
 		prefix += "/"
 	}
 	var files []string
-	for _, e := range tree.Tree {
+	for _, e := range tree {
 		if e.Type != "blob" {
 			continue
 		}

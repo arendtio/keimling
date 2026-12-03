@@ -16,7 +16,7 @@ import (
 // Anything that writes, takes the terminal, or injects a secret runs alone.
 func toolCallParallel(name, args string) bool {
 	switch name {
-	case "read_file", "search_history", "read_history", "web_search", "list_agents", "list_watches", "agent_instructions":
+	case "read_file", "search_history", "read_history", "web_search", "search_skills", "preview_skill", "list_agents", "list_watches", "agent_instructions":
 		return true
 	case "exec":
 		if toolNeedsTerminal(name, args) {
@@ -245,6 +245,10 @@ func (a *Agent) parallelToolBody(ctx context.Context, name, args string) string 
 			return "web search error: " + e.Error()
 		}
 		return answer
+	case "search_skills":
+		return a.searchSkillsTool(args)
+	case "preview_skill":
+		return a.previewSkillTool(ctx, args)
 	default:
 		return "unknown tool"
 	}
@@ -352,6 +356,12 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 			return "web search error: " + e.Error(), ""
 		}
 		return answer, ""
+	case "search_skills":
+		return a.searchSkillsTool(item.Arguments), ""
+	case "preview_skill":
+		return a.previewSkillTool(ctx, item.Arguments), ""
+	case "install_skill":
+		return a.installSkillTool(ctx, item.Arguments), ""
 	case "share_file":
 		result = a.shareFile(item.Arguments)
 		a.println("\033[35m📎 Share\033[0m " + truncate(result, 240))

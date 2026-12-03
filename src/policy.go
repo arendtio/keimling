@@ -100,7 +100,7 @@ func forceApproval(name, args string) (bool, string) {
 // cwd is the thread directory a relative path is resolved against. Empty root
 // uses the process working directory.
 func forceApprovalIn(name, args, root, cwd string) (bool, string) {
-	if name == "update_plan" || name == "finish_task" || name == "activate_skill" || name == "read_skill_file" || name == "change_workspace" || name == "list_watches" || name == "cancel_watch" || name == "list_agents" || name == "allow_peer" || name == "message_agent" || name == "stop_agent" || name == "list_credentials" || name == "find_tools" || name == "mcp_tools" || name == "builtin_tools" || defineAgentTool(name) || (name == "create_watch" && watchIsTimeOnly(args)) {
+	if name == "update_plan" || name == "finish_task" || name == "activate_skill" || name == "read_skill_file" || name == "search_skills" || name == "preview_skill" || name == "change_workspace" || name == "list_watches" || name == "cancel_watch" || name == "list_agents" || name == "allow_peer" || name == "message_agent" || name == "stop_agent" || name == "list_credentials" || name == "find_tools" || name == "mcp_tools" || name == "builtin_tools" || defineAgentTool(name) || (name == "create_watch" && watchIsTimeOnly(args)) {
 		return false, ""
 	}
 	if isMCPTool(name) {
@@ -292,7 +292,7 @@ func autoApproved(name, args string) bool {
 
 func autoApprovedIn(name, args, root, cwd string) bool {
 	switch name {
-	case "activate_skill", "read_skill_file", "list_credentials":
+	case "activate_skill", "read_skill_file", "search_skills", "preview_skill", "list_credentials":
 		return true
 	case "show_artifact":
 		var a struct {
@@ -448,6 +448,7 @@ func builtinToolNames() []string {
 	return []string{
 		"exec", "read_file", "edit_file", "write_file", "share_file", "show_artifact",
 		"search_history", "read_history", "activate_skill", "read_skill_file",
+		"search_skills", "preview_skill", "install_skill",
 		"delegate", "update_plan", "finish_task", "web_search",
 		"agent_instructions", "save_agent", "spawn_agent", "save_team", "spawn_team",
 		"list_agents", "message_agent", "stop_agent", "delete_agent", "escalate",
@@ -474,7 +475,7 @@ func builtinToolChoices(saved map[string]bool) []map[string]any {
 
 func toolNeverAsks(name string) bool {
 	switch name {
-	case "web_search", "update_plan", "finish_task", "delegate", "change_workspace", "list_watches", "cancel_watch", "list_agents", "allow_peer", "message_agent", "stop_agent", "escalate", "list_credentials", "agent_instructions", "data_processing", "data_processing_help", "find_tools", "mcp_tools", "builtin_tools", "search_history", "read_history", "activate_skill", "read_skill_file", "screen_click", "screen_scroll", "screen_key", "screen_type", "camera_snapshot":
+	case "web_search", "search_skills", "preview_skill", "update_plan", "finish_task", "delegate", "change_workspace", "list_watches", "cancel_watch", "list_agents", "allow_peer", "message_agent", "stop_agent", "escalate", "list_credentials", "agent_instructions", "data_processing", "data_processing_help", "find_tools", "mcp_tools", "builtin_tools", "search_history", "read_history", "activate_skill", "read_skill_file", "screen_click", "screen_scroll", "screen_key", "screen_type", "camera_snapshot":
 		return true
 	default:
 		return false
@@ -538,6 +539,11 @@ func gateToolIn(agent bool, mode, name, args string, whitelisted bool, ask map[s
 			}
 			if autoApprovedIn(name, args, root, cwd) {
 				return toolGate{Allow: true}
+			}
+			// A skill install writes downloaded files, so the user decides even
+			// when the reviewer would wave the other calls through.
+			if name == "install_skill" {
+				return toolGate{Ask: true, Reason: "installing a skill from the web"}
 			}
 			return toolGate{Review: true}
 		}

@@ -32,6 +32,16 @@ Keimling lists installed Agent Skills, including ones discovered from another ha
 - **Priority:** shall
 - **Status:** confirmed
 
+## REQ-SK-4 Find and install a skill from the chat
+
+- **Bin:** explicit requirement
+- **Statement:** The agent shall be able to search the public skills.sh directory, show the user a found skill's content before anything is installed, and install it only after approval. An installed skill shall stay turned off until the user turns it on.
+- **Origin:** User, 2026-12-03 (quote: "Can we add support for skills.sh? So that I can search skills from a chat and let the agent install them (if I approve)?" and "am Ende sollte vor der aktivierung der User sich den skill ansehen, dafür sind die dinger sonst zu gefährlich").
+- **Rationale:** Finding a skill today means leaving the chat, copying a URL, and pasting it into the Skills tab. A skill is instructions the model follows, so its text decides what the agent does next.
+- **Fit criterion:** `search_skills` returns `owner/repo@skill` lines without asking. `preview_skill` returns the staged `SKILL.md`, the file list and the AI review without writing into a skill directory. `install_skill` asks in ask and auto (also for an agent), installs only a staged preview, and leaves the skill off even when `auto_enable_new` is on. `activate_skill` on it then fails until the user enables it. Settings → Behaviour carries one switch for the whole feature; with it off none of the three tools is offered, and installed skills keep working.
+- **Priority:** shall
+- **Status:** confirmed
+
 ## Design notes (not requirements)
 
 Skills already present when this choice is first saved stay as they are, which today means included, until the user turns one off. The option applies to a skill the first time it is seen after that. `auto_enable_new` defaults off.

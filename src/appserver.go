@@ -2259,6 +2259,7 @@ type agentSettings struct {
 	ToolAsk                    map[string]bool `json:"tool_ask,omitempty"`
 	ArtifactProxy              *bool           `json:"artifact_proxy,omitempty"`
 	OutputFilter               *bool           `json:"output_filter,omitempty"`
+	SkillsSh                   *bool           `json:"skills_sh,omitempty"`
 	OverrideAgentMode          *bool           `json:"override_agent_mode,omitempty"`
 	MaxSteps                   *int            `json:"max_steps,omitempty"`
 	MCPParallel                *int            `json:"mcp_parallel,omitempty"`
@@ -2327,6 +2328,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"tool_ask":                      builtinToolChoices(s.agent.Cfg.ToolAsk),
 		"artifact_proxy":                s.agent.Cfg.ArtifactProxy,
 		"output_filter":                 s.agent.Cfg.OutputFilter,
+		"skills_sh":                     !s.agent.Cfg.SkillsOff,
 		"override_agent_mode":           s.agent.Cfg.OverrideAgentMode,
 		"max_steps":                     steps,
 		"mcp_parallel":                  mcpParallelLimit(s.agent.Cfg.MCPParallel),
@@ -2493,6 +2495,9 @@ func (s *appServer) applySettings(body agentSettings) error {
 	}
 	if body.OutputFilter != nil {
 		cfg.OutputFilter = *body.OutputFilter
+	}
+	if body.SkillsSh != nil {
+		cfg.SkillsOff = !*body.SkillsSh
 	}
 	if body.OverrideAgentMode != nil {
 		cfg.OverrideAgentMode = *body.OverrideAgentMode
@@ -3050,6 +3055,8 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.Features.ToolAsk = cfg.ToolAsk
 		fc.Features.ArtifactProxy = cfg.ArtifactProxy
 		fc.Features.OutputFilter = cfg.OutputFilter
+		skillsSh := !cfg.SkillsOff
+		fc.Features.SkillsSh = &skillsSh
 		fc.OverrideAgentMode = cfg.OverrideAgentMode
 		fc.Reasoning = cfg.Reasoning
 		fc.VoiceModel = cfg.VoiceModel
