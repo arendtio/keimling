@@ -135,6 +135,15 @@ test("the Now tab lists running and waiting agents and hides idle ones", () => {
   assert.equal(now.nodes.get("now-agents-empty").hidden, true);
 });
 
+test("a Now row is the same card the Agents view draws", () => {
+  const now = makeNow();
+  const list = now.renderAgents([{ id: "run", name: "Bo", recipe_name: "Builder", phase: "running" }]);
+  const row = list.children[0];
+  assert.equal(row.className, "agent-board-row");
+  assert.equal(row.children[0].className, "agent-board-open");
+  assert.equal(row.children[1].className, "agent-phase running");
+});
+
 test("an empty Now list keeps the quiet hint", () => {
   const now = makeNow();
   const list = now.renderAgents([{ id: "idle", name: "Ada", phase: "idle" }]);

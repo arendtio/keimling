@@ -11227,7 +11227,9 @@
     return ag.phase === "running" || ag.phase === "waiting";
   }
 
-  var nowAgentsDrawn = null;
+  function agentRowSignature(ag) {
+    return [ag.id, ag.name || "", ag.recipe_name || ag.recipe_id || "", ag.phase || "", ag.call ? 1 : 0, ag.waiting || ""].join("\t");
+  }
 
   function agentBoardRow(ag) {
     var row = document.createElement("div");
@@ -11252,15 +11254,15 @@
     return row;
   }
 
+  var nowAgentsDrawn = null;
+
   // Slim list for the Now tab: only running, on-a-call, or waiting agents.
   function renderNowAgents(list) {
     var holder = document.getElementById("now-agents");
     if (!holder) return;
     if (sideTab !== "now") return;
     var active = (list || []).filter(agentIsActive);
-    var sig = active.map(function (ag) {
-      return [ag.id, ag.name || "", ag.recipe_name || ag.recipe_id || "", ag.phase || "", ag.call ? 1 : 0, ag.waiting || ""].join("\t");
-    }).join("\n");
+    var sig = active.map(agentRowSignature).join("\n");
     if (sig === nowAgentsDrawn) return;
     nowAgentsDrawn = sig;
     holder.innerHTML = "";
@@ -11344,9 +11346,7 @@
   function renderAgentBoard(list) {
     var board = document.getElementById("agent-board");
     if (!board) return;
-    var sig = (list || []).map(function (ag) {
-      return [ag.id, ag.name || "", ag.recipe_name || ag.recipe_id || "", ag.phase || "", ag.call ? 1 : 0, ag.waiting || ""].join("\t");
-    }).join("\n");
+    var sig = (list || []).map(agentRowSignature).join("\n");
     if (sig === agentBoardDrawn && board.childElementCount) return;
     agentBoardDrawn = sig;
     board.innerHTML = "";

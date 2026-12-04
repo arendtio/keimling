@@ -145,10 +145,10 @@ The side area is the place for what the user looks at beside the chat. Artifacts
 ## REQ-SB-14 The Now view lists the agents that are working
 
 - **Bin:** explicit requirement
-- **Statement:** The Now view shall list the agents that are running, on a call, or waiting for a message or a watch, under the plan. An agent that is idle shall not take a place in that list. With nothing running, the view shall say so in one short line and stay quiet. A row shall open that agent the way the Agents view opens it.
-- **Origin:** User, 2026-11-21 (paraphrase: the Now tab should show below the plan which agents are currently active, meaning running, busy, or waiting, but not the idle ones; clicking a row should open that agent).
-- **Rationale:** A fan-out run has several agents. Noticing that someone is still working belongs with the plan and the performance, not in a second tab.
-- **Fit criterion:** With one agent running and one waiting for a watch, both are listed with their name, their definition, and their state. An idle agent does not appear. With only idle agents, the list is empty and the view says there is no active agent. Choosing a listed agent opens its chat. The list is only rebuilt while the Now view is visible.
+- **Statement:** The Now view shall list the agents that are running, on a call, or waiting for a message or a watch, under the plan. An agent that is idle shall not take a place in that list. With nothing running, the view shall say so in one short line and stay quiet. A row shall open that agent the way the Agents view opens it, and shall be drawn as the same card as the Agents view, from the same code.
+- **Origin:** User, 2026-11-21 (paraphrase: the Now tab should show below the plan which agents are currently active, meaning running, busy, or waiting, but not the idle ones; clicking a row should open that agent). User, 2026-12-04 (paraphrase: the agent list in the Now tab should use the same formatting as the list in the Agents tab).
+- **Rationale:** A fan-out run has several agents. Noticing that someone is still working belongs with the plan and the performance, not in a second tab. One shape for an agent keeps the same object recognizable in both views.
+- **Fit criterion:** With one agent running and one waiting for a watch, both are listed with their name, their definition, and their state, in the card used by the Agents view. An idle agent does not appear. With only idle agents, the list is empty and the view says there is no active agent. Choosing a listed agent opens its chat. The list is only rebuilt while the Now view is visible.
 - **Priority:** shall
 - **Status:** confirmed
 

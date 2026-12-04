@@ -444,11 +444,6 @@ label.color-field input[type="color"] {
 }
 .agent-phase.running { color: var(--accent); }
 .agent-phase.waiting { color: var(--live-warn); }
-.now-agents {
-  display: grid;
-  gap: 0.4rem;
-}
-.now-agents:empty { display: none; }
 .now-watches {
   list-style: none;
   margin: 0;
