@@ -605,6 +605,9 @@ func (a *Agent) respondMain(ctx context.Context, input []json.RawMessage, extra 
 	a.withChatEndpoint(func(model, reasoning string) {
 		resp, err = a.Client.Respond(ctx, model, reasoning, withVolatileContext(input, a.volatileInstructions()), a.Cfg.Web, a.Cfg.OutputFilter, a.modelInstructions(), extra, a.instanceToolGrant())
 	})
+	// builtChatBody is the marshaled body this call handed to the transport, for
+	// every wire family, so the trace records what actually went out.
+	a.traceResponse(a.Client.builtChatBody, resp, err)
 	a.keepLastChatRequest()
 	return resp, err
 }

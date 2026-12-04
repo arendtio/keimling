@@ -388,6 +388,10 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 		return a.escalateTool(item.Arguments), ""
 	case "list_credentials":
 		return a.listCredentialsTool(item.Arguments), ""
+	case "tracing":
+		return a.tracingTool(item.Arguments), ""
+	case "trace_log":
+		return a.traceLogTool(item.Arguments), ""
 	default:
 		if defineAgentTool(item.Name) {
 			return a.runDefineAgentTool(item.Name, item.Arguments), ""

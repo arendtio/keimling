@@ -45,6 +45,7 @@ func (a *Agent) chatExtraTools() []map[string]any {
 		return nil
 	}
 	extra := append(a.mcpToolDefs(), a.credentialToolDefs()...)
+	extra = append(extra, traceToolDefs()...)
 	extra = append(extra, a.agentExtraTools()...)
 	if !a.Cfg.SkillsOff {
 		extra = append(extra, skillMarketToolDefs()...)

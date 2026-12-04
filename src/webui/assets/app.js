@@ -233,6 +233,9 @@
   var setApprovalPolicy = document.getElementById("set-approval-policy");
   var setToolAsk = document.getElementById("set-tool-ask");
   var setArtifactProxy = document.getElementById("set-artifact-proxy");
+  var setTraceEnabled = document.getElementById("set-trace-enabled");
+  var setTraceDir = document.getElementById("set-trace-dir");
+  var setTraceMatch = document.getElementById("set-trace-match");
   var setSkillsSh = document.getElementById("set-skills-sh");
   var setOutputFilter = document.getElementById("set-output-filter");
   var setOverrideAgentMode = document.getElementById("set-override-agent-mode");
@@ -2494,6 +2497,9 @@
     if (setApprovalPolicy) setApprovalPolicy.value = approvalPolicyBaseline;
     renderToolAsk(j.tool_ask);
     if (setArtifactProxy) setArtifactProxy.checked = !!j.artifact_proxy;
+    if (setTraceEnabled) setTraceEnabled.checked = !!j.trace_enabled;
+    if (setTraceDir) setTraceDir.value = j.trace_dir || "";
+    if (setTraceMatch) setTraceMatch.value = j.trace_match || "";
     if (setSkillsSh) setSkillsSh.checked = j.skills_sh !== false;
     if (setOutputFilter) setOutputFilter.checked = !!j.output_filter;
     if (setOverrideAgentMode) setOverrideAgentMode.checked = !!j.override_agent_mode;
@@ -11734,6 +11740,22 @@
       headers: headers(),
       body: JSON.stringify({ artifact_proxy: setArtifactProxy.checked }),
     }).catch(function () {});
+  });
+  function putTrace(changes) {
+    fetch(apiURL("/api/settings"), {
+      method: "PUT",
+      headers: headers(),
+      body: JSON.stringify(changes),
+    }).catch(function () {});
+  }
+  if (setTraceEnabled) setTraceEnabled.addEventListener("change", function () {
+    putTrace({ trace_enabled: setTraceEnabled.checked });
+  });
+  if (setTraceDir) setTraceDir.addEventListener("change", function () {
+    putTrace({ trace_dir: setTraceDir.value.trim() });
+  });
+  if (setTraceMatch) setTraceMatch.addEventListener("change", function () {
+    putTrace({ trace_match: setTraceMatch.value.trim() });
   });
   saveSettingsBtn.addEventListener("click", saveAgentSettings);
 

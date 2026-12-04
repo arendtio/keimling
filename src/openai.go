@@ -215,6 +215,9 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 		c.offeredToolNames = offeredToolNames(web, filterOutput, extraTools, grant, c.chatTools)
 		return c.ScriptReply(ctx, instructions, history)
 	}
+	// A stale body from an earlier call must not be mistaken for this one by the
+	// trace, which reads it after Respond returns.
+	c.builtChatBody = nil
 	release, err := c.acquireModelSlot(ctx)
 	if err != nil {
 		return Response{}, err

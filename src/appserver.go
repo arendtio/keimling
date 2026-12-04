@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -2258,6 +2259,9 @@ type agentSettings struct {
 	ApprovalPolicyReset        *bool           `json:"approval_policy_reset,omitempty"`
 	ToolAsk                    map[string]bool `json:"tool_ask,omitempty"`
 	ArtifactProxy              *bool           `json:"artifact_proxy,omitempty"`
+	TraceEnabled               *bool           `json:"trace_enabled,omitempty"`
+	TraceDir                   *string         `json:"trace_dir,omitempty"`
+	TraceMatch                 *string         `json:"trace_match,omitempty"`
 	OutputFilter               *bool           `json:"output_filter,omitempty"`
 	SkillsSh                   *bool           `json:"skills_sh,omitempty"`
 	OverrideAgentMode          *bool           `json:"override_agent_mode,omitempty"`
@@ -2298,6 +2302,9 @@ func approvalPolicyText(a *Agent) string {
 func (s *appServer) settingsSnapshot() map[string]any {
 	web, auto := s.agent.Cfg.Web, s.agent.Cfg.Autopilot
 	steps, limit := s.agent.Cfg.MaxSteps, s.agent.Cfg.ContextLimit
+	// Tracing is one global file setting: the process copy goes stale as soon as
+	// the tracing tool or another workspace changes it.
+	traceLive := s.agent.traceSettings()
 	base := s.agent.Cfg.BaseURL
 	if s.agent.Client != nil && strings.TrimSpace(s.agent.Client.BaseURL) != "" {
 		base = s.agent.Client.BaseURL
@@ -2327,6 +2334,9 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"approval_policy_custom":        strings.TrimSpace(s.agent.Cfg.ApprovalPolicy) != "" && s.agent.Cfg.ApprovalPolicyReplace,
 		"tool_ask":                      builtinToolChoices(s.agent.Cfg.ToolAsk),
 		"artifact_proxy":                s.agent.Cfg.ArtifactProxy,
+		"trace_enabled":                 traceLive.Enabled,
+		"trace_dir":                     traceDirFor(traceLive),
+		"trace_match":                   traceLive.Match,
 		"output_filter":                 s.agent.Cfg.OutputFilter,
 		"skills_sh":                     !s.agent.Cfg.SkillsOff,
 		"override_agent_mode":           s.agent.Cfg.OverrideAgentMode,
@@ -2492,6 +2502,34 @@ func (s *appServer) applySettings(body agentSettings) error {
 	}
 	if body.ArtifactProxy != nil {
 		cfg.ArtifactProxy = *body.ArtifactProxy
+	}
+	if body.TraceEnabled != nil || body.TraceDir != nil || body.TraceMatch != nil {
+		// Start from the saved value: this agent may not be the one that last
+		// changed it, and its own copy would then write a stale switch back.
+		cfg.Trace = s.agent.traceSettings()
+	}
+	if body.TraceEnabled != nil {
+		cfg.Trace.Enabled = *body.TraceEnabled
+	}
+	if body.TraceDir != nil {
+		dir := strings.TrimSpace(*body.TraceDir)
+		if dir != "" {
+			abs, err := filepath.Abs(dir)
+			if err != nil {
+				return fmt.Errorf("trace dir: %w", err)
+			}
+			dir = abs
+		}
+		cfg.Trace.Dir = dir
+	}
+	if body.TraceMatch != nil {
+		m := strings.TrimSpace(*body.TraceMatch)
+		if m != "" {
+			if _, err := regexp.Compile(m); err != nil {
+				return fmt.Errorf("trace match: %w", err)
+			}
+		}
+		cfg.Trace.Match = m
 	}
 	if body.OutputFilter != nil {
 		cfg.OutputFilter = *body.OutputFilter
@@ -3054,6 +3092,7 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		}
 		fc.Features.ToolAsk = cfg.ToolAsk
 		fc.Features.ArtifactProxy = cfg.ArtifactProxy
+		fc.Trace = cfg.Trace
 		fc.Features.OutputFilter = cfg.OutputFilter
 		skillsSh := !cfg.SkillsOff
 		fc.Features.SkillsSh = &skillsSh

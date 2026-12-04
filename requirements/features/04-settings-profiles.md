@@ -77,3 +77,33 @@ Save on Models applies providers + behaviour to the attached agent process.
 - **Fit criterion:** With Settings open on a narrow window, the dialog's backdrop covers the header. A point on the header hits the dialog, not the header button underneath. Closing Settings shows the header again.
 - **Priority:** shall
 - **Status:** confirmed
+
+## REQ-SET-4 Model-request tracing is one global switch
+
+- **Bin:** explicit requirement
+- **Statement:** Keimling shall offer one tracing setting, off by default, that writes the exact JSON request body sent to a model provider, and it shall apply to every workspace and agent instance rather than to the open chat. The setting shall name a directory for the dumps, defaulting to `~/.local/share/keimling/trace`, and an optional match expression.
+- **Origin:** User, 2026-12-04 (quote: "dann hätte ich gerne tools, damit ich über einen Chat, global einen hoch einrichten kann, der alle workspaces betrifft" and "ich würde das feature gerne in settings aktivieren können (default off). Und das Verzeichnis mit den dumps sollte aber irgendwo in .local/share/keimling oder so sein").
+- **Rationale:** A wrong tool call is diagnosed by comparing what was sent, not by trusting what the process believes it built. Because a restart changes the process state, the record has to come from the transport, and it has to exist for chats in other workspaces too.
+- **Fit criterion:** With tracing off, no file appears in the trace directory. With it on, the next chat request writes one JSONL line per call into a file named after the chat, holding byte for byte the body the provider received and the text the model produced. The switch flipped in one workspace applies to a chat in another, and to a running agent instance. The directory and the match expression are settable and survive a restart.
+- **Priority:** shall
+- **Status:** implemented (src/trace.go, src/thread_model.go)
+
+## REQ-SET-5 The match expression says what it matches against
+
+- **Bin:** explicit requirement
+- **Statement:** The trace match expression shall be a Go (RE2) regular expression, and the settings text and the tool description shall state that it is tested against the text the model produced — the visible answer, the reasoning text, and every tool call as its name followed by its raw JSON arguments, joined by newlines — that it is an unanchored substring match, case-sensitive unless the expression says `(?i)`, and that `.` does not cross a newline unless it says `(?s)`. An empty expression shall record every request; with an expression, a request shall be recorded only when its own answer matches, and a request that failed without an answer shall not be recorded at all. An invalid expression shall be refused and not saved.
+- **Origin:** User, 2026-12-04 (quote: "Wichtig ist, dass wenn ich sage ich möchte für das tracing einen match expression einbauen, dass dann die beschreibung ausreichend präzise ist, dass der expression auch wirlich dann matched").
+- **Rationale:** An expression the reader and the writer disagree about records nothing, which is worse than recording too much: the failure is silent.
+- **Fit criterion:** A saved expression `project_update` records a call `mcp__Operations__project_update_status {...}` even though the name is only part of the line, and drops an answer whose text does not contain it. `Project_Update` drops the same call. `([unclosed` is refused with the compile error and leaves the saved value unchanged.
+- **Priority:** shall
+- **Status:** implemented (src/trace.go, src/trace_test.go)
+
+## REQ-SET-6 A recorded request is found from a chat reference
+
+- **Bin:** explicit requirement
+- **Statement:** A tool shall list and return the recorded requests of a chat named as `chat:workspace/thread`, or of the current chat when no reference is given, so that "something went wrong there" leads to the request that was sent.
+- **Origin:** User, 2026-12-04 (quote: "dann soll es über Tools möglich sein, dass wenn ich auf einen Chat verweise und sage dort ist etwas schiefgelaufen, dass dann das richtige log gefunden werden kann").
+- **Rationale:** The dump is useless if finding the right file needs the workspace id and thread id by hand.
+- **Fit criterion:** `chat:keimling/Review` resolves through the workspace and thread name to the same file the chat writes, and the reply names that path. Entry 1 is the newest request and returns the body in full. An unknown workspace or thread names the choices instead of returning an empty file.
+- **Priority:** shall
+- **Status:** implemented (src/trace.go, src/trace_test.go)

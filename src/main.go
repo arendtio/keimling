@@ -46,13 +46,16 @@ type Config struct {
 	AutopilotInstructions                                                    string // saved global prompt; empty means the factory text
 	ToolAsk                                                                  map[string]bool
 	ArtifactProxy                                                            bool
-	ExternalClient                                                           *Client
-	VoiceProviderID                                                          string
-	RealtimeModel, RealtimeProviderID, RealtimeVoice                         string
-	HasModelProvider                                                         bool
-	DisableExternal                                                          bool
-	Search                                                                   searchConfig
-	Web                                                                      bool
+	// Trace records the exact model-request bodies. One global setting, off by
+	// default, so a chat in any workspace can be diagnosed after the fact.
+	Trace                                            traceConfig
+	ExternalClient                                   *Client
+	VoiceProviderID                                  string
+	RealtimeModel, RealtimeProviderID, RealtimeVoice string
+	HasModelProvider                                 bool
+	DisableExternal                                  bool
+	Search                                           searchConfig
+	Web                                              bool
 	// SkillsOff hides the skills.sh search, preview and install tools.
 	SkillsOff       bool
 	OutputFilter    bool // side model condenses long exec output
@@ -152,6 +155,9 @@ type fileConfig struct {
 	ModelProviders        []modelProvider            `json:"model_providers,omitempty"`
 	ActiveModelProviderID string                     `json:"active_model_provider_id,omitempty"`
 	Skills                skillPrefsConfig           `json:"skills,omitempty"`
+	// Trace records the exact model-request bodies. One global setting for
+	// every workspace and chat, off by default.
+	Trace traceConfig `json:"trace,omitempty"`
 	// OverrideAgentMode makes the user mode win over an agent definition mode.
 	OverrideAgentMode bool `json:"override_agent_mode,omitempty"`
 }
@@ -623,7 +629,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer journal.Close()
-	c := Config{Model: *model, CompactionModel: *compactionModel, Mode: *mode, Key: key, SessionPath: *session, VoiceModel: *voiceModel, VoiceProviderID: voiceProviderID, RealtimeModel: strings.TrimSpace(fc.RealtimeModel), RealtimeProviderID: realtimeProviderID, RealtimeVoice: strings.TrimSpace(fc.RealtimeVoice), HasModelProvider: len(fc.ModelProviders) > 0, DisableExternal: *disableExternal, Search: fc.Search, Web: *web, SkillsOff: fc.Features.SkillsSh != nil && !*fc.Features.SkillsSh, CompactParallel: *compactParallel, MaxSteps: *steps, ContextLimit: *ctxLimit, MCPParallel: mcpParallelLimit(fc.MCPParallel), ReviewModel: *reviewModel, ApprovalPolicy: policyText, ApprovalPolicyReplace: policyReplace, ToolAsk: fc.Features.ToolAsk, ArtifactProxy: fc.Features.ArtifactProxy, Reasoning: *reasoning, BaseURL: resolvedURL, DelegateFast: *delegateFast, DelegateBalanced: *delegateBalanced, DelegateDeep: *delegateDeep, Autopilot: *pilot, AutopilotInstructions: strings.TrimSpace(fc.Features.AutopilotInstructions), ExternalClient: externalClient, PilotModel: *pilotModel, PilotReasoning: *pilotReasoning, ConfigPath: *configPath, PublicURL: strings.TrimRight(strings.TrimSpace(*publicURL), "/"), WorkspaceID: ws.ID, WorkspaceRoot: ws.Root, ThreadID: threadID, AgentInstanceID: agentInstanceID, AgentInstructions: agentInstructions, AllowedWorkspaces: allowedWorkspaces, OverrideAgentMode: fc.OverrideAgentMode}
+	c := Config{Model: *model, CompactionModel: *compactionModel, Mode: *mode, Key: key, SessionPath: *session, VoiceModel: *voiceModel, VoiceProviderID: voiceProviderID, RealtimeModel: strings.TrimSpace(fc.RealtimeModel), RealtimeProviderID: realtimeProviderID, RealtimeVoice: strings.TrimSpace(fc.RealtimeVoice), HasModelProvider: len(fc.ModelProviders) > 0, DisableExternal: *disableExternal, Search: fc.Search, Web: *web, SkillsOff: fc.Features.SkillsSh != nil && !*fc.Features.SkillsSh, CompactParallel: *compactParallel, MaxSteps: *steps, ContextLimit: *ctxLimit, MCPParallel: mcpParallelLimit(fc.MCPParallel), ReviewModel: *reviewModel, ApprovalPolicy: policyText, ApprovalPolicyReplace: policyReplace, ToolAsk: fc.Features.ToolAsk, ArtifactProxy: fc.Features.ArtifactProxy, Trace: fc.Trace, Reasoning: *reasoning, BaseURL: resolvedURL, DelegateFast: *delegateFast, DelegateBalanced: *delegateBalanced, DelegateDeep: *delegateDeep, Autopilot: *pilot, AutopilotInstructions: strings.TrimSpace(fc.Features.AutopilotInstructions), ExternalClient: externalClient, PilotModel: *pilotModel, PilotReasoning: *pilotReasoning, ConfigPath: *configPath, PublicURL: strings.TrimRight(strings.TrimSpace(*publicURL), "/"), WorkspaceID: ws.ID, WorkspaceRoot: ws.Root, ThreadID: threadID, AgentInstanceID: agentInstanceID, AgentInstructions: agentInstructions, AllowedWorkspaces: allowedWorkspaces, OverrideAgentMode: fc.OverrideAgentMode}
 	a := &Agent{Cfg: c, Client: NewClient(key), Journal: journal, History: journal.History, Shares: newFileShareHub(), Skills: LoadSkillRegistry(""), MCP: NewMCPManager(), Credentials: NewCredentialBroker(*configPath)}
 	a.Client.Spend = agentSpendHook(a)
 	a.Cfg.ConversationMode = a.Cfg.Mode
