@@ -149,9 +149,13 @@ func TestSessionMessagesNoticesAndFailures(t *testing.T) {
 	out, _ := json.Marshal(map[string]any{"type": "function_call_output", "call_id": "c1", "output": "exit_code=1\nno", "ok": false})
 	stopCall, _ := json.Marshal(map[string]any{"type": "function_call", "name": "exec", "call_id": "c2", "arguments": `{"command":"sleep"}`})
 	stopOut, _ := json.Marshal(map[string]any{"type": "function_call_output", "call_id": "c2", "output": "INTERRUPTED: previous action's execution state is unknown."})
-	msgs := sessionMessages([]json.RawMessage{notice, pilot, cont, call, out, stopCall, stopOut}, 20)
-	if len(msgs) != 5 {
+	restart, _ := json.Marshal(map[string]any{"role": "user", "content": interruptedRunText})
+	msgs := sessionMessages([]json.RawMessage{notice, pilot, cont, restart, call, out, stopCall, stopOut}, 20)
+	if len(msgs) != 6 {
 		t.Fatalf("len %d %#v", len(msgs), msgs)
+	}
+	if msgs[3].Role != "system" || !msgs[3].Collapsed {
+		t.Fatalf("restart %#v", msgs[3])
 	}
 	if msgs[0].Role != "system" || msgs[0].Text != "Run stopped: empty response" || msgs[0].Collapsed {
 		t.Fatalf("notice %#v", msgs[0])
@@ -162,11 +166,11 @@ func TestSessionMessagesNoticesAndFailures(t *testing.T) {
 	if msgs[2].Role != "system" || !msgs[2].Collapsed || !strings.Contains(msgs[2].Text, "Continue the current plan") {
 		t.Fatalf("continue %#v", msgs[2])
 	}
-	if msgs[3].Role != "tool_group" || msgs[3].Status != "failed" {
-		t.Fatalf("failed tool %#v", msgs[3])
+	if msgs[4].Role != "tool_group" || msgs[4].Status != "failed" {
+		t.Fatalf("failed tool %#v", msgs[4])
 	}
-	if msgs[4].Status != "stopped" {
-		t.Fatalf("stopped tool %#v", msgs[4])
+	if msgs[5].Status != "stopped" {
+		t.Fatalf("stopped tool %#v", msgs[5])
 	}
 }
 
