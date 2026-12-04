@@ -191,7 +191,7 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 			if t == "" {
 				continue
 			}
-			out = append(out, sessionMessage{Role: "tool_group", Name: "result", Command: "result", Result: t, Event: ev})
+			out = append(out, sessionMessage{Role: "tool_group", Name: "unpaired output", Command: "unpaired output", Result: t, Event: ev})
 		}
 	}
 	if len(out) > limit {
@@ -199,6 +199,10 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 	}
 	return out
 }
+
+// callOutputWindow bounds the look-ahead: a run of parallel calls is answered
+// in one round, so a result further away belongs to a different turn.
+const callOutputWindow = 24
 
 type callOutput struct {
 	Output     string
@@ -208,9 +212,10 @@ type callOutput struct {
 	OK         *bool
 }
 
-// findCallOutput pairs a tool call with its result. A peer line may sit between them.
+// findCallOutput pairs a tool call with its result. Other calls and peer lines may
+// sit between them: parallel calls are answered in their own order.
 func findCallOutput(history []json.RawMessage, callIndex int, callID string) (int, callOutput, bool) {
-	for j := callIndex + 1; j < len(history) && j < callIndex+6; j++ {
+	for j := callIndex + 1; j < len(history) && j < callIndex+callOutputWindow; j++ {
 		var next struct {
 			Type       string `json:"type"`
 			CallID     string `json:"call_id"`
@@ -224,7 +229,11 @@ func findCallOutput(history []json.RawMessage, callIndex int, callID string) (in
 			continue
 		}
 		if next.Type == "function_call" {
-			break
+			// Without a call id the pairing is positional; a later call ends it.
+			if callID == "" {
+				break
+			}
+			continue
 		}
 		if next.Type != "function_call_output" {
 			continue

@@ -212,3 +212,17 @@ func TestSessionGrowth(t *testing.T) {
 		t.Fatalf("%#v", blank)
 	}
 }
+
+func TestSessionMessagesPairsParallelCalls(t *testing.T) {
+	a, _ := json.Marshal(map[string]any{"type": "function_call", "name": "exec", "call_id": "p1", "arguments": `{"command":"one"}`})
+	b, _ := json.Marshal(map[string]any{"type": "function_call", "name": "read_file", "call_id": "p2", "arguments": `{"path":"x"}`})
+	ao, _ := json.Marshal(map[string]any{"type": "function_call_output", "call_id": "p1", "output": "one out"})
+	bo, _ := json.Marshal(map[string]any{"type": "function_call_output", "call_id": "p2", "output": "two out"})
+	msgs := sessionMessages([]json.RawMessage{a, b, ao, bo}, 10)
+	if len(msgs) != 2 {
+		t.Fatalf("parallel calls must pair, got %#v", msgs)
+	}
+	if msgs[0].Result != "one out" || msgs[1].Result != "two out" {
+		t.Fatalf("results %#v", msgs)
+	}
+}
