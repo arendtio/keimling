@@ -7744,7 +7744,7 @@
     }
     voiceOK = !!j.voice;
     timingsTurns = Array.isArray(j.timings) ? j.timings.slice() : [];
-    if (sideTab === "timings") renderTimingsView();
+    if (sideTab === "timings" || sideTab === "now") renderTimingsView();
     voiceBtn.hidden = !voiceOK;
     realtimeReady = !!j.realtime_ready;
     if (j.realtime_call && !callLive) {
@@ -7905,32 +7905,39 @@
   }
 
   function renderTimingsView() {
-    var totalEl = document.getElementById("timings-total");
+    var totalEls = [
+      document.getElementById("timings-total"),
+      document.getElementById("now-timings")
+    ].filter(Boolean);
     var turnsEl = document.getElementById("timings-turns");
-    if (!totalEl || !turnsEl) return;
-    totalEl.textContent = "";
+    if (!totalEls.length || !turnsEl) return;
+    totalEls.forEach(function (el) { el.textContent = ""; });
     turnsEl.textContent = "";
     var list = timingsTurns.slice();
     if (timingsLive) list.push(timingsLive);
     if (!list.length) {
-      var empty = document.createElement("p");
-      empty.className = "timings-empty";
-      empty.textContent = "No turn measured yet.";
-      totalEl.appendChild(empty);
+      totalEls.forEach(function (totalEl) {
+        var empty = document.createElement("p");
+        empty.className = "timings-empty";
+        empty.textContent = "No turn measured yet.";
+        totalEl.appendChild(empty);
+      });
       return;
     }
     var all = sumTimings(list);
-    var head = document.createElement("div");
-    head.className = "timing-head";
-    var big = document.createElement("strong");
-    big.textContent = fmtDur(all.total);
-    var sub = document.createElement("span");
-    sub.textContent = list.length + (list.length === 1 ? " turn" : " turns") + (timingsLive ? " · running" : "");
-    head.appendChild(big);
-    head.appendChild(sub);
-    totalEl.appendChild(head);
-    totalEl.appendChild(timingBar(all, !!timingsLive));
-    totalEl.appendChild(timingRows(all));
+    totalEls.forEach(function (totalEl) {
+      var head = document.createElement("div");
+      head.className = "timing-head";
+      var big = document.createElement("strong");
+      big.textContent = fmtDur(all.total);
+      var sub = document.createElement("span");
+      sub.textContent = list.length + (list.length === 1 ? " turn" : " turns") + (timingsLive ? " · running" : "");
+      head.appendChild(big);
+      head.appendChild(sub);
+      totalEl.appendChild(head);
+      totalEl.appendChild(timingBar(all, !!timingsLive));
+      totalEl.appendChild(timingRows(all));
+    });
     list.slice().reverse().forEach(function (t) {
       var parts = timingParts(t);
       var fold = document.createElement("details");
@@ -7957,7 +7964,7 @@
       addTimingTurn(payload);
       timingsLive = null;
     }
-    if (sideTab === "timings") renderTimingsView();
+    if (sideTab === "timings" || sideTab === "now") renderTimingsView();
   }
 
   function loadSession() {
@@ -10295,6 +10302,7 @@
       });
     }
     syncSidebarOpen();
+    if (tab === "now") renderTimingsView();
     if (opts.keepClosed) return;
     openArtifactPane();
     persistSidebarLayout();

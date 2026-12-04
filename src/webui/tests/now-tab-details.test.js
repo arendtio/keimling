@@ -18,6 +18,7 @@ const code = [
   section("  function budgetLabelText(", "  function renderContextDialog("),
   section("  function agentPhaseLabel(", "  var agentBoardDrawn"),
 ].join("\n");
+const timingsCode = section("  // Timings tab:", "  function loadSession(");
 
 class El {
   constructor(tag) {
@@ -197,8 +198,30 @@ test("the Now watch list is left alone while another tab is shown", () => {
   assert.equal(list.children.length, 0);
 });
 
+test("the Now timing block renders only the global chart while Timings keeps per-turn charts", () => {
+  const nodes = new Map();
+  const sandbox = {
+    document: {
+      getElementById(id) { return nodes.get(id) || null; },
+      createElement(tag) { return new El(tag); },
+    },
+  };
+  ["now-timings", "timings-total", "timings-turns"].forEach((id) => nodes.set(id, new El("div")));
+  vm.createContext(sandbox);
+  vm.runInContext(timingsCode, sandbox);
+  sandbox.timingsTurns = [{ started: "2026-01-01T00:00:00.000Z", ms: { waiting: 100, answer: 300 } }];
+  vm.runInContext("renderTimingsView()", sandbox);
+
+  for (const id of ["now-timings", "timings-total"]) {
+    const children = nodes.get(id).children;
+    assert.deepEqual(children.map((child) => child.className), ["timing-head", "timing-bar", "timing-rows"]);
+    assert.equal(children.some((child) => child.className === "timing-turn"), false);
+  }
+  assert.deepEqual(nodes.get("timings-turns").children.map((child) => child.className), ["timing-turn"]);
+});
+
 test("the Now blocks keep their own ids and follow the Performance block", () => {
-  const ids = ["now-budget-label", "now-budget-fill", "now-watches", "now-watches-empty", "now-agents", "now-agents-empty"];
+  const ids = ["now-budget-label", "now-budget-fill", "now-approvals", "now-timings", "now-watches", "now-watches-empty", "now-agents", "now-agents-empty"];
   ids.forEach((id) => {
     const count = (html.match(new RegExp('id="' + id + '"', "g")) || []).length;
     assert.equal(count, 1, `expected one #${id}`);
@@ -207,7 +230,9 @@ test("the Now blocks keep their own ids and follow the Performance block", () =>
   const perf = html.indexOf('id="side-perf"');
   const budget = html.indexOf('id="now-budget-label"');
   const plan = html.indexOf('id="side-plan"');
+  const approvals = html.indexOf('id="now-approvals"');
+  const timings = html.indexOf('id="now-timings"');
   const watches = html.indexOf('id="now-watches"');
   const agents = html.indexOf('id="now-agents"');
-  assert.ok(perf > 0 && budget > perf && plan > budget && watches > plan && agents > watches);
+  assert.ok(perf > 0 && budget > perf && plan > budget && approvals > plan && timings > approvals && watches > timings && agents > watches);
 });
