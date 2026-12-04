@@ -11223,6 +11223,29 @@
 
   var nowAgentsDrawn = null;
 
+  function agentBoardRow(ag) {
+    var row = document.createElement("div");
+    row.className = "agent-board-row";
+    var open = document.createElement("button");
+    open.type = "button";
+    open.className = "agent-board-open";
+    var name = document.createElement("span");
+    name.className = "agent-board-name";
+    name.textContent = ag.name || ag.id;
+    var meta = document.createElement("span");
+    meta.className = "agent-board-meta";
+    meta.textContent = ag.recipe_name || ag.recipe_id || "Definition";
+    open.appendChild(name);
+    open.appendChild(meta);
+    open.addEventListener("click", function () { attachAgent(ag.id); });
+    var phase = document.createElement("span");
+    phase.className = "agent-phase" + (ag.phase ? " " + ag.phase : "");
+    phase.textContent = agentPhaseLabel(ag);
+    row.appendChild(open);
+    row.appendChild(phase);
+    return row;
+  }
+
   // Slim list for the Now tab: only running, on-a-call, or waiting agents.
   function renderNowAgents(list) {
     var holder = document.getElementById("now-agents");
@@ -11238,26 +11261,7 @@
     var empty = document.getElementById("now-agents-empty");
     if (empty) empty.hidden = active.length > 0;
     active.forEach(function (ag) {
-      var row = document.createElement("li");
-      row.className = "now-agent";
-      var open = document.createElement("button");
-      open.type = "button";
-      open.className = "now-agent-open";
-      var name = document.createElement("span");
-      name.className = "agent-board-name";
-      name.textContent = ag.name || ag.id;
-      var meta = document.createElement("span");
-      meta.className = "agent-board-meta";
-      meta.textContent = ag.recipe_name || ag.recipe_id || "Definition";
-      open.appendChild(name);
-      open.appendChild(meta);
-      open.addEventListener("click", function () { attachAgent(ag.id); });
-      var phase = document.createElement("span");
-      phase.className = "agent-phase" + (ag.phase ? " " + ag.phase : "");
-      phase.textContent = agentPhaseLabel(ag);
-      row.appendChild(open);
-      row.appendChild(phase);
-      holder.appendChild(row);
+      holder.appendChild(agentBoardRow(ag));
     });
   }
 
@@ -11348,26 +11352,7 @@
       return;
     }
     list.forEach(function (ag) {
-      var row = document.createElement("div");
-      row.className = "agent-board-row";
-      var open = document.createElement("button");
-      open.type = "button";
-      open.className = "agent-board-open";
-      var name = document.createElement("span");
-      name.className = "agent-board-name";
-      name.textContent = ag.name || ag.id;
-      var meta = document.createElement("span");
-      meta.className = "agent-board-meta";
-      meta.textContent = ag.recipe_name || ag.recipe_id || "Definition";
-      open.appendChild(name);
-      open.appendChild(meta);
-      open.addEventListener("click", function () { attachAgent(ag.id); });
-      var phase = document.createElement("span");
-      phase.className = "agent-phase" + (ag.phase ? " " + ag.phase : "");
-      phase.textContent = agentPhaseLabel(ag);
-      row.appendChild(open);
-      row.appendChild(phase);
-      board.appendChild(row);
+      board.appendChild(agentBoardRow(ag));
     });
   }
 
