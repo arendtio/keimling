@@ -350,6 +350,10 @@ func (h *watchHub) ensureCommand(a *Agent, p watchPlace, w AgentWatch) {
 		return
 	}
 	cmd := shellCommand(selectedShell(), w.Command)
+	// A watch command starts where exec starts: in the thread's directory.
+	if dir := a.threadDir(); dir != "" {
+		cmd.Dir = dir
+	}
 	setProcessGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

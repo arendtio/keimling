@@ -85,6 +85,37 @@ func TestLowContextKeepsBuiltinSchemasOutUntilLoaded(t *testing.T) {
 	}
 }
 
+// A compaction keeps the schema of a tool whose call survived in the history
+// and drops the one the summary no longer mentions.
+func TestCompactionKeepsOnlySchemasItsHistoryStillCalls(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, session, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: th.ID, SessionPath: session}}
+	if err := a.setLowContext(th.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	full := filterGrantedTools(definitions(false, false, nil), nil)
+	for _, q := range []string{"read_file", "exec"} {
+		a.findTools(q)
+	}
+	keep, _ := json.Marshal(map[string]any{"type": "function_call", "name": "read_file", "call_id": "c1", "arguments": `{}`})
+	a.retainBuiltinLoaded([]json.RawMessage{keep})
+	raw, _ := json.Marshal(a.narrowBuiltinTools(full))
+	if !bytes.Contains(raw, []byte("Read a UTF-8 file")) {
+		t.Fatal("a called tool lost its schema")
+	}
+	if bytes.Contains(raw, []byte("Run a shell command")) {
+		t.Fatal("an uncalled tool kept its schema")
+	}
+}
+
 func TestBuiltinToolsDoNotAsk(t *testing.T) {
 	if !gateToolCall(false, "ask", "find_tools", `{"query":"exec"}`, false).Allow {
 		t.Fatal("ask mode stopped a tool search")

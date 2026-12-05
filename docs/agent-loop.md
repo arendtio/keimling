@@ -41,6 +41,13 @@ user message to the history. After an interruption, potentially non-idempotent
 tool operations are not blindly retried; an unknown execution state is recorded
 explicitly.
 
+An active plan that a model answer leaves untouched gets a continue nudge: a
+reply with no tool call while the plan is still open is answered with an internal
+user line, not by the autopilot. That nudge is capped (`emptyRoundLimit`, 3). A
+round that produces neither text nor a tool call counts against the cap, and
+when it is used up the run stops with a note instead of retrying forever. The
+autopilot is a separate loop and only runs when it is switched on.
+
 A chat call sends an encrypted reasoning blob only to the provider and model
 that produced it. Readable reasoning text still goes out. Switching back to
 that model includes the blob again, unless that part of the active context was

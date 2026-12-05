@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -43,6 +44,40 @@ func (a *Agent) clearBuiltinLoaded() {
 		delete(a.mcpByThread, key)
 	}
 	a.builtinMu.Unlock()
+}
+
+// retainBuiltinLoaded keeps the schemas whose calls still appear in the
+// compacted history. A tool the history no longer mentions leaves the request,
+// and a call that survived keeps its definition.
+func (a *Agent) retainBuiltinLoaded(history []json.RawMessage) {
+	if a == nil {
+		return
+	}
+	used := map[string]struct{}{}
+	for _, raw := range history {
+		if typ, _ := itemKind(raw); typ != "function_call" {
+			continue
+		}
+		var x struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(raw, &x) != nil {
+			continue
+		}
+		if name := strings.TrimSpace(x.Name); name != "" {
+			used[name] = struct{}{}
+		}
+	}
+	a.builtinMu.Lock()
+	defer a.builtinMu.Unlock()
+	key := a.Cfg.ThreadID
+	for _, all := range []map[string]map[string]struct{}{a.builtinByThread, a.mcpByThread} {
+		for name := range all[key] {
+			if _, ok := used[name]; !ok {
+				delete(all[key], name)
+			}
+		}
+	}
 }
 
 func (a *Agent) threadToolSet(all map[string]map[string]struct{}) map[string]struct{} {

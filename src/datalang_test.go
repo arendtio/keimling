@@ -1071,3 +1071,40 @@ func TestDataLangErrorsTeachTheShape(t *testing.T) {
 		t.Fatalf("keys on array: %v", err)
 	}
 }
+
+// A chat reference is the journal's records, not only its first event.
+func TestDataLangChatRefIsEveryRecordOfTheJournal(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, session, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := OpenJournal(session, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"FIRST-EVENT", "SECOND-EVENT", "THIRD-EVENT"} {
+		raw, _ := json.Marshal(map[string]any{"role": "user", "content": text})
+		if err := j.AppendItem(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	j.Close()
+
+	a := &Agent{Cfg: Config{SessionPath: session}}
+	ref := "chat:" + ws.ID + "/" + th.ID
+	got := a.runDataTool(`{"input_ref":"` + ref + `","inputs":[],"code":"return count(input)","timeout_ms":1000,"output_mode":"inline"}`)
+	if !strings.Contains(got, "3") {
+		t.Fatalf("chat ref was not a list of records: %s", got)
+	}
+	got = a.runDataTool(`{"input_ref":"` + ref + `","inputs":[],"code":"return input | map(.content)","timeout_ms":1000,"output_mode":"inline"}`)
+	for _, want := range []string{"FIRST-EVENT", "SECOND-EVENT", "THIRD-EVENT"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("record %s missing: %s", want, got)
+		}
+	}
+}

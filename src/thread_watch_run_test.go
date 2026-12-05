@@ -149,3 +149,42 @@ func TestChatIntervalWatchRunsItsSteps(t *testing.T) {
 		t.Fatalf("interval watch did not stay: %+v", left)
 	}
 }
+
+// A watch command starts in the thread's directory, like exec does.
+func TestChatCommandWatchRunsInTheThreadDirectory(t *testing.T) {
+	withTempAgentHomes(t)
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, _, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: th.ID, WatchesLive: true, WorkspaceRoot: ws.Root}}
+	a.resetThreadDir(ws.Root)
+	if got := a.createWatch(`{"when":"","message":"where","source":"command","command":"pwd"}`); !strings.Contains(got, "(command)") {
+		t.Fatalf("chat could not create a command watch: %s", got)
+	}
+	t.Cleanup(func() { stopThreadWatches(ws.ID, th.ID) })
+
+	s := newAppServer(appServerOpts{Agent: &Agent{Cfg: Config{
+		WorkspaceID: ws.ID, ThreadID: th.ID, WatchesLive: true, WorkspaceRoot: ws.Root,
+	}, dirs: a.dirTable()}})
+	s.armThreadWatches(ws.ID, th.ID, time.Now())
+	deadline := time.Now().Add(2 * time.Second)
+	var queued []AgentQueueItem
+	for time.Now().Before(deadline) {
+		queued, err = peekThreadMessages(ws.ID, th.ID)
+		if err == nil && len(queued) > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(queued) == 0 {
+		t.Fatalf("watch command did not report: %v", err)
+	}
+	if !strings.Contains(queued[0].Text, ws.Root) {
+		t.Fatalf("watch command ran outside the thread directory: %+v", queued[0])
+	}
+}

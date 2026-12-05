@@ -17,7 +17,7 @@ previous tool outputs. Use this instead of Python/shell
 for data processing.
 
 INPUT
-input_ref: a tool result ref, a file path, a history section id from search_history (task-1 or episode-1), or a chat in any workspace as chat:workspace/thread. Empty string when every value is named in inputs. A chat reference is read-only.
+input_ref: a tool result ref, a file path, a history section id from search_history (task-1 or episode-1), or a chat in any workspace as chat:workspace/thread. A chat reference is read-only and is the journal's records: one event per element, so count(input), filter(.), and map(.item.role) work on it. Empty string when every value is named in inputs.
 The harness reads a path or a section before the program runs. The program cannot open a file or the journal.
 inputs: [{name, ref}, ...] further results. Each name becomes a variable. Use [] when only input_ref is needed.
 code: DataLang program
@@ -220,7 +220,7 @@ func dataLangTools() []map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return []map[string]any{
 		toolDef("data_processing", dataRunDescription, map[string]any{
-			"input_ref": str("A tool result ref, a file path, a history section id from search_history, or chat:workspace/thread. Empty string when every value is named in inputs. A chat reference is read-only."),
+			"input_ref": str("A tool result ref, a file path, a history section id from search_history, or chat:workspace/thread. A chat reference is read-only and is a list of the journal's records (one event per element). Empty string when every value is named in inputs."),
 			"inputs": map[string]any{
 				"type":        "array",
 				"description": "Named extra references. Use an empty array when only input_ref is needed. Each name becomes a variable.",
@@ -456,9 +456,31 @@ func (a *Agent) resolveDataAddress(ref string) (any, error) {
 		if err != nil {
 			return nil, dataErr("INVALID_REF", err.Error())
 		}
-		return a.fileRefValue(path)
+		return a.chatJournalRecords(path)
 	}
 	return a.fileRefValue(ref)
+}
+
+// chatJournalRecords is a chat reference as its records: one journal event per
+// element. The journal read as one text would parse to its first event only.
+// shortcut: the whole journal is held in memory; stream it once journals get
+// large enough to matter.
+func (a *Agent) chatJournalRecords(path string) (any, error) {
+	events, err := originalEvents(path)
+	if err != nil || len(events) == 0 {
+		// Not a journal of items; the file itself is the best answer.
+		return a.fileRefValue(path)
+	}
+	out := make([]any, 0, len(events))
+	for _, raw := range events {
+		v, perr := parseJSONText(string(raw))
+		if perr != nil {
+			out = append(out, string(raw))
+			continue
+		}
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 func (a *Agent) historySectionValue(id string) (any, error) {

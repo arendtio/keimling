@@ -169,7 +169,8 @@ func (a *Agent) checkpoint(next []json.RawMessage, level string) error {
 	if a.MCP != nil {
 		a.MCP.clearLoaded()
 	}
-	a.clearBuiltinLoaded()
+	// Only a schema whose call survived the compaction stays in the request.
+	a.retainBuiltinLoaded(next)
 	if a.Client != nil {
 		a.Client.LastMainUsage = MainUsage{}
 	}

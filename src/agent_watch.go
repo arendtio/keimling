@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -21,7 +22,7 @@ func watchToolDefs() []map[string]any {
 		"additionalProperties": false,
 	}
 	return []map[string]any{
-		toolDef("create_watch", "A watch ends the wait: set it instead of sleeping or polling, then end the turn. Create a watch that wakes only you, and only when its condition matches. Another agent cannot create it, and it does not wake them. when: \"in 2m\", \"every 30s\", \"at 15:04\", or RFC3339. Leave when empty for a file or a long-running command. message is a reminder for yourself, shown as [Watch]. It is not sent to the user or to another agent. To wake only on a condition, add steps: they run in order without the model, a data_processing step receives the previous result as input_ref, and the last step's result is the condition's value. A data_processing step that returns true or false therefore decides the wake; its envelope value counts, so equals \"true\" matches return true. condition: empty (every run wakes), equals (wakes when the condition value equals value, including when it stays), or changed (remembers the first value and wakes only on a later difference). Mark one step keep: true to deliver that step's result instead of the last one, for a check whose payload comes from an earlier step such as getMessages. The delivered result is the full value behind its ref when that ref is still in the result store. source: empty, file, or command. path is the file or directory for source file. command is a long-running shell command for source command; each stdout line is a result, and you are told once if it exits. A directory watch sees that directory, not its subdirectories. The watch stays until you cancel_watch it.", map[string]any{
+		toolDef("create_watch", "A watch ends the wait: set it instead of sleeping or polling, then end the turn. Create a watch that wakes only you, and only when its condition matches. Another agent cannot create it, and it does not wake them. when: \"in 2m\", \"every 30s\", \"at 15:04\", or RFC3339. Leave when empty for a file or a long-running command. message is a reminder for yourself, shown as [Watch]. It is not sent to the user or to another agent. To wake only on a condition, add steps: they run in order without the model, a data_processing step receives the previous result as input_ref, and the last step's result is the condition's value. A data_processing step that returns true or false therefore decides the wake; its envelope value counts, so equals \"true\" matches return true. condition: empty (every run wakes), equals (wakes when the condition value equals value, including when it stays), or changed (remembers the first value and wakes only on a later difference). Mark one step keep: true to deliver that step's result instead of the last one, for a check whose payload comes from an earlier step such as getMessages. The delivered result is the full value behind its ref when that ref is still in the result store. source: empty, file, or command. path is the file or directory for source file. command is a long-running shell command for source command; each stdout line is a result, and you are told once if it exits. A relative path and the command start in the thread's working directory, like exec. A directory watch sees that directory, not its subdirectories. The watch stays until you cancel_watch it.", map[string]any{
 			"when":      map[string]any{"type": "string"},
 			"message":   map[string]any{"type": "string"},
 			"condition": map[string]any{"type": "string", "description": "Empty string for a time such as every 30s or in 2m. equals or changed only when comparing a step result."},
@@ -147,6 +148,13 @@ func (a *Agent) prepareWatch(req watchRequest, now time.Time) (AgentWatch, error
 		if req.Path == "" {
 			return AgentWatch{}, fmt.Errorf("path required")
 		}
+		// A relative path means what it means to exec: the thread's directory.
+		if !filepath.IsAbs(req.Path) {
+			if dir := a.threadDir(); dir != "" {
+				req.Path = filepath.Join(dir, req.Path)
+			}
+		}
+		w.Path = req.Path
 		if st, err := os.Stat(req.Path); err != nil || (!st.IsDir() && !st.Mode().IsRegular()) {
 			return AgentWatch{}, fmt.Errorf("path is not a file or directory")
 		}
