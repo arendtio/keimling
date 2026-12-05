@@ -32,20 +32,23 @@ type Config struct {
 	// keep their definition mode in Mode and leave this as the shared setting.
 	ConversationMode string
 	// ApprovalPolicyReplace means ApprovalPolicy is the entire review prompt.
-	ApprovalPolicyReplace                                                    bool
-	DelegateFast, DelegateBalanced, DelegateDeep, PilotModel, PilotReasoning string
-	ConfigPath                                                               string // --config path; used to persist settings
-	PublicURL                                                                string // public agent base URL for share_file links (optional)
-	WorkspaceID                                                              string
-	WorkspaceRoot                                                            string
-	ThreadID                                                                 string
-	AgentInstanceID                                                          string
-	AgentInstructions                                                        string
-	AllowedWorkspaces                                                        []string
-	Autopilot                                                                bool
-	AutopilotInstructions                                                    string // saved global prompt; empty means the factory text
-	ToolAsk                                                                  map[string]bool
-	ArtifactProxy                                                            bool
+	ApprovalPolicyReplace bool
+	// Legacy delegate model fields remain for config/flag compatibility.
+	// Profiles use the active chat model; DelegateFast may still select a thread-title model.
+	DelegateFast, DelegateBalanced, DelegateDeep string
+	PilotModel, PilotReasoning                   string
+	ConfigPath                                   string // --config path; used to persist settings
+	PublicURL                                    string // public agent base URL for share_file links (optional)
+	WorkspaceID                                  string
+	WorkspaceRoot                                string
+	ThreadID                                     string
+	AgentInstanceID                              string
+	AgentInstructions                            string
+	AllowedWorkspaces                            []string
+	Autopilot                                    bool
+	AutopilotInstructions                        string // saved global prompt; empty means the factory text
+	ToolAsk                                      map[string]bool
+	ArtifactProxy                                bool
 	// Trace records the exact model-request bodies. One global setting, off by
 	// default, so a chat in any workspace can be diagnosed after the fact.
 	Trace                                            traceConfig
@@ -236,13 +239,13 @@ func main() {
 	apiMode := flag.String("api-mode", "responses", "Only responses is supported")
 	model := flag.String("model", "gpt-6-luna", "OpenAI model (Responses API)")
 	compactionModel := flag.String("compaction-model", "", "Optional model for compaction (uses same API endpoint and credentials)")
-	auxiliaryModel := flag.String("auxiliary-model", "", "Model for approval review, output filter, autopilot, fast delegate, and web search (empty: the chat model)")
+	auxiliaryModel := flag.String("auxiliary-model", "", "Model for approval review, output filter, and autopilot supervision (empty: the chat model)")
 	reviewModel := flag.String("review-model", "", "Model for automatic approval review (empty: the auxiliary model, else the chat model)")
 	approvalPolicy := flag.String("approval-policy", "", "Optional path to additional approval policy text")
 	reasoning := flag.String("reasoning", "high", "Reasoning effort: low, medium, high, xhigh, max")
-	delegateFast := flag.String("delegate-fast-model", "", "Fast delegate model (empty: the auxiliary model, else the chat model)")
-	delegateBalanced := flag.String("delegate-balanced-model", "gpt-6.1-sol", "Balanced delegate model")
-	delegateDeep := flag.String("delegate-deep-model", "gpt-6.1-sol", "Deep delegate model (high reasoning)")
+	delegateFast := flag.String("delegate-fast-model", "", "Legacy model for automatic thread titles; delegates use the active chat model")
+	delegateBalanced := flag.String("delegate-balanced-model", "", "Deprecated; delegate profiles use the active chat model")
+	delegateDeep := flag.String("delegate-deep-model", "", "Deprecated; delegate profiles use the active chat model")
 	pilot := flag.Bool("autopilot", false, "Enable autonomous task supervisor")
 	pilotModel := flag.String("autopilot-model", "", "Autopilot supervisor model (empty: the auxiliary model, else the chat model)")
 	pilotReasoning := flag.String("autopilot-reasoning", "high", "Autopilot reasoning effort")

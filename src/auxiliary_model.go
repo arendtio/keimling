@@ -8,16 +8,16 @@ import (
 	"time"
 )
 
-// auxiliary_model is the side-task model for approval review, output
-// filtering, and autopilot supervision. Delegates and web search use the
-// chat model. Empty means those three tasks use the chat model of the run.
+// auxiliary_model is shared by approval review, output filtering, and
+// autopilot supervision. Delegate profiles use the active chat model; web
+// search uses its own service. Automatic thread titles still accept the legacy
+// --delegate-fast-model flag.
 //
-// Precedence, highest first:
-//  1. an explicit flag (--review-model, --autopilot-model, --delegate-fast-model),
-//  2. auxiliary_model from config.json (--auxiliary-model),
-//  3. the chat model of this run or thread.
-// Every task passes its own marker; auxiliarySetting is the one table that
-// maps a task to the setting it reads, so a task can get its own field later.
+// Review, output filtering, and autopilot use: task flag, auxiliary_model,
+// then the chat model of the run or thread. Thread titles use the legacy
+// --delegate-fast-model flag, then the chat model.
+//
+// Every task passes its own marker; auxiliarySetting centralizes its setting.
 //
 // A saved auxiliary model that no configured provider offers is ignored: the
 // task falls back to the chat model and says so once.
@@ -30,13 +30,11 @@ const (
 	auxReview auxiliaryTask = iota
 	auxFilter
 	auxPilot
-	auxDelegate
+	auxThreadTitle
 )
 
-// auxiliarySetting maps one task to its own flag and to the saved setting it
-// follows. This switch is the only place that decides it. Every task reads the
-// shared auxiliary_model; a task that ever needs its own saved field stays a
-// one-line change here plus that field, with no call site touched.
+// auxiliarySetting maps a task to its own flag and saved model. Review, filter,
+// and autopilot share auxiliary_model; thread titles use only the legacy flag.
 func (c Config) auxiliarySetting(task auxiliaryTask) (flagValue, saved string) {
 	switch task {
 	case auxReview:
@@ -45,17 +43,16 @@ func (c Config) auxiliarySetting(task auxiliaryTask) (flagValue, saved string) {
 		return c.PilotModel, c.AuxiliaryModel
 	case auxFilter:
 		return "", c.AuxiliaryModel
-	case auxDelegate:
+	case auxThreadTitle:
 		return c.DelegateFast, ""
 	default:
 		return "", ""
 	}
 }
 
-// auxiliaryModel is the model one side task uses. Precedence, highest first:
-//  1. the task's own flag (--review-model, --autopilot-model, --delegate-fast-model),
-//  2. auxiliary_model from config.json (--auxiliary-model),
-//  3. the chat model of this run or thread.
+// auxiliaryModel resolves one auxiliary task. Task-specific flags are applied
+// before the shared setting; otherwise it falls back to the chat model.
+// Thread titles retain the legacy --delegate-fast-model override.
 //
 // A saved model that no configured provider offers is ignored: the task falls
 // back to the chat model and says so once.

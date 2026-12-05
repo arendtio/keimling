@@ -157,10 +157,10 @@ func openRuntimeAgent(configPath, workspaceID, agentInstanceID string) (*Agent, 
 		Model: model, CompactionModel: "", Mode: mode, Key: key, SessionPath: sessPath,
 		VoiceModel: strings.TrimSpace(fc.VoiceModel), ApprovalPolicy: policyText, Reasoning: reasoning,
 		BaseURL: resolvedURL, ApprovalPolicyReplace: policyReplace,
-		DelegateBalanced: "gpt-6.1-sol", DelegateDeep: "gpt-6.1-sol",
 		PilotReasoning: "high",
-		// A worker has no flags: review, filter, autopilot, fast delegate, and
-		// web search take auxiliary_model, else this worker's chat model.
+		// A worker has no model flags: review, filter, and autopilot use
+		// auxiliary_model, else this worker's chat model. Delegate profiles use
+		// this worker's chat model, and web search retains its configured service.
 		AuxiliaryModel: strings.TrimSpace(fc.AuxiliaryModel),
 		ConfigPath:     configPath, PublicURL: strings.TrimRight(strings.TrimSpace(fc.PublicURL), "/"),
 		WorkspaceID: ws.ID, WorkspaceRoot: ws.Root, ThreadID: threadID,

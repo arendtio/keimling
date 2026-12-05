@@ -8,7 +8,7 @@ import (
 )
 
 // maybeGenerateThreadTitle names a provisional thread from the first user message.
-// Uses the fast delegate model when set, otherwise the compaction/main model.
+// It honors the legacy fast-delegate flag, then falls back to the chat/compaction model.
 func (a *Agent) maybeGenerateThreadTitle(ctx context.Context, seed string) {
 	if a == nil || strings.TrimSpace(a.Cfg.AgentInstanceID) != "" || a.Cfg.WorkspaceID == "" || !isWorkspaceThreadID(a.Cfg.ThreadID) {
 		return
@@ -21,7 +21,7 @@ func (a *Agent) maybeGenerateThreadTitle(ctx context.Context, seed string) {
 	if err == nil && !isProvisionalThreadTitle(meta.Title) {
 		return
 	}
-	model := a.auxiliaryModel(auxDelegate)
+	model := a.auxiliaryModel(auxThreadTitle)
 	if model == "" {
 		model = a.compactionModel()
 	}

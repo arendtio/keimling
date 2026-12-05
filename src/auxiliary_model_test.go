@@ -42,8 +42,7 @@ func replyServer(t *testing.T, text string) (*httptest.Server, func() []string) 
 	}
 }
 
-// One provider list, three endpoints. Every role that names a model must reach
-// that model's own endpoint and wire format, not the process client's.
+// Side-task model IDs are routed to their saved provider endpoint, not the process client's.
 func TestSideTasksReachTheModelsOwnEndpoint(t *testing.T) {
 	hits := map[string]int{}
 	var mu sync.Mutex
@@ -115,8 +114,8 @@ func TestAuxiliaryModelPrecedence(t *testing.T) {
 	}{
 		{"review flag beats the setting", auxReview, Config{Model: "chat-model", AuxiliaryModel: "aux-model", ReviewModel: "flag-model"}, "", "flag-model"},
 		{"autopilot flag beats the setting", auxPilot, Config{Model: "chat-model", AuxiliaryModel: "aux-model", PilotModel: "flag-model"}, "", "flag-model"},
-		{"fast delegate flag beats the setting", auxDelegate, Config{Model: "chat-model", AuxiliaryModel: "aux-model", DelegateFast: "flag-model"}, "", "flag-model"},
-		{"a delegate uses the chat model", auxDelegate, Config{Model: "chat-model", AuxiliaryModel: "aux-model"}, "", "chat-model"},
+		{"thread title flag beats the auxiliary model", auxThreadTitle, Config{Model: "chat-model", AuxiliaryModel: "aux-model", DelegateFast: "flag-model"}, "", "flag-model"},
+		{"thread title falls back to the chat model", auxThreadTitle, Config{Model: "chat-model", AuxiliaryModel: "aux-model"}, "", "chat-model"},
 		{"blank flag is not a choice", auxReview, Config{Model: "chat-model", AuxiliaryModel: "aux-model", ReviewModel: "  "}, "", "aux-model"},
 		{"the setting beats the chat model", auxReview, Config{Model: "chat-model", AuxiliaryModel: "aux-model"}, "", "aux-model"},
 		{"the setting beats the run chat model", auxFilter, Config{Model: "chat-model", AuxiliaryModel: "aux-model"}, "run-model", "aux-model"},
@@ -261,14 +260,15 @@ func TestSideTasksUseTheResolvedModel(t *testing.T) {
 		}
 	})
 
-	t.Run("fast delegate", func(t *testing.T) {
-		a := &Agent{Cfg: Config{Model: "chat-model", AuxiliaryModel: "aux-model", DelegateBalanced: "balanced-model", DelegateDeep: "deep-model"}}
-		if model, effort, err := a.delegateProfile("fast"); err != nil || model != "chat-model" || effort != "low" {
-			t.Fatalf("%q %q %v", model, effort, err)
+	t.Run("delegate profiles use the active chat model", func(t *testing.T) {
+		a := &Agent{
+			Cfg:     Config{Model: "settings-model", AuxiliaryModel: "aux-model", DelegateFast: "flag-model", DelegateBalanced: "balanced-model", DelegateDeep: "deep-model"},
+			runChat: &chatTarget{Model: "active-chat-model"},
 		}
-		// The balanced and deep profiles keep their own models.
-		if model, _, err := a.delegateProfile("balanced"); err != nil || model != "balanced-model" {
-			t.Fatalf("%q %v", model, err)
+		for _, test := range []struct{ profile, effort string }{{"fast", "low"}, {"balanced", "medium"}, {"deep", "high"}} {
+			if model, effort, err := a.delegateProfile(test.profile); err != nil || model != "active-chat-model" || effort != test.effort {
+				t.Fatalf("%s: %q %q %v", test.profile, model, effort, err)
+			}
 		}
 	})
 

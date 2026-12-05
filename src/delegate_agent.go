@@ -57,7 +57,7 @@ func delegateToolGrant(web, filterOutput bool, extra []map[string]any, grant []s
 // runDelegateAgent runs a nested agent loop with the caller's tools. Only the
 // final answer returns to the parent; the subagent keeps a temporary journal so
 // its tool results do not flood the parent transcript.
-func (a *Agent) runDelegateAgent(ctx context.Context, args DelegateArgs, model, effort string) (string, error) {
+func (a *Agent) runDelegateAgent(ctx context.Context, args DelegateArgs, effort string) (string, error) {
 	if a == nil || a.Client == nil {
 		return "", errors.New("no API client")
 	}
@@ -112,9 +112,13 @@ func (a *Agent) runDelegateAgent(ctx context.Context, args DelegateArgs, model, 
 	steps := delegateStepLimit(sub.Cfg.MaxSteps)
 	last := ""
 	for step := 0; step < steps; step++ {
-		resp, err := sub.sideClient(model).Respond(ctx, model, effort, sub.History, sub.Cfg.Web, sub.Cfg.OutputFilter, instructions, extra, grant)
-		if err != nil {
-			return "", err
+		var resp Response
+		var responseErr error
+		a.withChatEndpoint(func(model, _ string) {
+			resp, responseErr = sub.Client.Respond(ctx, model, effort, sub.History, sub.Cfg.Web, sub.Cfg.OutputFilter, instructions, extra, grant)
+		})
+		if responseErr != nil {
+			return "", responseErr
 		}
 		var items []Item
 		for _, raw := range resp.Output {

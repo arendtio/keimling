@@ -30,16 +30,35 @@ type delegateImage struct {
 }
 
 func (a *Agent) delegateProfile(profile string) (model, effort string, err error) {
+	if a == nil {
+		return "", "", errors.New("no agent")
+	}
+	model = strings.TrimSpace(a.callChatTarget().Model)
+	if model == "" {
+		model = strings.TrimSpace(a.Cfg.Model)
+	}
 	switch profile {
 	case "fast":
-		return a.auxiliaryModel(auxDelegate), "low", nil
+		return model, "low", nil
 	case "balanced":
-		return a.Cfg.DelegateBalanced, "medium", nil
+		return model, "medium", nil
 	case "deep":
-		return a.Cfg.DelegateDeep, "high", nil
+		return model, "high", nil
 	default:
 		return "", "", fmt.Errorf("unknown delegate profile %q", profile)
 	}
+}
+
+func (a *Agent) chatDelegate(ctx context.Context, effort string, args DelegateArgs, img *delegateImage) (string, error) {
+	if a == nil || a.Client == nil {
+		return "", errors.New("no API client")
+	}
+	var answer string
+	var callErr error
+	a.withChatEndpoint(func(model, _ string) {
+		answer, callErr = a.Client.Delegate(ctx, model, effort, args, img)
+	})
+	return answer, callErr
 }
 
 func readDelegateImage(path string) (delegateImage, error) {
@@ -50,8 +69,8 @@ func readDelegateImage(path string) (delegateImage, error) {
 	return delegateImage{MIME: imageMIME(path), Data: data}, nil
 }
 
-// runDelegate answers a text task on the Settings profile model.
-// A task with an image path uses the image-analysis model when one is saved, otherwise the chat model, and only that call receives the bytes.
+// runDelegate answers text tasks on the active chat model. A task with an image path
+// uses the image-analysis model when one is saved, otherwise the chat model, and only that call receives the bytes.
 func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, error) {
 	if a == nil || a.Client == nil {
 		return "", errors.New("no API client")
@@ -62,11 +81,11 @@ func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, err
 		if strings.TrimSpace(args.Source) != "" || strings.TrimSpace(args.Image) != "" {
 			return "", errors.New("delegate with tools=all takes a task and context, not a source or image")
 		}
-		model, effort, err := a.delegateProfile(args.Profile)
+		_, effort, err := a.delegateProfile(args.Profile)
 		if err != nil {
 			return "", err
 		}
-		return a.runDelegateAgent(ctx, args, model, effort)
+		return a.runDelegateAgent(ctx, args, effort)
 	default:
 		return "", fmt.Errorf("delegate tools must be none or all, not %q", args.Tools)
 	}
@@ -77,11 +96,11 @@ func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, err
 		return a.runDelegateSource(ctx, args)
 	}
 	if strings.TrimSpace(args.Image) == "" {
-		model, effort, err := a.delegateProfile(args.Profile)
+		_, effort, err := a.delegateProfile(args.Profile)
 		if err != nil {
 			return "", err
 		}
-		return a.sideClient(model).Delegate(ctx, model, effort, args, nil)
+		return a.chatDelegate(ctx, effort, args, nil)
 	}
 	img, err := readDelegateImage(args.Image)
 	if err != nil {

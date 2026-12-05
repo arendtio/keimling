@@ -15,12 +15,13 @@ import (
 	"testing"
 )
 
-func TestDelegateProfiles(t *testing.T) {
-	c := Config{DelegateFast: "small", DelegateBalanced: "regular", DelegateDeep: "large"}
-	agent := &Agent{Cfg: c}
-	for _, test := range []struct{ p, m, e string }{{"fast", "small", "low"}, {"balanced", "regular", "medium"}, {"deep", "large", "high"}} {
+func TestDelegateProfilesUseActiveChatModel(t *testing.T) {
+	c := Config{Model: "settings-model", DelegateFast: "small", DelegateBalanced: "regular", DelegateDeep: "large"}
+	target := chatTarget{ProviderID: "active-provider", Model: "active-chat-model"}
+	agent := &Agent{Cfg: c, runChat: &target}
+	for _, test := range []struct{ p, e string }{{"fast", "low"}, {"balanced", "medium"}, {"deep", "high"}} {
 		m, e, err := agent.delegateProfile(test.p)
-		if err != nil || m != test.m || e != test.e {
+		if err != nil || m != "active-chat-model" || e != test.e {
 			t.Fatalf("%s: %s %s %v", test.p, m, e, err)
 		}
 	}
@@ -122,13 +123,15 @@ func TestDelegateImageUsesTheSeeingModelOnce(t *testing.T) {
 		t.Fatalf("seeing off err %v hits %d", err, hits)
 	}
 
-	a.Client.BaseURL = server.URL
 	text, err := a.runDelegate(context.Background(), DelegateArgs{Task: "Add one and one", Context: "digits", Profile: "fast"})
 	if err != nil || text != "A green sprout" || hits != 2 {
 		t.Fatalf("text delegate %q err %v hits %d", text, err, hits)
 	}
-	if strings.Contains(lastBody, "input_image") || strings.Contains(lastBody, encoded) || !strings.Contains(lastBody, "text-model") || lastAuth != "Bearer settings-key" {
+	if strings.Contains(lastBody, "input_image") || strings.Contains(lastBody, encoded) || !strings.Contains(lastBody, "see-model") || lastAuth != "Bearer chat-key" {
 		t.Fatalf("auth %s body %s", lastAuth, lastBody)
+	}
+	if a.Client.APIKey != "settings-key" || a.Client.BaseURL != "http://127.0.0.1:1/v1" {
+		t.Fatalf("client endpoint not restored after text delegate: %s %s", a.Client.BaseURL, a.Client.APIKey)
 	}
 
 	raw, _ := json.Marshal(map[string]any{"role": "user", "content": joinChatFiles("look", []chatFile{{Name: "shot.png", Path: img, Source: "temp"}})})
@@ -234,24 +237,30 @@ func TestDelegateSourceSendsTheFileOnlyOnTheCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	var body string
+	var auth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		body = string(raw)
+		auth = r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"the sentence is there"}]}],"usage":{"input_tokens":1,"output_tokens":1}}`))
 	}))
 	defer server.Close()
 	a := &Agent{
-		Client: NewClient("settings-key"),
-		Cfg:    Config{DelegateFast: "text-model", ContextLimit: 8000},
+		Client:  NewClient("settings-key"),
+		Cfg:     Config{Model: "settings-model", DelegateFast: "old-model", ContextLimit: 8000},
+		runChat: &chatTarget{ProviderID: "active", Model: "active-chat-model", BaseURL: server.URL, APIKey: "chat-key"},
 	}
-	a.Client.BaseURL = server.URL
+	a.Client.BaseURL = "http://127.0.0.1:1/v1"
 	answer, err := a.runDelegate(context.Background(), DelegateArgs{Task: "What sentence is in the file?", Profile: "fast", Source: path})
 	if err != nil || answer != "the sentence is there" {
 		t.Fatalf("answer %q err %v", answer, err)
 	}
-	if !strings.Contains(body, "UNIQUE-FILE-SENTENCE") || strings.Contains(body, `"source"`) {
-		t.Fatalf("body %s", body)
+	if !strings.Contains(body, "UNIQUE-FILE-SENTENCE") || strings.Contains(body, `"source"`) || !strings.Contains(body, "active-chat-model") || auth != "Bearer chat-key" {
+		t.Fatalf("auth %s body %s", auth, body)
+	}
+	if a.Client.APIKey != "settings-key" || a.Client.BaseURL != "http://127.0.0.1:1/v1" {
+		t.Fatalf("client endpoint not restored: %s %s", a.Client.BaseURL, a.Client.APIKey)
 	}
 	if _, err := a.runDelegate(context.Background(), DelegateArgs{Task: "both", Profile: "fast", Source: path, Image: path}); err == nil {
 		t.Fatal("picture and source accepted together")
@@ -286,10 +295,10 @@ func TestDelegateSourceSplitsALargeList(t *testing.T) {
 	defer server.Close()
 	a := &Agent{
 		Client:  NewClient("settings-key"),
-		Cfg:     Config{DelegateFast: "text-model", ContextLimit: 1000},
-		runChat: &chatTarget{ContextLimit: 1000},
+		Cfg:     Config{Model: "settings-model", DelegateFast: "old-model", ContextLimit: 1000},
+		runChat: &chatTarget{ProviderID: "active", Model: "active-chat-model", BaseURL: server.URL, APIKey: "chat-key", ContextLimit: 1000},
 	}
-	a.Client.BaseURL = server.URL
+	a.Client.BaseURL = "http://127.0.0.1:1/v1"
 	answer, err := a.runDelegate(context.Background(), DelegateArgs{Task: "Name the markers.", Profile: "fast", Source: path})
 	if err != nil || answer != "combined" {
 		t.Fatalf("answer %q err %v calls %d", answer, err, len(bodies))
@@ -302,6 +311,9 @@ func TestDelegateSourceSplitsALargeList(t *testing.T) {
 	for _, body := range bodies {
 		if len(body) > budget+4000 {
 			t.Fatalf("body %d over budget %d", len(body), budget)
+		}
+		if !strings.Contains(body, "active-chat-model") {
+			t.Fatalf("body used the wrong model: %s", body)
 		}
 		for _, mark := range []string{"MARKER-A", "MARKER-B", "MARKER-C"} {
 			if strings.Contains(body, mark) {
@@ -351,10 +363,10 @@ func TestDelegateSourceUsesTheWholeModelWindow(t *testing.T) {
 	defer server.Close()
 	a := &Agent{
 		Client:  NewClient("settings-key"),
-		Cfg:     Config{DelegateFast: "text-model", ContextLimit: 3_000_000},
-		runChat: &chatTarget{ContextLimit: 3_000_000},
+		Cfg:     Config{Model: "settings-model", DelegateFast: "old-model", ContextLimit: 3_000_000},
+		runChat: &chatTarget{ProviderID: "active", Model: "active-chat-model", BaseURL: server.URL, APIKey: "chat-key", ContextLimit: 3_000_000},
 	}
-	a.Client.BaseURL = server.URL
+	a.Client.BaseURL = "http://127.0.0.1:1/v1"
 	answer, err := a.runDelegate(context.Background(), DelegateArgs{Task: "Is the tail there?", Profile: "fast", Source: path})
 	if err != nil || answer != "read it" || hits != 1 || !sawTail {
 		t.Fatalf("answer %q err %v hits %d tail %v", answer, err, hits, sawTail)
@@ -411,8 +423,13 @@ func TestDelegateAgentUsesToolsAndReturnsOnlyTheAnswer(t *testing.T) {
 	}
 	defer os.Chdir(cwd)
 	calls := 0
+	var lastBody string
+	var lastAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
+		raw, _ := io.ReadAll(r.Body)
+		lastBody = string(raw)
+		lastAuth = r.Header.Get("Authorization")
 		if calls == 1 {
 			fmt.Fprint(w, `{"status":"completed","output":[{"type":"function_call","name":"read_file","call_id":"c1","arguments":"{\"path\":\"note.txt\",\"start_line\":0,\"end_line\":0}"}],"usage":{"input_tokens":10,"output_tokens":3}}`)
 			return
@@ -420,16 +437,26 @@ func TestDelegateAgentUsesToolsAndReturnsOnlyTheAnswer(t *testing.T) {
 		fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ANSWER: hello"}]}],"usage":{"input_tokens":12,"output_tokens":4}}`)
 	}))
 	defer srv.Close()
-	c := NewClient("")
-	c.BaseURL = srv.URL
+	c := NewClient("settings-key")
+	c.BaseURL = "http://127.0.0.1:1/v1"
 	c.HTTP = srv.Client()
-	a := &Agent{Client: c, Cfg: Config{Mode: "yolo", DelegateFast: "mock-model", WorkspaceRoot: dir, ThreadID: "test"}}
+	a := &Agent{
+		Client:  c,
+		Cfg:     Config{Mode: "yolo", Model: "settings-model", DelegateFast: "legacy-title-model", WorkspaceRoot: dir, ThreadID: "test"},
+		runChat: &chatTarget{ProviderID: "active", Model: "active-chat-model", BaseURL: srv.URL, APIKey: "chat-key"},
+	}
 	answer, err := a.runDelegate(context.Background(), DelegateArgs{Task: "read note.txt", Profile: "fast", Tools: "all"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if answer != "ANSWER: hello" || calls != 2 {
 		t.Fatalf("answer=%q calls=%d", answer, calls)
+	}
+	if !strings.Contains(lastBody, "active-chat-model") || lastAuth != "Bearer chat-key" {
+		t.Fatalf("auth %s body %s", lastAuth, lastBody)
+	}
+	if a.Client.APIKey != "settings-key" || a.Client.BaseURL != "http://127.0.0.1:1/v1" {
+		t.Fatalf("client endpoint not restored: %s %s", a.Client.BaseURL, a.Client.APIKey)
 	}
 }
 
@@ -458,7 +485,7 @@ func TestDelegateUsesConfiguredStepLimit(t *testing.T) {
 	c := NewClient("")
 	c.BaseURL = srv.URL
 	c.HTTP = srv.Client()
-	a := &Agent{Client: c, Cfg: Config{Mode: "yolo", DelegateFast: "mock-model", WorkspaceRoot: dir, ThreadID: "test", MaxSteps: 2}}
+	a := &Agent{Client: c, Cfg: Config{Mode: "yolo", Model: "mock-model", WorkspaceRoot: dir, ThreadID: "test", MaxSteps: 2}}
 	_, err = a.runDelegate(context.Background(), DelegateArgs{Task: "read note.txt", Profile: "fast", Tools: "all"})
 	if err == nil || !strings.Contains(err.Error(), "step limit (2)") {
 		t.Fatalf("step limit: %v", err)

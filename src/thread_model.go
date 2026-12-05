@@ -8,8 +8,8 @@ import (
 )
 
 // chatTarget is the main chat model for one call.
-// Compaction, autopilot, text delegates, and review stay on Settings.
-// A delegate call that carries an image uses this chat model.
+// Text/tool delegates follow it. An image delegate uses the vision model when
+// configured, otherwise this chat model.
 type chatTarget struct {
 	ProviderID   string
 	Model        string
@@ -457,11 +457,9 @@ func (a *Agent) chatSessionID() string {
 }
 
 // modelClient copies the process client and points it at the endpoint of the
-// named model, so a model reaches the URL it was saved with whatever role it
-// plays. The copy keeps the spend hook; counters stay with the original.
-// Every role that names a model — chat, review, autopilot, compaction, filter,
-// delegate, skill review — goes through here, so no call can post to the wrong
-// provider by using the process client directly.
+// named model. The copy keeps the spend hook; counters stay with the original.
+// Chat-bound delegate calls use withChatEndpoint instead, so they follow the
+// active chat provider rather than a model-id lookup.
 func (a *Agent) modelClient(modelID string) *Client {
 	if a == nil || a.Client == nil {
 		return nil

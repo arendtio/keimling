@@ -13,9 +13,9 @@ import (
 type AgentTeam struct {
 	ID            string    `json:"id"`
 	Name          string    `json:"name"`
-	DefinitionIDs []string `json:"definition_ids"`
-	WorkspaceID   string   `json:"workspace_id,omitempty"`
-	Storage       string   `json:"storage,omitempty"`
+	DefinitionIDs []string  `json:"definition_ids"`
+	WorkspaceID   string    `json:"workspace_id,omitempty"`
+	Storage       string    `json:"storage,omitempty"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
