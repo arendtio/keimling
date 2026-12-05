@@ -288,3 +288,14 @@ func TestAgentInstanceBranchKeepsTheOldContinuation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A run without a journal (a watch chain) must not reach into a nil journal.
+func TestBranchableUserWithoutAJournalDoesNothing(t *testing.T) {
+	a := &Agent{Cfg: Config{SessionPath: filepath.Join(t.TempDir(), "session.jsonl")}}
+	if err := a.addBranchableUser("WATCH"); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.History) != 0 {
+		t.Fatalf("history: %#v", a.History)
+	}
+}

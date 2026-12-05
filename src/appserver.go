@@ -1109,35 +1109,82 @@ func (s *appServer) handleContext(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleWatches lists the watches a chat holds, so the sidebar can show what
-// will wake it while it sits idle.
+// will wake it while it sits idle. A POST switches one watch off or on, or
+// removes it.
 func (s *appServer) handleWatches(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	switch r.Method {
+	case http.MethodGet:
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"watches": s.viewedWatches()})
+	case http.MethodPost:
+		s.handleWatchUpdate(w, r)
+	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// handleWatchUpdate switches a watch off or on, or removes it. Switching off
+// also stops its process and drops its queued wakes, so an off watch cannot
+// wake the chat once more.
+func (s *appServer) handleWatchUpdate(w http.ResponseWriter, r *http.Request) {
+	place, ok := s.viewedWatchPlace()
+	if !ok {
+		http.Error(w, "no chat", http.StatusServiceUnavailable)
 		return
 	}
+	var body struct {
+		ID      string `json:"id"`
+		Enabled bool   `json:"enabled"`
+		Remove  bool   `json:"remove"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
+		http.Error(w, "id required", http.StatusBadRequest)
+		return
+	}
+	id := strings.TrimSpace(body.ID)
+	var err error
+	if body.Remove {
+		err = cancelWatchAt(place.path, id)
+	} else {
+		err = setWatchEnabled(place.path, id, body.Enabled)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if body.Remove || !body.Enabled {
+		place.takeWatchWakes(id)
+		watchHubFor(place.key).stop(id)
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"watches": s.viewedWatches()})
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id, "enabled": body.Enabled && !body.Remove, "removed": body.Remove})
+}
+
+// viewedWatchPlace is where the chat on screen keeps its watches.
+func (s *appServer) viewedWatchPlace() (watchPlace, bool) {
+	if s.agent == nil {
+		return watchPlace{}, false
+	}
+	if id := strings.TrimSpace(s.agent.Cfg.AgentInstanceID); id != "" {
+		return watchPlace{key: id, path: agentInstanceWatchesPath(id), instance: id}, true
+	}
+	ws := strings.TrimSpace(s.agent.Cfg.WorkspaceID)
+	th := s.viewedThread()
+	if ws == "" || !isWorkspaceThreadID(th) {
+		return watchPlace{}, false
+	}
+	return threadWatchPlace(ws, th), true
 }
 
 // viewedWatches reads the watch file of the chat on screen, not the one a run
 // may be writing.
 func (s *appServer) viewedWatches() []AgentWatch {
 	list := []AgentWatch{}
-	if s.agent == nil {
+	place, ok := s.viewedWatchPlace()
+	if !ok {
 		return list
 	}
-	var path string
-	if id := strings.TrimSpace(s.agent.Cfg.AgentInstanceID); id != "" {
-		path = agentInstanceWatchesPath(id)
-	} else if ws := strings.TrimSpace(s.agent.Cfg.WorkspaceID); ws != "" {
-		if th := s.viewedThread(); isWorkspaceThreadID(th) {
-			path = threadWatchesPath(ws, th)
-		}
-	}
-	if path == "" {
-		return list
-	}
-	if found, err := readWatches(path); err == nil && found != nil {
+	if found, err := readWatches(place.path); err == nil && found != nil {
 		return found
 	}
 	return list
@@ -4201,7 +4248,8 @@ func (s *appServer) pumpAgentWakes() {
 		now := time.Now()
 		if due, err := dueAgentAlarms(inst, now); err == nil {
 			for _, al := range due {
-				_ = enqueueAgentMessage(inst, al.Message, "watch", "watch")
+				// The watch id keeps a switched-off watch from waking once more.
+				_ = enqueueAgentQueueItem(inst, AgentQueueItem{Text: al.Message, From: "watch", Kind: "watch", WatchID: al.ID})
 			}
 		}
 		s.agent.runDueIntervalWatches(context.Background(), now)

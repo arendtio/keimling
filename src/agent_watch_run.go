@@ -263,7 +263,7 @@ func (a *Agent) ensureLiveWatchesAt(p watchPlace) {
 	hub.bind(p)
 	live := map[string]bool{}
 	for _, w := range list {
-		if w.Exited != "" {
+		if watchOff(w) {
 			continue
 		}
 		switch w.Kind {
@@ -419,7 +419,7 @@ func (h *watchHub) onSource(a *Agent, p watchPlace, id, text string) {
 			break
 		}
 	}
-	if !found || w.Exited != "" {
+	if !found || watchOff(w) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

@@ -11307,38 +11307,102 @@
     return parts.join(" · ") || "armed";
   }
 
-  // Compact list of this chat's watches above the agent list.
+  // A watch that can no longer fire: switched off, ended, or a one-shot whose
+  // wake lies past the replay window (matches watchActive in Go).
+  var watchReplayWindow = 24 * 60 * 60 * 1000;
+  function watchInactive(w) {
+    if (w.disabled || w.exited) return true;
+    if (w.fired_at) return false; // queued wake is handled by its run
+    var kind = w.kind || "time";
+    if (kind !== "time" || w.every || w.every_ns) return false;
+    var fire = Date.parse(w.fire_at);
+    return !isNaN(fire) && fire + watchReplayWindow < Date.now();
+  }
+
+  function setWatchState(id, patch) {
+    return fetch(apiURL("/api/watches"), { method: "POST", headers: headers(), body: JSON.stringify(Object.assign({ id: id }, patch)) })
+      .then(readAPIResult)
+      .then(loadNowWatches);
+  }
+
+  var showInactiveWatches = false;
+
+  // One row: when it fires, what it is, and the control that changes it.
+  function nowWatchRow(w) {
+    var row = document.createElement("li");
+    var expired = watchInactive(w) && !w.disabled && !w.exited;
+    row.className = "now-watch" + (watchInactive(w) ? " inactive" : "");
+    var when = document.createElement("span");
+    when.className = "now-watch-when";
+    when.textContent = w.exited ? "ended" : w.disabled ? "off" : expired ? "expired" : watchWhenLabel(w);
+    var what = document.createElement("span");
+    what.className = "now-watch-what";
+    what.textContent = w.message || w.id;
+    what.title = [w.id, w.condition ? w.condition + (w.value ? " " + w.value : "") : "", w.last ? "last: " + w.last : "",
+      w.exited ? w.exited : ""].filter(Boolean).join("\n");
+    row.appendChild(when);
+    row.appendChild(what);
+
+    var off = document.createElement("button");
+    off.type = "button";
+    off.className = "now-watch-btn";
+    var restart = !w.disabled && w.exited;
+    off.textContent = w.disabled ? "On" : restart ? "Start" : "Off";
+    off.title = w.disabled ? "Switch this watch on again" : restart ? "Start this watch again" : "Switch this watch off";
+    off.hidden = expired;
+    off.addEventListener("click", function () {
+      setWatchState(w.id, { enabled: w.disabled || restart });
+    });
+    row.appendChild(off);
+
+    // An expired one shot cannot be switched on again, only deleted.
+    if (w.disabled || expired) {
+      var remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "now-watch-btn danger";
+      remove.textContent = "×";
+      remove.title = "Delete this watch";
+      remove.addEventListener("click", function () { setWatchState(w.id, { remove: true }); });
+      row.appendChild(remove);
+    }
+    return row;
+  }
+
+  // Compact list of this chat's watches above the agent list. Only a watch
+  // that can still fire is a row; the rest hide behind one line.
   function renderNowWatches(list) {
     var holder = document.getElementById("now-watches");
     if (!holder) return;
     if (sideTab !== "now") return;
     // Timed watches first by fire time; event watches have none.
-    var items = (list || []).slice().sort(function (a, b) {
+    var sorted = (list || []).slice().sort(function (a, b) {
       return (Date.parse(a.fire_at) || Infinity) - (Date.parse(b.fire_at) || Infinity);
     });
-    var sig = JSON.stringify(items.map(function (w) {
-      return [w.id, w.kind || "", w.message || "", w.path || "", w.command || "", w.every || "", w.exited || ""];
-    }));
+    var items = sorted.filter(function (w) { return !watchInactive(w); });
+    var inactive = sorted.filter(watchInactive);
+    if (showInactiveWatches) items = items.concat(inactive);
+    var sig = JSON.stringify([showInactiveWatches, inactive.length, items.map(function (w) {
+      return [w.id, w.kind || "", w.message || "", w.path || "", w.command || "", w.every || "", w.exited || "", !!w.disabled];
+    })]);
     if (sig === nowWatchesDrawn) return;
     nowWatchesDrawn = sig;
     holder.innerHTML = "";
     var empty = document.getElementById("now-watches-empty");
-    if (empty) empty.hidden = items.length > 0;
-    items.forEach(function (w) {
-      var row = document.createElement("li");
-      row.className = "now-watch" + (w.exited ? " exited" : "");
-      var when = document.createElement("span");
-      when.className = "now-watch-when";
-      when.textContent = watchWhenLabel(w);
-      var what = document.createElement("span");
-      what.className = "now-watch-what";
-      what.textContent = w.message || w.id;
-      what.title = [w.id, w.condition ? w.condition + (w.value ? " " + w.value : "") : "", w.last ? "last: " + w.last : ""]
-        .filter(Boolean).join("\n");
-      row.appendChild(when);
-      row.appendChild(what);
-      holder.appendChild(row);
+    if (empty) empty.hidden = items.length > 0 || inactive.length > 0;
+    items.forEach(function (w) { holder.appendChild(nowWatchRow(w)); });
+    if (!inactive.length) return;
+    var more = document.createElement("li");
+    more.className = "now-watch-more";
+    var toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "now-watch-btn";
+    toggle.textContent = (showInactiveWatches ? "Hide " : "Show ") + inactive.length + " inactive";
+    toggle.addEventListener("click", function () {
+      showInactiveWatches = !showInactiveWatches;
+      loadNowWatches();
     });
+    more.appendChild(toggle);
+    holder.appendChild(more);
   }
 
   function loadNowWatches() {

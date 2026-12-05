@@ -709,6 +709,11 @@ func (a *Agent) rememberUser(line int, snap tailSnap, rev string) error {
 }
 
 func (a *Agent) addBranchableUser(content string) error {
+	// A run without a journal (a watch chain) has nothing to remember, exactly
+	// as a.add does nothing for it.
+	if a.Journal == nil {
+		return nil
+	}
 	snap, err := a.takeTail()
 	if err != nil {
 		return err

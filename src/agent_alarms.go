@@ -28,6 +28,9 @@ type AgentWatch struct {
 	Last      string        `json:"last,omitempty"`
 	Seen      bool          `json:"seen,omitempty"`
 	Exited    string        `json:"exited,omitempty"`
+	// Disabled is a watch the user switched off. It stays in the file so it can
+	// be switched on again, but no runner arms it.
+	Disabled bool `json:"disabled,omitempty"`
 	// FiredAt marks a one-shot time watch whose wake is already in the queue.
 	// It keeps a restart from queuing the same wake twice.
 	FiredAt time.Time `json:"fired_at,omitempty"`
@@ -273,7 +276,7 @@ func dueWatches(path string, now time.Time) ([]AgentWatch, error) {
 	remain := make([]AgentAlarm, 0, len(list))
 	changed := false
 	for _, a := range list {
-		if !watchIsTime(a) || a.FireAt.After(now) {
+		if !watchIsTime(a) || a.FireAt.After(now) || watchOff(a) {
 			remain = append(remain, a)
 			continue
 		}
@@ -312,6 +315,25 @@ func watchIsTime(w AgentWatch) bool {
 	return w.Kind == "" || w.Kind == "time"
 }
 
+// watchOff reports a watch that no runner arms: switched off by the user or
+// ended. It stays in the file so it can be switched on again.
+func watchOff(w AgentWatch) bool {
+	return w.Disabled || w.Exited != ""
+}
+
+// watchActive reports a watch that will still fire: not switched off, not
+// ended, and not a one-shot whose moment lies past the replay window.
+func watchActive(w AgentWatch, now time.Time) bool {
+	if watchOff(w) {
+		return false
+	}
+	if !watchIsTime(w) || w.Every > 0 || w.EveryRaw != "" {
+		return true
+	}
+	// A queued wake is handled by its run even when its moment is long past.
+	return !w.FiredAt.IsZero() || !w.FireAt.Add(missedWakeMaxAge).Before(now)
+}
+
 // threadWakeDue reports a due time watch of one thread without touching it.
 func threadWakeDue(workspaceID, threadID string, now time.Time) bool {
 	list, err := readWatches(threadWatchesPath(workspaceID, threadID))
@@ -319,7 +341,7 @@ func threadWakeDue(workspaceID, threadID string, now time.Time) bool {
 		return false
 	}
 	for _, w := range list {
-		if watchIsTime(w) && !w.FireAt.After(now) {
+		if watchIsTime(w) && !w.Disabled && w.Exited == "" && !w.FireAt.After(now) {
 			return true
 		}
 	}
@@ -349,7 +371,7 @@ func fireDueThreadWatches(workspaceID, threadID string, now time.Time) (int, err
 	fired := 0
 	changed := false
 	for _, w := range list {
-		if !watchIsTime(w) || w.FireAt.After(now) {
+		if !watchIsTime(w) || w.FireAt.After(now) || watchOff(w) {
 			remain = append(remain, w)
 			continue
 		}
@@ -447,7 +469,7 @@ func agentWatchNeedsProcess(instanceID string) bool {
 	for _, w := range list {
 		switch w.Kind {
 		case "interval", "file", "command":
-			if w.Exited == "" {
+			if !watchOff(w) {
 				return true
 			}
 		}

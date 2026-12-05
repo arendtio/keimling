@@ -237,6 +237,9 @@ func watchSummary(w AgentWatch) string {
 	if w.Exited != "" {
 		ended = " exited"
 	}
+	if w.Disabled {
+		ended += " off"
+	}
 	return fmt.Sprintf("%s %s%s%s%s%s%s: %s", w.ID, kind, when, extra, cond, where, ended, w.Message)
 }
 
@@ -282,6 +285,34 @@ func cancelWatchAt(path, id string) error {
 		return fmt.Errorf("unknown watch %q", id)
 	}
 	return writeWatches(path, out)
+}
+
+// setWatchEnabled switches one watch off or on. Enabling clears an ended
+// command watch so its process starts again on the next pump.
+func setWatchEnabled(path, id string, enabled bool) error {
+	id = strings.TrimSpace(id)
+	agentAlarmsMu.Lock()
+	defer agentAlarmsMu.Unlock()
+	list, err := readWatches(path)
+	if err != nil {
+		return err
+	}
+	found := false
+	for i := range list {
+		if list[i].ID != id {
+			continue
+		}
+		list[i].Disabled = !enabled
+		if enabled {
+			list[i].Exited = ""
+		}
+		found = true
+		break
+	}
+	if !found {
+		return fmt.Errorf("unknown watch %q", id)
+	}
+	return writeWatches(path, list)
 }
 
 func watchResultBody(result string) string {
@@ -499,7 +530,7 @@ func deliverWatchResult(a *Agent, p watchPlace, id string, res watchChainResult)
 			break
 		}
 	}
-	if !found || w.Exited != "" {
+	if !found || watchOff(w) {
 		return
 	}
 	match, last, seen := watchDecide(w, res.check)
@@ -528,7 +559,7 @@ func (a *Agent) runDueIntervalWatchesAt(ctx context.Context, now time.Time, p wa
 	}
 	hub := watchHubFor(p.key)
 	for _, w := range list {
-		if w.Kind != "interval" || w.Exited != "" || w.FireAt.After(now) {
+		if w.Kind != "interval" || watchOff(w) || w.FireAt.After(now) {
 			continue
 		}
 		if !hub.tryStart(w.ID) {

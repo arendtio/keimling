@@ -471,6 +471,20 @@ label.color-field input[type="color"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.now-watch.inactive { opacity: 0.55; }
+.now-watch.inactive .now-watch-what { text-decoration: line-through; }
+.now-watch-btn {
+  flex: 0 0 auto;
+  padding: 0.05rem 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.now-watch-btn.danger { color: var(--danger); }
+.now-watch-more { display: flex; justify-content: flex-start; }
 select {
   width: 100%;
   max-width: 100%;
