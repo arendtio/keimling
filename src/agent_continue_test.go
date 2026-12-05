@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +12,9 @@ import (
 	"testing"
 )
 
-func TestRunStopsAfterRepeatedEmptyRounds(t *testing.T) {
+// A run that gets neither text nor a tool call ends there. An open plan is no
+// reason to keep asking the model, and no user line is invented to restart it.
+func TestRunEndsOnARoundWithoutTextOrToolCall(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -33,7 +36,19 @@ func TestRunStopsAfterRepeatedEmptyRounds(t *testing.T) {
 	if err := a.Run(context.Background(), "go", bufio.NewReader(strings.NewReader(""))); err != nil {
 		t.Fatal(err)
 	}
-	if calls != emptyRoundLimit+1 {
-		t.Fatalf("calls=%d, want %d", calls, emptyRoundLimit+1)
+	if calls != 1 {
+		t.Fatalf("calls=%d, want 1: an empty round was retried", calls)
+	}
+	for _, raw := range a.History {
+		var x struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		}
+		if json.Unmarshal(raw, &x) != nil || x.Role != "user" {
+			continue
+		}
+		if strings.Contains(x.Content, "Continue the current plan") {
+			t.Fatalf("the run injected a continue turn: %q", x.Content)
+		}
 	}
 }

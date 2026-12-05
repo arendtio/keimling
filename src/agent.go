@@ -216,14 +216,6 @@ func (a *Agent) noteAutopilot(action, reason, extra string) {
 	a.note(line)
 }
 
-// continuePrompt nudges an active plan along. It is not a user turn and carries
-// no authorization; the label is what internalUserLabel knows.
-const continuePrompt = "Continue the current plan autonomously. Inspect results, take the next concrete step, or use finish_task(status=blocked) to request guidance. Do not give a user-facing progress message."
-
-// emptyRoundLimit bounds the continue nudges: a model that answers with neither
-// text nor a tool call gets this many, then the run stops for a human.
-const emptyRoundLimit = 3
-
 func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (err error) {
 	defer func() { _ = a.updateHistoryIndex("") }()
 	defer a.finishRun(&err)
@@ -269,9 +261,6 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 	pilotCycles := 0
 	lastPilotReport := ""
 	repeatedReports := 0
-	// A plan left active is nudged along; a model that keeps answering with
-	// neither text nor a tool call is not retried forever.
-	emptyRounds := 0
 	for step := 0; ; step++ {
 		if err := a.handleControls(ctx); err != nil {
 			return err
@@ -484,7 +473,6 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 			return fmt.Errorf("empty response")
 		}
 		calls := 0
-		spoke := false
 		for i := 0; i < len(resp.Output); i++ {
 			raw := resp.Output[i]
 			if err := a.handleControls(ctx); err != nil {
@@ -507,7 +495,6 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 							a.note("Model returned tool-call markup as text, not a native function call. No command was executed.")
 							continue
 						}
-						spoke = true
 						if !resp.StreamedText || !strings.Contains(streamedText.String(), part.Text) {
 							a.presentAssistant(part.Text, false, false)
 						}
@@ -592,21 +579,7 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 		if a.TaskDone || a.TaskBlocked {
 			return nil
 		}
-		if calls > 0 || spoke {
-			emptyRounds = 0
-		}
 		if calls == 0 {
-			if a.TaskActive {
-				emptyRounds++
-				if emptyRounds > emptyRoundLimit {
-					a.note(fmt.Sprintf("Stopped after %d rounds without text or a tool call. The plan stays open; say how to continue.", emptyRounds))
-					return nil
-				}
-				if err := a.add(map[string]any{"role": "user", "content": continuePrompt}); err != nil {
-					return err
-				}
-				continue
-			}
 			return nil
 		}
 	}
