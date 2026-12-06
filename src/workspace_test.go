@@ -140,7 +140,7 @@ func TestCreateAndListThreads(t *testing.T) {
 		t.Fatal(th, session)
 	}
 	list, err := listThreads(ws.ID)
-	if err != nil || len(list) != 1 || !list[0].Active {
+	if err != nil || len(list) != 1 || list[0].ID != th.ID {
 		t.Fatalf("%v %#v", err, list)
 	}
 }
@@ -245,16 +245,10 @@ func TestWorkspaceThreadListSkipsAgentPlaceholder(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].ID != th.ID {
 		t.Fatalf("list: %v %#v", err, list)
 	}
-	if err := writeActiveThreadID(ws.ID, "main"); err != nil {
-		t.Fatal(err)
-	}
+	// With no active-thread file, the newest chat is the default one.
 	id, _, err := ensureActiveThread(ws.ID)
 	if err != nil || id != th.ID {
-		t.Fatalf("active %s %v", id, err)
-	}
-	got, err := readActiveThreadID(ws.ID)
-	if err != nil || got != th.ID {
-		t.Fatalf("stored %q %v", got, err)
+		t.Fatalf("default chat %s %v", id, err)
 	}
 }
 

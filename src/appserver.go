@@ -4286,7 +4286,8 @@ func (s *appServer) emitFork(a *Agent, kind, text string) {
 		return
 	}
 	if s.agent != nil && s.agent.Emit != nil {
-		s.agent.Emit(kind, withThreadID(id, text))
+		// emitJSON already stamped the chat; the shell emitter only broadcasts.
+		s.agent.Emit(kind, text)
 	}
 }
 

@@ -86,6 +86,7 @@ function makeSession({ position = 9400, matching = false, rowHeight = 4700, snap
       scrollingElement: page,
       documentElement: page,
       createElement() { return new Container(); },
+      getElementById() { return null; },
       createDocumentFragment() { return new Container(); },
     },
     window: {
@@ -119,6 +120,7 @@ function makeSession({ position = 9400, matching = false, rowHeight = 4700, snap
     voiceOK: false,
     realtimeReady: false,
     needsProvider: false,
+    sideTab: "now",
     agentState: "running",
     applyingFollow: false,
     modelEl: {},

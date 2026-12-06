@@ -53,7 +53,7 @@ A local reverse-proxy that serves UI while the agent lives elsewhere duplicates 
 
 ## Presentation / mode flags (no subcommands)
 
-Use normal CLI flags (and the same keys in `config.json`). **No** `keimling ui|cli|server` subcommands.
+Use normal CLI flags (and the same keys in `config.json`). **No** `keimling ui|cli|server` subcommands. A verb may follow the binary to address a running server (`keimling ls|send|stop|wait|approvals|approve|attach`, with `--connect` and `--access-secret`); the modes above stay flags.
 
 Frozen names: see `requirements/technical/03-http-api.md`.
 

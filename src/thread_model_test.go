@@ -394,9 +394,7 @@ func TestModelChoiceStaysOnViewedThread(t *testing.T) {
 	srv.mu.Lock()
 	srv.testClearRunLocked()
 	srv.mu.Unlock()
-	if err := a.SwitchThread(other.ID); err != nil {
-		t.Fatal(err)
-	}
+	a.setDefaultThread(other.ID)
 	a.beginRunChat()
 	var model, base string
 	a.withChatEndpoint(func(m, _ string) {

@@ -15,7 +15,7 @@ function section(start, end) {
 }
 const code = [
   section("  // Within this many pixels of the bottom", "  function chapterBlockSig()"),
-  section("  function connectEvents()", "  // Remote attach navigates the WebView"),
+  section("  function connectEvents(", "  // Remote attach navigates the WebView"),
 ].join("\n");
 
 // The actual SSE idle handler is exercised with a controlled session response.
@@ -31,7 +31,7 @@ function makeIdle({ position = 9400, resetOnIdle = false } = {}) {
   const encoder = new TextEncoder();
   const context = {
     Promise, TextDecoder, AbortController,
-    document: { scrollingElement: page, documentElement: page },
+    document: { scrollingElement: page, documentElement: page, getElementById() { return null; } },
     window: {
       addEventListener(type, listener) { (listeners[type] ||= []).push(listener); },
       scrollTo(x, y) { calls.push({ x, y }); page.scrollTop = Math.max(0, Math.min(y, page.scrollHeight - page.clientHeight)); },
@@ -39,6 +39,7 @@ function makeIdle({ position = 9400, resetOnIdle = false } = {}) {
     requestAnimationFrame(callback) { frames.push(callback); },
     es: null, uiFlash: null, currentThreadID: "main", currentWorkspaceID: "ws", currentAgentInstanceID: "",
     shownViewKey: "ws/main", agentState: "running", runningThreadID: "main", stoppingThreadID: "",
+    sideTab: "now",
     stoppingAgents: {}, backgroundBusy: false, sessionEpoch: 0,
     apiURL: p => p, headers: () => ({}),
     fetch(url) {

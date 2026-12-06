@@ -16,9 +16,8 @@ import (
 )
 
 const (
-	workspaceGlobalID   = "global"
-	workspaceMetaFile   = "meta.json"
-	workspaceActiveFile = "active_thread"
+	workspaceGlobalID = "global"
+	workspaceMetaFile = "meta.json"
 	// agentThreadID is an agent instance's own thread. It is not a workspace thread.
 	agentThreadID      = "main"
 	threadMetaFile     = "thread.json"
@@ -386,7 +385,6 @@ func listThreads(workspaceID string) ([]ThreadMeta, error) {
 		}
 		return nil, err
 	}
-	active, _ := readActiveThreadID(workspaceID)
 	out := make([]ThreadMeta, 0, len(entries))
 	for _, e := range entries {
 		if !e.IsDir() {
@@ -416,7 +414,6 @@ func listThreads(workspaceID string) ([]ThreadMeta, error) {
 			ID:        id,
 			Title:     title,
 			UpdatedAt: updated,
-			Active:    id == active,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -608,31 +605,9 @@ func deleteThreadDir(workspaceID, threadID string) error {
 	return os.RemoveAll(dir)
 }
 
-func readActiveThreadID(workspaceID string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(workspaceDir(workspaceID), workspaceActiveFile))
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(b)), nil
-}
-
-func writeActiveThreadID(workspaceID, threadID string) error {
-	if err := ensureWorkspaceDir(workspaceID); err != nil {
-		return err
-	}
-	path := filepath.Join(workspaceDir(workspaceID), workspaceActiveFile)
-	return os.WriteFile(path, []byte(threadID+"\n"), 0o600)
-}
-
 func ensureActiveThread(workspaceID string) (threadID string, sessionPath string, err error) {
 	if err = ensureWorkspaceDir(workspaceID); err != nil {
 		return "", "", err
-	}
-	if id, e := readActiveThreadID(workspaceID); e == nil && isWorkspaceThreadID(id) {
-		session := threadSessionPath(workspaceID, id)
-		if _, err := os.Stat(filepath.Dir(session)); err == nil {
-			return id, session, nil
-		}
 	}
 	threads, err := listThreads(workspaceID)
 	if err != nil {
@@ -640,7 +615,6 @@ func ensureActiveThread(workspaceID string) (threadID string, sessionPath string
 	}
 	if len(threads) > 0 {
 		id := threads[0].ID
-		_ = writeActiveThreadID(workspaceID, id)
 		return id, threadSessionPath(workspaceID, id), nil
 	}
 	id := newThreadID()
@@ -648,7 +622,6 @@ func ensureActiveThread(workspaceID string) (threadID string, sessionPath string
 		return "", "", err
 	}
 	_ = writeThreadMeta(workspaceID, ThreadMeta{ID: id, Title: defaultThreadTitle})
-	_ = writeActiveThreadID(workspaceID, id)
 	return id, threadSessionPath(workspaceID, id), nil
 }
 
@@ -669,11 +642,6 @@ func createThreadActive(workspaceID string, makeActive bool) (ThreadMeta, string
 	meta := ThreadMeta{ID: id, Title: defaultThreadTitle, UpdatedAt: time.Now().UTC(), Active: makeActive}
 	if err := writeThreadMeta(workspaceID, meta); err != nil {
 		return ThreadMeta{}, "", err
-	}
-	if makeActive {
-		if err := writeActiveThreadID(workspaceID, id); err != nil {
-			return ThreadMeta{}, "", err
-		}
 	}
 	session := threadSessionPath(workspaceID, id)
 	return meta, session, nil

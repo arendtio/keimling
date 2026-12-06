@@ -13,6 +13,7 @@ always means one of these:
 | --- | --- | --- |
 | **Local REPL** | `--cli` (`main.go:226`, presentation resolution `main.go:281`, REPL loop `main.go:659`) | The agent runs in this process. All tools are available to the model and the REPL owns the transcript. No HTTP server is started (`main.go:642-660`). |
 | **Remote client** | `--connect` (`main.go:308-330` -> `runRemoteCLI`, `src/run_remote_cli.go:12`) | Thin HTTP/SSE client against a running server (`src/remote_client.go`). It sends messages and approvals and prints events. |
+| **Command verbs** | `keimling ls|send|stop|wait|approvals|approve|attach` (`src/cli_verbs.go`) | One-shot commands against a running server (`--connect` + `--access-secret`). A reference names a chat by id or unique prefix; ambiguity lists the candidates. `attach` is the remote REPL bound to one chat. |
 
 Tool parity is therefore **automatic**: `definitions()` (`openai.go:91-121`) plus
 `chatExtraTools()` (`agent_tools.go:42-50`) build one tool list for every

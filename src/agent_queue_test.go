@@ -45,9 +45,6 @@ func TestThreadQueueRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if active, err := readActiveThreadID(ws.ID); err == nil && active == th.ID {
-		t.Fatal("parked thread must not become the active journal")
-	}
 	if err := enqueueThreadMessage(ws.ID, th.ID, "later", "user", "message"); err != nil {
 		t.Fatal(err)
 	}

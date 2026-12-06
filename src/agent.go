@@ -699,20 +699,15 @@ func (a *Agent) DeleteThread(threadID string) error {
 		return err
 	}
 	if len(list) > 0 {
-		return a.SwitchThread(list[0].ID)
+		a.setDefaultThread(list[0].ID)
+		return nil
 	}
 	th, session, err := createThread(a.Cfg.WorkspaceID)
 	if err != nil {
 		return err
 	}
-	j, err := OpenJournal(session, false)
-	if err != nil {
-		return err
-	}
-	a.Journal = j
-	a.History = nil
+	a.setDefaultThread(th.ID)
 	a.Cfg.SessionPath = session
-	a.Cfg.ThreadID = th.ID
 	a.Charter = &Charter{Version: charterVersion}
 	a.Plan = nil
 	a.TaskActive = false
@@ -728,56 +723,17 @@ func (a *Agent) DeleteThread(threadID string) error {
 }
 
 // SwitchThread loads another thread in the same workspace (same process/CWD).
-func (a *Agent) SwitchThread(threadID string) error {
+// setDefaultThread names the chat a new run defaults to, without opening its
+// journal. A workspace chat is opened by the run that carries it.
+func (a *Agent) setDefaultThread(threadID string) {
 	threadID = strings.TrimSpace(threadID)
-	if a.Cfg.WorkspaceID == "" || threadID == "" {
-		return fmt.Errorf("thread switch requires workspace")
+	if a == nil || threadID == "" {
+		return
 	}
-	if threadID == a.Cfg.ThreadID {
-		return nil
-	}
-	if !isWorkspaceThreadID(threadID) {
-		return fmt.Errorf("unknown thread %q", threadID)
-	}
-	session := threadSessionPath(a.Cfg.WorkspaceID, threadID)
-	if _, err := os.Stat(filepath.Dir(session)); err != nil {
-		return fmt.Errorf("unknown thread %q", threadID)
-	}
-	if a.Compaction != nil {
-		a.Compaction.cancel()
-		a.Compaction = nil
-	}
-	if a.Journal != nil {
-		_ = a.Journal.Close()
-	}
-	j, err := OpenJournal(session, true)
-	if err != nil {
-		return err
-	}
-	a.Journal = j
-	a.History = j.History
-	a.Cfg.SessionPath = session
 	a.Cfg.ThreadID = threadID
-	_ = writeActiveThreadID(a.Cfg.WorkspaceID, threadID)
-	if ch, err := loadCharter(session); err == nil {
-		a.Charter = ch
-	} else {
-		a.Charter = &Charter{Version: charterVersion}
+	if ws := strings.TrimSpace(a.Cfg.WorkspaceID); ws != "" {
+		a.Cfg.SessionPath = threadSessionPath(ws, threadID)
 	}
-	a.Plan = nil
-	a.TaskActive = false
-	a.branchHold = nil
-	a.branchPending = 0
-	a.branchUserReady = false
-	a.restoreActiveBranch()
-	a.LastTaskMessage, a.ResumeAvailable = pendingTask(session)
-	if a.Shares != nil {
-		a.Shares.Clear()
-	}
-	if a.Artifacts != nil {
-		a.Artifacts.Clear()
-	}
-	return nil
 }
 
 // attachThreadJournal opens one thread's journal on this agent. It does not

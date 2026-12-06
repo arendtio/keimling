@@ -8,11 +8,25 @@ This is a plan, not an implementation. Every phase is shippable on its own, keep
 the old clients working, and can be reverted by not merging the next phase. No
 phase migrates data destructively: files are added, not moved.
 
-**Status (2026-12-06):** M1, M3 and M4 are implemented and green under
-`make check`: every event carries its chat, the hub filters per subscription,
-the SSE endpoint takes `?thread=`, a peer message wakes the chat it names with a
-per-chat brake (REQ-AG-39), and session/context/watches/stop take the chat the
-client names. Next: M2 (run registry), then M5 to M8.
+**Status (2026-12-06):** M1 to M8 are implemented and green under `make check`
+and the WebUI test suite (80/80). In short: every event carries its chat plus a
+per-chat sequence, the hub filters by subscription and replays from a cursor
+(`?since=`), a peer message wakes the chat it names with a per-chat brake
+(REQ-AG-39), session/context/watches/stop take the chat the client names, every
+run has a `Run` record and its own run agent, cwd is persisted per chat,
+switching a chat is a view change, the CLI has command verbs, and the legacy
+`active_thread` file and the client-side `eventsForThisView` filter are gone.
+
+What is deliberately left open:
+
+- The WebUI does not send `?thread=` on `/events` yet; it needs every chat of
+  its workspace for the lamps and the Now list, which is the whole workspace
+  anyway. The server support is in place for a client that wants a narrower set.
+- `viewThread` remains as the compatibility fallback for clients that do not
+  name their chat. Removing it needs every UI call site to pass an id first.
+- `thread_id` is still the wire name; the `chat` alias is added next to it.
+- M5's rule: an agent instance keeps its single chat on the server agent; a
+  workspace chat always runs through its own run agent.
 
 ## Rules for the whole migration
 

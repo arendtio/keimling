@@ -4341,12 +4341,6 @@
     else if (!on && i >= 0) runningThreadIDs.splice(i, 1);
   }
 
-  function eventsForThisView() {
-    if (currentAgentInstanceID) return true;
-    if (!runningThreadID || !currentThreadID) return true;
-    return runningThreadID === currentThreadID;
-  }
-
   // A draft belongs to the chat it was typed in. An agent chat is an instance,
   // a workspace chat is a thread, so the instance id wins when both are set.
   function chatDraftKey() {
@@ -7110,7 +7104,6 @@
 
   function handleThinking(payload) {
     if (payload && payload.thread_id && payload.thread_id !== currentThreadID) return;
-    if (!eventsForThisView()) return;
     var text = payload.text || "";
     if (!text) return;
     var last = messages[messages.length - 1];
@@ -7124,9 +7117,7 @@
   }
 
   function handleStructuredMessage(payload) {
-    if (payload && payload.thread_id) {
-      if (payload.thread_id !== currentThreadID) return;
-    } else if (!eventsForThisView()) return;
+    if (payload && payload.thread_id && payload.thread_id !== currentThreadID) return;
     var text = payload.text || "";
     var role = payload.role || "assistant";
     finishLiveThinking();
@@ -7183,7 +7174,6 @@
 
   function handleStructuredTool(payload) {
     if (payload && payload.thread_id && payload.thread_id !== currentThreadID) return;
-    if (!eventsForThisView()) return;
     finishLiveThinking();
     if (payload.phase === "start") {
       // Finalize any open stream so tool sits in the monologue correctly.
@@ -7797,7 +7787,6 @@
 
   function handleGrowth(payload) {
     if (payload && payload.thread_id && payload.thread_id !== currentThreadID) return;
-    if (!eventsForThisView()) return;
     if (!payload || typeof payload.used_pct !== "number") return;
     syncGrowthLogo(payload.used_pct, false);
   }
@@ -7958,7 +7947,6 @@
     if (!payload) return;
     if (payload.thread_id && payload.thread_id !== currentThreadID) return;
     if (payload.running) {
-      if (!eventsForThisView()) return;
       timingsLive = payload;
     } else {
       addTimingTurn(payload);
@@ -8028,7 +8016,7 @@
               if (ev === "tool") handleStructuredTool(payload);
               if (ev === "growth") handleGrowth(payload);
               if (ev === "timings") handleTimings(payload);
-              if (ev === "approval" && eventsForThisView()) showApproval(payload);
+              if (ev === "approval" && (!payload || !payload.thread_id || payload.thread_id === currentThreadID)) showApproval(payload);
               if (ev === "progress") updateProgress(payload);
               if (ev === "artifact") {
                 showArtifact(payload);

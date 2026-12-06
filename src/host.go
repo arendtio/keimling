@@ -636,10 +636,9 @@ func (h *Host) handleHostThreads(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		attachedAgent := strings.HasPrefix(h.attached, "agent:")
 		h.mu.Unlock()
-		if !attachedAgent {
-			if active, e := readActiveThreadID(wsID); e == nil {
-				current = active
-			}
+		if !attachedAgent && len(list) > 0 {
+			// The newest chat is the default one; no file records it.
+			current = list[0].ID
 		}
 		for i := range list {
 			list[i].Active = current != "" && list[i].ID == current
