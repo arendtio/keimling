@@ -17,6 +17,28 @@ run has a `Run` record and its own run agent, cwd is persisted per chat,
 switching a chat is a view change, the CLI has command verbs, and the legacy
 `active_thread` file and the client-side `eventsForThisView` filter are gone.
 
+What is already in the product and only needed verification (2026-12-06):
+
+- Escalations (`escalation.go`, `/api/escalations`, `escalate` tool, Escalations
+  tab) and the per-instance spend ceiling (`spend_ledger.go`,
+  `/api/agents/instances/access`, escalation on reach). The one gap was
+  enforcement: it ran only when a turn started. `agent.go` now checks the
+  ceiling before every model round, so a mid-run ceiling stops the calls.
+- Gateways (`gateway.go`, `/api/gateways`, Gateways tab): global, per direction,
+  held until allowed or blocked, persisted (`gateway_test.go`).
+- Definition tests (`definitiontest.go`, `/api/agents/recipes/tests*`): scripted
+  parties, simulated tool results, three runs, one chat per run
+  (`definition_test_test.go`).
+
+Design-optional, deliberately not built:
+
+- `/api/chats/{chat}` aliases: the existing endpoints already take `?thread=`,
+  and a second URL shape would duplicate the contract without a requirement.
+- Branch as a separate chat: the requirements keep continuations inside one
+  journal (`REQ-CB-*`), and the in-chat branch storage implements them.
+- A call pinned to its chat already exists as the hang-up-first rule
+  (`REQ-RT-7`); the call records its chat (`realtimeThread`).
+
 What is deliberately left open:
 
 - The WebUI does not send `?thread=` on `/events` yet; it needs every chat of
