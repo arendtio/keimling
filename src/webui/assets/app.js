@@ -11057,7 +11057,7 @@
       who.textContent = item.name || item.ref || "waiting";
       var tool = document.createElement("span");
       tool.className = "hint";
-      tool.textContent = item.tool || "approval";
+      tool.textContent = (item.tool || "approval") + (item.thread_id ? " · " + item.thread_id : "");
       head.appendChild(who);
       head.appendChild(tool);
       var body = document.createElement("p");

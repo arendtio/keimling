@@ -498,6 +498,8 @@ select {
 .gate-copy { margin: 0; }
 .gate-copy.muted, .meta, .hint { color: var(--muted); }
 .hint { margin: 0; font-size: 0.85rem; }
+/* A Now block says whose data it shows: this chat, all chats, or the workspace. */
+.scope-hint { margin-left: 0.4em; font-weight: 400; font-size: 0.72em; color: var(--muted); }
 .gate-err { color: var(--danger); margin: 0; font-size: 0.9rem; }
 
 .choice-row { display: none; } /* replaced by .choice-stack cards */

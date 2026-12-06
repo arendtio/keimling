@@ -4820,7 +4820,7 @@ func (s *appServer) handleApprovals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"approvals": s.approvalList()})
+	_ = json.NewEncoder(w).Encode(map[string]any{"approvals": s.approvalList(), "scope": "workspace"})
 }
 
 func (s *appServer) handleArtifactProxy(w http.ResponseWriter, r *http.Request) {
