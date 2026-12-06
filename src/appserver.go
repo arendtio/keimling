@@ -1980,7 +1980,7 @@ func (s *appServer) handleSkillsAdd(w http.ResponseWriter, r *http.Request) {
 	if body.Scope == "project" {
 		scope = SkillScopeProject
 	}
-	cwd, _ := os.Getwd()
+	cwd := s.agent.skillCwd()
 	sk, err := InstallSkillFromPath(body.Path, scope, cwd)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -2150,7 +2150,7 @@ func (s *appServer) handleSkillsInstall(w http.ResponseWriter, r *http.Request) 
 	if body.Scope == "project" {
 		scope = SkillScopeProject
 	}
-	cwd, _ := os.Getwd()
+	cwd := s.agent.skillCwd()
 	var sk *SkillMeta
 	var err error
 	if pid := strings.TrimSpace(body.PreviewID); pid != "" {
@@ -2193,7 +2193,7 @@ func (s *appServer) handleSkillsRemove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	cwd, _ := os.Getwd()
+	cwd := s.agent.skillCwd()
 	if err := DeleteSkill(body.Name, cwd); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -2219,7 +2219,7 @@ func (s *appServer) handleSkillsCheckUpdate(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	cwd, _ := os.Getwd()
+	cwd := s.agent.skillCwd()
 	st, err := CheckSkillUpdate(r.Context(), body.Name, cwd)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -2245,7 +2245,7 @@ func (s *appServer) handleSkillsUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	cwd, _ := os.Getwd()
+	cwd := s.agent.skillCwd()
 	sk, st, err := UpdateSkill(r.Context(), body.Name, cwd)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

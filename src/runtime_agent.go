@@ -186,7 +186,7 @@ func openRuntimeAgent(configPath, workspaceID, agentInstanceID string) (*Agent, 
 	}
 	a := &Agent{
 		Cfg: cfg, Client: NewClient(key), Journal: journal, History: journal.History,
-		Shares: newFileShareHub(), Skills: LoadSkillRegistry(""), MCP: NewMCPManager(),
+		Shares: newFileShareHub(), Skills: LoadSkillRegistry(ws.Root), MCP: NewMCPManager(),
 		Credentials: NewCredentialBroker(configPath),
 	}
 	a.Client.Spend = agentSpendHook(a)

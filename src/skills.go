@@ -337,12 +337,22 @@ func (r *SkillRegistry) ReadFile(name, rel string) (string, error) {
 	return string(b), nil
 }
 
+// skillCwd is where project skills are looked for: the workspace's root. An
+// empty root (a plain CLI without a workspace) keeps the old process-cwd
+// fallback inside LoadSkillRegistry.
+func (a *Agent) skillCwd() string {
+	if a == nil {
+		return ""
+	}
+	return strings.TrimSpace(a.Cfg.WorkspaceRoot)
+}
+
 func (a *Agent) ensureSkills() *SkillRegistry {
 	if a == nil {
 		return LoadSkillRegistry("")
 	}
 	if a.Skills == nil {
-		a.Skills = LoadSkillRegistry("")
+		a.Skills = LoadSkillRegistry(a.skillCwd())
 	}
 	return a.Skills
 }
@@ -351,7 +361,7 @@ func (a *Agent) refreshSkills() {
 	if a == nil {
 		return
 	}
-	a.Skills = LoadSkillRegistry("")
+	a.Skills = LoadSkillRegistry(a.skillCwd())
 }
 
 func (a *Agent) enabledSkillsCatalog() string {

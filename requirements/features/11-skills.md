@@ -42,6 +42,16 @@ Keimling lists installed Agent Skills, including ones discovered from another ha
 - **Priority:** shall
 - **Status:** confirmed
 
+## REQ-SK-5 Project skills come from the workspace
+
+- **Bin:** explicit requirement
+- **Statement:** Project skills shall be discovered under the root of the workspace that owns the chat, not under the directory the process was started in. Two workspaces served by the same process shall not see each other's project skills. An agent instance that changes workspace shall use the project skills of the workspace it moved to. User skills, skills of another harness, and plugin skills stay global.
+- **Origin:** User, 2026-12-06 (quote: "Skills [können] nicht aus dem workspace geladen werden […] weil das cwd global gilt und nicht je workspace" and, on the fix, "workspace cwd reicht denke ich").
+- **Rationale:** One process serves several workspaces, and its working directory is the launch directory and is deliberately never changed. Reading project skills from it means a workspace's skills are missing, and in a container no project skill is found at all. The workspace root is the directory that owns them.
+- **Fit criterion:** A workspace with `.keimling/skills/<name>/SKILL.md` lists that skill in its chats. A second workspace in the same process does not list it and lists its own. An agent instance that changes workspace lists the new workspace's skill and no longer the old one. Installing with scope project writes under the workspace root. A chat run by an agent instance whose workspace root is set sees that workspace's skills.
+- **Priority:** shall
+- **Status:** confirmed
+
 ## Design notes (not requirements)
 
 Skills already present when this choice is first saved stay as they are, which today means included, until the user turns one off. The option applies to a skill the first time it is seen after that. `auto_enable_new` defaults off.

@@ -116,6 +116,8 @@ func (a *Agent) changeWorkspace(argsJSON string) string {
 	}
 	a.Cfg.WorkspaceID = id
 	a.Cfg.WorkspaceRoot = meta.Root
+	// Project skills belong to the workspace, so the catalog follows the move.
+	a.refreshSkills()
 	a.resetThreadDir(meta.Root)
 	a.println("\033[36m▣ Workspace\033[0m " + meta.Name + " → " + meta.Root)
 	return fmt.Sprintf("changed workspace to %s (%s)", id, meta.Root)
