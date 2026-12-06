@@ -62,4 +62,9 @@ func TestSearchHistoryScopeWorkspace(t *testing.T) {
 	if task, ok := pendingTask(here); ok {
 		t.Fatalf("recall note became a task: %q", task)
 	}
+	// The note is the harness speaking, not the user typing.
+	msgs := sessionMessages(events, 10)
+	if len(msgs) != 1 || msgs[0].Role != "system" {
+		t.Fatalf("recall note shown as %#v", msgs)
+	}
 }
