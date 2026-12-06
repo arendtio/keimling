@@ -13,8 +13,9 @@ import (
 // threadCwd is one thread's working directory. Commands in that thread start
 // here, and a directory change is written back for the next command.
 type threadCwd struct {
-	mu  sync.Mutex
-	dir string
+	mu   sync.Mutex
+	dir  string
+	save func(string)
 }
 
 type (
@@ -53,7 +54,11 @@ func (s *threadCwd) set(dir string) {
 	}
 	s.mu.Lock()
 	s.dir = dir
+	save := s.save
 	s.mu.Unlock()
+	if save != nil {
+		save(dir)
+	}
 }
 
 func (a *Agent) bindDirs(ctx context.Context) context.Context {
@@ -105,7 +110,17 @@ func (a *Agent) cwdSlot() *threadCwd {
 	}
 	s := t.dirs[key]
 	if s == nil {
-		s = &threadCwd{dir: strings.TrimSpace(a.Cfg.WorkspaceRoot)}
+		dir := strings.TrimSpace(a.Cfg.WorkspaceRoot)
+		var save func(string)
+		// A workspace chat keeps its directory on disk; an agent instance has
+		// exactly one chat and no thread meta to write.
+		if ws := strings.TrimSpace(a.Cfg.WorkspaceID); ws != "" && strings.TrimSpace(a.Cfg.AgentInstanceID) == "" {
+			if m, err := readThreadMeta(ws, key); err == nil && strings.TrimSpace(m.Cwd) != "" {
+				dir = strings.TrimSpace(m.Cwd)
+			}
+			save = func(d string) { saveThreadCwd(ws, key, d) }
+		}
+		s = &threadCwd{dir: dir, save: save}
 		t.dirs[key] = s
 	}
 	return s
@@ -301,4 +316,17 @@ func noteThreadDir(slot *threadCwd, marker string) {
 		return
 	}
 	slot.set(abs)
+}
+
+// saveThreadCwd keeps one chat's working directory across a restart.
+func saveThreadCwd(workspaceID, threadID, dir string) {
+	m, err := readThreadMeta(workspaceID, threadID)
+	if err != nil {
+		return
+	}
+	if m.Cwd == dir {
+		return
+	}
+	m.Cwd = dir
+	_ = writeThreadMeta(workspaceID, m)
 }

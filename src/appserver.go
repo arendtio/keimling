@@ -573,15 +573,6 @@ func (s *appServer) drainThreadQueue() {
 		s.finishThreadWake(ws, view, item)
 		return
 	}
-	if view != s.agent.Cfg.ThreadID {
-		if err := s.agent.SwitchThread(view); err != nil {
-			s.requeueThreadItem(ws, view, item)
-			return
-		}
-		s.mu.Lock()
-		s.viewThread = ""
-		s.mu.Unlock()
-	}
 	if !s.startAgentRunWake(threadWakeText(item), ws, view, item) {
 		s.requeueThreadItem(ws, view, item)
 	}
@@ -974,14 +965,10 @@ func (s *appServer) handleThreadSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	s.viewThread = ""
+	s.viewThread = id
 	s.mu.Unlock()
-	if err := s.agent.SwitchThread(id); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": s.agent.Cfg.ThreadID})
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": id})
 	s.drainThreadQueue()
 }
 
@@ -3644,19 +3631,7 @@ func (s *appServer) workspaceMentionThread() (string, error) {
 	}
 	id := list[0].ID
 	s.mu.Lock()
-	busy := s.shellBusyLocked()
-	s.mu.Unlock()
-	if busy {
-		s.mu.Lock()
-		s.viewThread = id
-		s.mu.Unlock()
-		return id, nil
-	}
-	if err := s.agent.SwitchThread(id); err != nil {
-		return "", err
-	}
-	s.mu.Lock()
-	s.viewThread = ""
+	s.viewThread = id
 	s.mu.Unlock()
 	return id, nil
 }
@@ -3795,23 +3770,10 @@ func (s *appServer) acceptAgentText(text, from, kind, view string) (queued bool,
 			view = s.viewedThread()
 		}
 		run := s.agent.Cfg.ThreadID
-		s.mu.Lock()
-		busy := s.shellBusyLocked()
-		s.mu.Unlock()
 		if view != "" && view != run {
 			if s.threadBusy(view) {
 				return s.steerThread(view, text)
 			}
-			if !busy {
-				if err := s.agent.SwitchThread(view); err != nil {
-					return false, err
-				}
-				s.mu.Lock()
-				s.viewThread = ""
-				s.mu.Unlock()
-			}
-		}
-		if busy && view != "" && view != run {
 			if err := s.startForkedRun(view, text); err != nil {
 				return false, err
 			}
@@ -3844,7 +3806,7 @@ func (s *appServer) acceptAgentText(text, from, kind, view string) (queued bool,
 }
 
 func (s *appServer) startAgentRun(text string) bool {
-	return s.startAgentRunWake(text, "", "", AgentQueueItem{})
+	return s.startAgentRunWake(text, s.agent.Cfg.WorkspaceID, s.shellThreadID(), AgentQueueItem{})
 }
 
 // wakeAttachedThreadForPeer starts a run for a peer message that was just
@@ -4012,7 +3974,7 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 		// The live call belongs to another chat. This thread still gets its run.
 	}
 	s.mu.Lock()
-	if s.agent == nil || s.runs[s.agent.Cfg.ThreadID] != nil {
+	if s.agent == nil || s.runs[threadID] != nil {
 		s.mu.Unlock()
 		return false
 	}

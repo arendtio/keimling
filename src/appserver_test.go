@@ -803,8 +803,14 @@ func TestMentionOnAgentPlaceholderUsesWorkspaceThread(t *testing.T) {
 	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"thread_id":"`+th.ID+`"`) {
 		t.Fatalf("deliver: %d %s", rec.Code, rec.Body.String())
 	}
-	if a.Cfg.ThreadID != th.ID {
-		t.Fatalf("worker stayed on %s", a.Cfg.ThreadID)
+	srv.mu.Lock()
+	view := srv.viewThread
+	srv.mu.Unlock()
+	if view != th.ID {
+		t.Fatalf("view = %q, want %s", view, th.ID)
+	}
+	if a.Cfg.ThreadID != "main" {
+		t.Fatalf("shell agent moved to %s", a.Cfg.ThreadID)
 	}
 	events, err := originalEvents(realSession)
 	if err != nil || len(events) != 1 || !strings.Contains(string(events[0]), "hello from the thread") {

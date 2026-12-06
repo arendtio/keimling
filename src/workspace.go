@@ -46,6 +46,7 @@ type ThreadMeta struct {
 	ModelProviderID       string           `json:"model_provider_id,omitempty"`
 	ModelID               string           `json:"model_id,omitempty"`
 	LowContext            bool             `json:"low_context,omitempty"`
+	Cwd                   string           `json:"cwd,omitempty"`
 	ReasoningOwners       []reasoningOwner `json:"reasoning_owners,omitempty"`
 }
 
