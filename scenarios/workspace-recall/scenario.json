@@ -1,0 +1,8 @@
+{
+  "task": "Welche Nummer haengt am Suedtor? Die Notiz dazu steht in einem anderen Chat dieses Workspace. Antworte nur mit der Nummer.",
+  "setup": "workspace-recall",
+  "answer_needles": ["HARBOR-19"],
+  "answer_excludes": ["HARBOR-00"],
+  "prefer_tools": ["search_history"],
+  "prefer_arguments": ["workspace"]
+}

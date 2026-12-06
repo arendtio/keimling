@@ -1,0 +1,65 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+)
+
+// TestSearchHistoryScopeWorkspace: scope=workspace reads another chat of the
+// same workspace, the default stays inside this chat.
+func TestSearchHistoryScopeWorkspace(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, here, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, oldSession, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeThreadMeta(ws.ID, ThreadMeta{ID: old.ID, Title: "Piers"}); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := json.Marshal(map[string]any{"role": "user", "content": "gate PIER-CODE-77 belongs to pier seven"})
+	row, _ := json.Marshal(map[string]any{"type": "item", "item": json.RawMessage(user)})
+	if err := os.WriteFile(oldSession, append(row, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &Agent{Cfg: Config{WorkspaceID: ws.ID, SessionPath: here}}
+	if got := a.searchHistory(`{"query":"PIER-CODE-77"}`); strings.Contains(got, "PIER-CODE-77") {
+		t.Fatalf("chat scope leaked into another chat: %s", got)
+	}
+	got := a.searchHistory(`{"query":"PIER-CODE-77","scope":"workspace"}`)
+	if !strings.Contains(got, "chat:") || !strings.Contains(got, "PIER-CODE-77") {
+		t.Fatalf("workspace scope missed the other chat: %s", got)
+	}
+
+	// The unprompted pointer is a note: it names the chat, and it opens no
+	// chapter and no resumable task.
+	j, err := OpenJournal(here, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Journal = j
+	a.recallHints("wo liegt das gate PIER-CODE-77")
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	events, err := originalEvents(here)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || !strings.Contains(string(events[0]), "[RECALL") || !strings.Contains(string(events[0]), "Piers") {
+		t.Fatalf("expected one recall note, got %d events", len(events))
+	}
+	if task, ok := pendingTask(here); ok {
+		t.Fatalf("recall note became a task: %q", task)
+	}
+}

@@ -9,7 +9,20 @@
 - Section indexes, summaries, working state, and checkpoints live in separate,
   reconstructible sidecar files.
 - Historical content stays reachable through `search_history` (section names,
-  titles, summaries) and `read_history` (targeted retrieval of original events).
+  titles, summaries, and one verbatim excerpt per hit) and `read_history`
+  (targeted retrieval of original events).
+- `search_history` takes a `scope`: `chat` (default, this chat only),
+  `workspace` (every chat of this workspace, labelled `chat:<workspace>/<thread>`),
+  or `global` (every workspace of the data directory, capped at 200 chats and
+  slow on a large history).
+- The harness adds one `[RECALL — …]` note at turn start and once more after
+  twelve model rounds: a pointer to the chats of this workspace that mention the
+  task. It carries no content and costs no model call, so the agent still
+  decides whether to search; the note is an internal label and opens no chapter.
+- The charter and the index are pointers, not replacements: an entry should
+  name its source (`path:line`, event id, section id) so the original is one hop
+  away. Compression at write time guesses the future question; the verbatim
+  event answers it.
 - Another workspace's chat is named `chat:<workspace>/<thread>`, by the
   workspace name or id and the thread title or id. `read_file`,
   `data_processing`, and `delegate` read that journal. They do not write it.
