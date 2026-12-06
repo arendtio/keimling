@@ -509,10 +509,7 @@ func (s *appServer) realtimeTargetLocked() string {
 // run in another chat does not block the call.
 func (s *appServer) realtimeTargetBusyLocked(target string) bool {
 	if target == "" {
-		return s.busy
-	}
-	if s.busy && s.agent != nil && s.agent.Cfg.ThreadID == target {
-		return true
+		return len(s.runs) > 0
 	}
 	_, busy := s.runs[target]
 	return busy

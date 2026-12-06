@@ -99,6 +99,11 @@ func (a *Agent) emitJSON(kind string, v any) {
 	if err != nil {
 		return
 	}
+	// One place names the chat. Every event kind relies on this, so a
+	// background run's output can never land in another chat's transcript.
+	if id := strings.TrimSpace(a.Cfg.ThreadID); id != "" {
+		b = []byte(withThreadID(id, string(b)))
+	}
 	a.emit(kind, string(b))
 }
 

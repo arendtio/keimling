@@ -84,7 +84,7 @@ func TestRealtimeCallInAnotherThreadIgnoresTheRunningChat(t *testing.T) {
 	}
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
-	srv.busy = true
+	srv.testSetRunLocked(nil)
 	srv.viewThread = other.ID
 	srv.mu.Unlock()
 
@@ -264,8 +264,8 @@ func TestRealtimeCallUsesEphemeralSecretAndStaysIdle(t *testing.T) {
 	if !strings.Contains(string(mintBody), realtimeTranscriptionModel) {
 		t.Fatalf("mint body: %s", mintBody)
 	}
-	if !srv.realtimeCallOpen() || srv.busy {
-		t.Fatalf("call=%v busy=%v", srv.realtimeCallOpen(), srv.busy)
+	if !srv.realtimeCallOpen() || srv.shellBusy() {
+		t.Fatalf("call=%v busy=%v", srv.realtimeCallOpen(), srv.shellBusy())
 	}
 
 	msg := httptest.NewRequest(http.MethodPost, "/api/message", strings.NewReader(`{"text":"while we talk"}`))
@@ -275,7 +275,7 @@ func TestRealtimeCallUsesEphemeralSecretAndStaysIdle(t *testing.T) {
 	if msgRec.Code != http.StatusAccepted || !strings.Contains(msgRec.Body.String(), `"realtime":true`) {
 		t.Fatalf("message: %d %s", msgRec.Code, msgRec.Body.String())
 	}
-	if srv.busy {
+	if srv.shellBusy() {
 		t.Fatal("text model started during the call")
 	}
 
@@ -307,7 +307,7 @@ func TestRealtimeCallUsesEphemeralSecretAndStaysIdle(t *testing.T) {
 	if toolRec.Code != http.StatusOK || !strings.Contains(toolRec.Body.String(), "plan updated") {
 		t.Fatalf("tool: %d %s", toolRec.Code, toolRec.Body.String())
 	}
-	if srv.busy {
+	if srv.shellBusy() {
 		t.Fatal("tool started a text run")
 	}
 }
@@ -376,7 +376,7 @@ func TestRealtimeWakeDoesNotStartTheTextModel(t *testing.T) {
 	if !srv.startAgentRun("[Watch]\nping") {
 		t.Fatal("wake was not accepted")
 	}
-	if srv.busy {
+	if srv.shellBusy() {
 		t.Fatal("wake started a text run")
 	}
 	if len(a.History) != 1 {

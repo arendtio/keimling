@@ -406,7 +406,7 @@ func TestAcceptAgentTextSteersWhenBusy(t *testing.T) {
 	a := &Agent{Control: newTaskControl(func() {})}
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
-	srv.busy = true
+	srv.testSetRunLocked(nil)
 	srv.mu.Unlock()
 
 	queued, err := srv.acceptAgentText("please pivot", "user", "message", "")
@@ -445,7 +445,7 @@ func TestAgentInstanceAcceptsMessageOnItsMainThread(t *testing.T) {
 	}
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
-	srv.busy = true
+	srv.testSetRunLocked(nil)
 	srv.mu.Unlock()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/message", strings.NewReader(`{"text":"hello","thread_id":"main"}`))
@@ -486,7 +486,7 @@ func TestAcceptAgentTextSteersARunningForkedChat(t *testing.T) {
 	fork := &Agent{Control: newTaskControl(func() {})}
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: shell})
 	srv.mu.Lock()
-	srv.runs[other.ID] = &liveThread{agent: fork, cancel: func() {}}
+	srv.runs[other.ID] = &Run{Agent: fork, Cancel: func() {}}
 	srv.mu.Unlock()
 
 	queued, err := srv.acceptAgentText("please pivot", "user", "message", other.ID)
@@ -546,8 +546,8 @@ func TestAppServerStopCancelsRunningTask(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	srv.mu.Lock()
-	srv.busy = true
-	srv.cancel = cancel
+	srv.testSetRunLocked(nil)
+	srv.testSetRunLocked(cancel)
 	srv.mu.Unlock()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/stop", nil)
@@ -573,7 +573,7 @@ func TestAppServerStopCancelsRunningTask(t *testing.T) {
 		t.Fatalf("stale approval decision not drained: %d", n)
 	}
 	srv.mu.Lock()
-	stopping := srv.stopRequested
+	stopping := srv.testStoppingLocked()
 	srv.mu.Unlock()
 	if !stopping {
 		t.Fatal("stopRequested not set")
@@ -584,8 +584,8 @@ func TestAppServerApproveRejectedAfterStop(t *testing.T) {
 	a := &Agent{ApprovalCh: make(chan bool, 1)}
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
-	srv.busy = true
-	srv.cancel = func() {}
+	srv.testSetRunLocked(nil)
+	srv.testSetRunLocked(func() {})
 	srv.mu.Unlock()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/stop", nil)
@@ -637,7 +637,7 @@ func TestBusyWorkspaceStartsTheViewedThread(t *testing.T) {
 	}
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
-	srv.busy = true
+	srv.testSetRunLocked(nil)
 	srv.viewThread = other.ID
 	srv.mu.Unlock()
 
@@ -858,7 +858,7 @@ func TestUnauthenticatedPageIsLoginOnly(t *testing.T) {
 	}
 }
 
-func TestPeerDeliveryWakesTheAttachedThreadOnce(t *testing.T) {
+func TestPeerDeliveryWakesTheNamedChatOnce(t *testing.T) {
 	withTempAgentHomes(t)
 	ws, err := ensureWorkspaceForRoot(t.TempDir())
 	if err != nil {
@@ -930,7 +930,7 @@ func TestPeerDeliveryWakesTheAttachedThreadOnce(t *testing.T) {
 	}
 
 	// After the human writes, a peer message wakes the thread again.
-	srv.noteUserTurn()
+	srv.noteUserTurn(th.ID)
 	if rec := deliver(th.ID, "third"); rec.Code != http.StatusOK {
 		t.Fatalf("after a user turn: %d %s", rec.Code, rec.Body.String())
 	}
@@ -940,9 +940,9 @@ func TestPeerDeliveryWakesTheAttachedThreadOnce(t *testing.T) {
 
 	// A busy agent stores the message and starts no second run.
 	srv.mu.Lock()
-	srv.busy = true
+	srv.testSetRunLocked(nil)
 	srv.mu.Unlock()
-	srv.noteUserTurn()
+	srv.noteUserTurn(th.ID)
 	if rec := deliver(th.ID, "while busy"); rec.Code != http.StatusOK {
 		t.Fatalf("busy deliver: %d %s", rec.Code, rec.Body.String())
 	}
@@ -950,15 +950,15 @@ func TestPeerDeliveryWakesTheAttachedThreadOnce(t *testing.T) {
 		t.Fatalf("busy thread started a run: %q", woken)
 	}
 	srv.mu.Lock()
-	srv.busy = false
+	srv.testClearRunLocked()
 	srv.mu.Unlock()
 
-	// Another thread is stored only; it is neither woken nor switched.
+	// Another thread is woken too; delivering does not move the shell agent.
 	if rec := deliver(other.ID, "elsewhere"); rec.Code != http.StatusOK {
-		t.Fatalf("foreign thread: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("other thread: %d %s", rec.Code, rec.Body.String())
 	}
-	if len(woken) != 2 {
-		t.Fatalf("foreign thread was woken: %q", woken)
+	if len(woken) != 3 || !strings.Contains(woken[2], "/"+other.ID+": ") {
+		t.Fatalf("other thread was not woken: %q", woken)
 	}
 	if a.Cfg.ThreadID != th.ID {
 		t.Fatalf("worker left the attached thread for %s", a.Cfg.ThreadID)
@@ -1021,8 +1021,8 @@ func TestBranchForceStopsTheRunningAgentInstanceRun(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	srv.mu.Lock()
-	srv.busy = true
-	srv.cancel = cancel
+	srv.testSetRunLocked(nil)
+	srv.testSetRunLocked(cancel)
 	srv.mu.Unlock()
 
 	post := func(body string) *httptest.ResponseRecorder {
@@ -1049,8 +1049,8 @@ func TestBranchForceStopsTheRunningAgentInstanceRun(t *testing.T) {
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		srv.mu.Lock()
-		sawStop = srv.stopRequested
-		srv.busy = false
+		sawStop = srv.testStoppingLocked()
+		srv.testClearRunLocked()
 		srv.mu.Unlock()
 	}()
 	rec = post(`{"line":` + strconv.Itoa(source) + `,"text":"SECOND-MSG","force":true}`)
@@ -1095,7 +1095,7 @@ func TestBranchForceNeedsAnAgentInstance(t *testing.T) {
 	source := branchSourceLine(t, path, "FIRST-MSG")
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
-	srv.busy = true
+	srv.testSetRunLocked(nil)
 	srv.mu.Unlock()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/branch", strings.NewReader(`{"line":`+strconv.Itoa(source)+`,"text":"NEXT","force":true}`))
@@ -1111,7 +1111,7 @@ func TestBranchForceNeedsAnAgentInstance(t *testing.T) {
 func TestGrowthReachesEventStream(t *testing.T) {
 	a := &Agent{Cfg: Config{Model: "m", ContextLimit: 1000}}
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
-	ch := srv.hub.Subscribe(4)
+	ch := srv.hub.Subscribe(nil, 4)
 	defer srv.hub.Unsubscribe(ch)
 	a.presentContextGrowth()
 	select {

@@ -54,11 +54,10 @@ func (a *Agent) presentAssistant(text string, delta, replace bool) {
 func (a *Agent) presentToolStart(name, args string) {
 	cmd := toolCommandLabel(name, args)
 	a.emitJSON("tool", map[string]any{
-		"phase":     "start",
-		"name":      name,
-		"command":   cmd,
-		"input":     args,
-		"thread_id": a.Cfg.ThreadID,
+		"phase":   "start",
+		"name":    name,
+		"command": cmd,
+		"input":   args,
 	})
 	banner := renderToolCall(name, args)
 	if banner != "" && !strings.HasSuffix(banner, "\n") {
@@ -74,11 +73,10 @@ func (a *Agent) presentToolReview(name, args string) {
 		return
 	}
 	a.emitJSON("tool", map[string]any{
-		"phase":     "review",
-		"name":      name,
-		"command":   toolCommandLabel(name, args),
-		"input":     args,
-		"thread_id": a.Cfg.ThreadID,
+		"phase":   "review",
+		"name":    name,
+		"command": toolCommandLabel(name, args),
+		"input":   args,
 	})
 }
 
@@ -89,11 +87,10 @@ func (a *Agent) presentToolAsk(name, args string) {
 		return
 	}
 	a.emitJSON("tool", map[string]any{
-		"phase":     "ask",
-		"name":      name,
-		"command":   toolCommandLabel(name, args),
-		"input":     args,
-		"thread_id": a.Cfg.ThreadID,
+		"phase":   "ask",
+		"name":    name,
+		"command": toolCommandLabel(name, args),
+		"input":   args,
 	})
 }
 
@@ -104,11 +101,10 @@ func (a *Agent) presentToolGo(name, args string) {
 		return
 	}
 	a.emitJSON("tool", map[string]any{
-		"phase":     "go",
-		"name":      name,
-		"command":   toolCommandLabel(name, args),
-		"input":     args,
-		"thread_id": a.Cfg.ThreadID,
+		"phase":   "go",
+		"name":    name,
+		"command": toolCommandLabel(name, args),
+		"input":   args,
 	})
 }
 
@@ -119,10 +115,9 @@ func (a *Agent) presentToolOutput(name, text string) {
 		return
 	}
 	a.emitJSON("tool", map[string]any{
-		"phase":     "output",
-		"name":      name,
-		"result":    text,
-		"thread_id": a.Cfg.ThreadID,
+		"phase":  "output",
+		"name":   name,
+		"result": text,
 	})
 }
 
@@ -146,14 +141,13 @@ func quietTool(name string) bool {
 // When filtered is false, result is the single display output and raw should be empty.
 func (a *Agent) presentToolResult(name, command, input, result, raw string, ok, filtered bool) {
 	payload := map[string]any{
-		"phase":     "result",
-		"name":      name,
-		"command":   command,
-		"input":     input,
-		"result":    result,
-		"ok":        ok,
-		"filtered":  filtered,
-		"thread_id": a.Cfg.ThreadID,
+		"phase":    "result",
+		"name":     name,
+		"command":  command,
+		"input":    input,
+		"result":   result,
+		"ok":       ok,
+		"filtered": filtered,
 	}
 	if filtered && strings.TrimSpace(raw) != "" {
 		payload["raw"] = raw

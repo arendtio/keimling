@@ -361,7 +361,7 @@ func TestModelChoiceStaysOnViewedThread(t *testing.T) {
 	}
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
-	srv.busy = true
+	srv.testSetRunLocked(nil)
 	srv.viewThread = other.ID
 	srv.mu.Unlock()
 
@@ -392,7 +392,7 @@ func TestModelChoiceStaysOnViewedThread(t *testing.T) {
 	}
 
 	srv.mu.Lock()
-	srv.busy = false
+	srv.testClearRunLocked()
 	srv.mu.Unlock()
 	if err := a.SwitchThread(other.ID); err != nil {
 		t.Fatal(err)
@@ -441,7 +441,7 @@ func TestContextViewFollowsTheOpenThread(t *testing.T) {
 	a.noteSentChat(other.ID, []byte(`{"instructions":"view","tools":[{"name":"mcp__mail__list"}],"input":[]}`))
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
-	srv.busy = true
+	srv.testSetRunLocked(nil)
 	srv.viewThread = other.ID
 	srv.mu.Unlock()
 

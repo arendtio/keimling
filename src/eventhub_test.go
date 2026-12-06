@@ -7,7 +7,7 @@ import (
 
 func TestEventHubBroadcast(t *testing.T) {
 	h := newEventHub()
-	ch := h.Subscribe(4)
+	ch := h.Subscribe(nil, 4)
 	defer h.Unsubscribe(ch)
 	h.Broadcast("line", map[string]string{"text": "hi"})
 	select {

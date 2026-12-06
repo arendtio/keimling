@@ -78,7 +78,11 @@ func (f *peerPumpFixture) deliver(t *testing.T, name, text string) {
 func (f *peerPumpFixture) setBusy(t *testing.T, busy bool) {
 	t.Helper()
 	f.srv.mu.Lock()
-	f.srv.busy = busy
+	if busy {
+		f.srv.testSetRunLocked(nil)
+	} else {
+		f.srv.testClearRunLocked()
+	}
 	f.srv.mu.Unlock()
 }
 
@@ -112,7 +116,7 @@ func TestBusyPeerMessageWakesTheAttachedThreadAfterTheRun(t *testing.T) {
 	if len(f.woken) != 1 {
 		t.Fatalf("peer chain woke twice: %q", f.woken)
 	}
-	f.srv.noteUserTurn()
+	f.srv.noteUserTurn(f.threadID)
 	f.setBusy(t, true)
 	f.deliver(t, "Ada", "third")
 	f.setBusy(t, false)

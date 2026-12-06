@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,12 +39,11 @@ type appServer struct {
 	// event stream, so a replaced backend turns into a page reload.
 	startedAt time.Time
 
-	mu                    sync.Mutex
-	busy                  bool
-	viewThread            string // workspace thread shown while a run keeps another journal
-	runs                  map[string]*liveThread
-	cancel                context.CancelFunc
-	stopRequested         bool
+	mu         sync.Mutex
+	viewThread string // workspace thread shown while a run keeps another journal
+	// runs holds every live run, keyed by chat. The shell chat is one of them;
+	// there is no separate "busy" flag that only the shell run could set.
+	runs                  map[string]*Run
 	forkHold              bool // keeps the wake pump off between a forced stop and its fork
 	skillCandidates       []SkillCandidate
 	skillPreviews         *skillPreviewHub
@@ -66,14 +66,15 @@ type appServer struct {
 	speaker        *speakerPipe
 	speakerDrop    bool
 
-	// peerWoken records that the last run started here came from a peer
-	// message. A further peer message does not wake the thread until the
-	// human writes, so two agents cannot answer each other forever.
-	peerWoken bool
-	// peerPending holds peer messages that reached the attached thread while
-	// its run was busy. The journal stores them, but the run never loaded them,
-	// so pumpPeerWakes starts one run for them once that run is over.
-	peerPending []pendingPeer
+	// peerWoken records, per chat, that the last run there came from a peer
+	// message. A further peer message does not wake that chat until the human
+	// writes in it, so two agents cannot answer each other forever. The brake
+	// belongs to the chat, never to what a client shows (REQ-AG-39).
+	peerWoken map[string]bool
+	// peerPending holds, per chat, peer messages that arrived while that chat
+	// was running. The journal stores them, but the run never loaded them, so
+	// pumpPeerWakes starts one run for them once that run is over.
+	peerPending map[string][]pendingPeer
 	// startPeerRun starts the run for a peer message. Tests replace it to
 	// observe the wake without a model call.
 	startPeerRun func(text, ws, threadID string, item AgentQueueItem) bool
@@ -93,10 +94,13 @@ type pendingPeer struct {
 // messages no run has seen. The journal holds neither.
 type workerPending struct {
 	Approvals map[string]map[string]any `json:"approvals,omitempty"`
-	Peers     []pendingPeer             `json:"peers,omitempty"`
-	// PeerWoken keeps the agent-to-agent brake: one peer wake until the human
-	// writes again.
-	PeerWoken bool `json:"peer_woken,omitempty"`
+	// Peers and PeerWoken are the flat fields written before the peer brake
+	// became per chat. They still load and restore into the shell chat.
+	Peers     []pendingPeer `json:"peers,omitempty"`
+	PeerWoken bool          `json:"peer_woken,omitempty"`
+
+	PeerPending       map[string][]pendingPeer `json:"peer_pending,omitempty"`
+	PeerWokenByThread map[string]bool          `json:"peer_woken_by_thread,omitempty"`
 }
 
 func newAppServer(opts appServerOpts) *appServer {
@@ -106,8 +110,10 @@ func newAppServer(opts appServerOpts) *appServer {
 		hub:           newEventHub(),
 		mux:           http.NewServeMux(),
 		skillPreviews: newSkillPreviewHub(),
-		runs:          map[string]*liveThread{},
+		runs:          map[string]*Run{},
 		approvals:     map[string]map[string]any{},
+		peerWoken:     map[string]bool{},
+		peerPending:   map[string][]pendingPeer{},
 		startedAt:     time.Now().UTC(),
 	}
 	if s.agent != nil {
@@ -144,30 +150,30 @@ func newAppServer(opts appServerOpts) *appServer {
 					s.hub.Broadcast("approval", payload)
 					return
 				}
-				s.hub.Broadcast("line", map[string]string{"text": text})
+				s.hub.Broadcast("line", map[string]string{"text": text, "thread_id": s.shellThreadID()})
 			case "artifact":
 				var payload map[string]any
 				if json.Unmarshal([]byte(text), &payload) == nil {
 					s.hub.Broadcast("artifact", payload)
 					return
 				}
-				s.hub.Broadcast("line", map[string]string{"text": text})
+				s.hub.Broadcast("line", map[string]string{"text": text, "thread_id": s.shellThreadID()})
 			case "compaction":
 				var payload map[string]any
 				if json.Unmarshal([]byte(text), &payload) == nil {
 					s.hub.Broadcast("compaction", payload)
 					return
 				}
-				s.hub.Broadcast("line", map[string]string{"text": text})
+				s.hub.Broadcast("line", map[string]string{"text": text, "thread_id": s.shellThreadID()})
 			case "thread":
 				var payload map[string]any
 				if json.Unmarshal([]byte(text), &payload) == nil {
 					s.hub.Broadcast("thread", payload)
 					return
 				}
-				s.hub.Broadcast("line", map[string]string{"text": text})
+				s.hub.Broadcast("line", map[string]string{"text": text, "thread_id": s.shellThreadID()})
 			default:
-				s.hub.Broadcast("line", map[string]string{"text": text})
+				s.hub.Broadcast("line", map[string]string{"text": text, "thread_id": s.shellThreadID()})
 			}
 		}
 		if s.agent.ApprovalCh == nil {
@@ -356,7 +362,7 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 	s.agent.observeAgentModelChange()
 	s.agent.applyDefinitionApproval()
 	runningID := s.agent.Cfg.ThreadID
-	viewID := s.viewedThread()
+	viewID := s.requestThread(r)
 	background := viewID != "" && viewID != runningID && strings.TrimSpace(s.agent.Cfg.AgentInstanceID) == ""
 	path := s.agent.Cfg.SessionPath
 	uiHistory := s.agent.History
@@ -516,18 +522,32 @@ func (s *appServer) viewedThread() string {
 	return ""
 }
 
+// requestThread is the chat a request names. A client that names it wins over
+// the process view, so two windows on different chats do not overwrite each
+// other. Without a name the old view remains the fallback.
+func (s *appServer) requestThread(r *http.Request) string {
+	if r != nil {
+		for _, key := range []string{"thread", "chat"} {
+			if id := strings.TrimSpace(r.URL.Query().Get(key)); id != "" {
+				return id
+			}
+		}
+	}
+	return s.viewedThread()
+}
+
 func (s *appServer) drainThreadQueue() {
 	if s.agent == nil || strings.TrimSpace(s.agent.Cfg.AgentInstanceID) != "" {
 		return
 	}
 	s.mu.Lock()
-	if s.busy {
-		s.mu.Unlock()
-		return
-	}
 	view := s.viewThread
 	if view == "" {
 		view = s.agent.Cfg.ThreadID
+	}
+	if s.runs[view] != nil {
+		s.mu.Unlock()
+		return
 	}
 	ws := s.agent.Cfg.WorkspaceID
 	callOn := s.realtimeOn
@@ -575,6 +595,15 @@ func (s *appServer) agentState() string {
 		return "running"
 	}
 	return "idle"
+}
+
+// shellThreadID names the chat the shell agent currently holds. Events that
+// are plain text (line) still have to say which chat they belong to.
+func (s *appServer) shellThreadID() string {
+	if s == nil || s.agent == nil {
+		return ""
+	}
+	return s.agent.Cfg.ThreadID
 }
 
 func (s *appServer) handleWorkspaces(w http.ResponseWriter, r *http.Request) {
@@ -774,7 +803,7 @@ func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 		// Annotate active thread with live agent state.
 		state := "idle"
 		s.mu.Lock()
-		if s.busy {
+		if s.shellBusyLocked() {
 			state = "running"
 		}
 		s.mu.Unlock()
@@ -799,7 +828,7 @@ func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.mu.Lock()
-		busy := s.busy
+		busy := s.shellBusyLocked()
 		s.mu.Unlock()
 		if busy && strings.TrimSpace(s.agent.Cfg.AgentInstanceID) == "" && strings.TrimSpace(s.agent.Cfg.WorkspaceID) != "" {
 			th, _, err := createParkedThread(s.agent.Cfg.WorkspaceID)
@@ -840,7 +869,7 @@ func (s *appServer) handleAgentInstanceThreads(w http.ResponseWriter, r *http.Re
 	case http.MethodGet:
 		state := "idle"
 		s.mu.Lock()
-		if s.busy {
+		if s.shellBusyLocked() {
 			state = "running"
 		}
 		s.mu.Unlock()
@@ -895,7 +924,7 @@ func (s *appServer) handleThreadSwitch(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimSpace(body.ID)
 	s.mu.Lock()
-	busy := s.busy
+	busy := s.shellBusyLocked()
 	_, forkOwns := s.runs[id]
 	callOn := s.realtimeOn
 	callThread := s.realtimeThread
@@ -972,7 +1001,7 @@ func (s *appServer) handleThreadDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimSpace(body.ID)
 	s.mu.Lock()
-	busy := s.busy
+	busy := s.shellBusyLocked()
 	view := s.viewThread
 	s.mu.Unlock()
 	if (busy && id == s.agent.Cfg.ThreadID) || s.threadBusy(id) {
@@ -1098,13 +1127,14 @@ func (s *appServer) handleContext(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no agent", http.StatusServiceUnavailable)
 		return
 	}
-	c, b, raw := s.contextForView()
+	c, b, raw := s.contextForView(s.requestThread(r))
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"charter":  c,
 		"markdown": c.RenderMarkdown(),
 		"budget":   b,
 		"raw":      raw,
+		"scope":    "chat",
 	})
 }
 
@@ -1115,7 +1145,7 @@ func (s *appServer) handleWatches(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"watches": s.viewedWatches()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"watches": s.watchesFor(s.requestThread(r)), "scope": "chat"})
 	case http.MethodPost:
 		s.handleWatchUpdate(w, r)
 	default:
@@ -1162,6 +1192,11 @@ func (s *appServer) handleWatchUpdate(w http.ResponseWriter, r *http.Request) {
 
 // viewedWatchPlace is where the chat on screen keeps its watches.
 func (s *appServer) viewedWatchPlace() (watchPlace, bool) {
+	return s.watchPlaceFor(s.viewedThread())
+}
+
+// watchPlaceFor names the watch file of one chat.
+func (s *appServer) watchPlaceFor(threadID string) (watchPlace, bool) {
 	if s.agent == nil {
 		return watchPlace{}, false
 	}
@@ -1169,18 +1204,23 @@ func (s *appServer) viewedWatchPlace() (watchPlace, bool) {
 		return watchPlace{key: id, path: agentInstanceWatchesPath(id), instance: id}, true
 	}
 	ws := strings.TrimSpace(s.agent.Cfg.WorkspaceID)
-	th := s.viewedThread()
-	if ws == "" || !isWorkspaceThreadID(th) {
+	if ws == "" || !isWorkspaceThreadID(threadID) {
 		return watchPlace{}, false
 	}
-	return threadWatchPlace(ws, th), true
+	return threadWatchPlace(ws, threadID), true
 }
 
 // viewedWatches reads the watch file of the chat on screen, not the one a run
 // may be writing.
 func (s *appServer) viewedWatches() []AgentWatch {
+	return s.watchesFor(s.viewedThread())
+}
+
+// watchesFor reads the watch file of one chat, not the one a run may be
+// writing.
+func (s *appServer) watchesFor(threadID string) []AgentWatch {
 	list := []AgentWatch{}
-	place, ok := s.viewedWatchPlace()
+	place, ok := s.watchPlaceFor(threadID)
 	if !ok {
 		return list
 	}
@@ -1215,8 +1255,7 @@ func (s *appServer) viewedContextBudget() ContextBudget {
 
 // contextForView is the open chat. While a run holds another thread, this is
 // the thread on screen, not the one the run is writing.
-func (s *appServer) contextForView() (*Charter, ContextBudget, map[string]any) {
-	viewID := s.viewedThread()
+func (s *appServer) contextForView(viewID string) (*Charter, ContextBudget, map[string]any) {
 	runningID := ""
 	if s.agent != nil {
 		runningID = s.agent.Cfg.ThreadID
@@ -1344,10 +1383,12 @@ func (s *appServer) handleInstanceReset(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "not an agent instance", http.StatusBadRequest)
 		return
 	}
+	shell := s.shellThreadID()
 	s.mu.Lock()
-	cancel := s.cancel
-	if s.busy {
-		s.stopRequested = true
+	var cancel context.CancelFunc
+	if run := s.runs[shell]; run != nil {
+		run.Stopping = true
+		cancel = run.Cancel
 	}
 	s.mu.Unlock()
 	_ = setAgentWakesHeld(s.agent.Cfg.AgentInstanceID, true)
@@ -1357,7 +1398,7 @@ func (s *appServer) handleInstanceReset(w http.ResponseWriter, r *http.Request) 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		s.mu.Lock()
-		busy := s.busy
+		busy := s.shellBusyLocked()
 		s.mu.Unlock()
 		if !busy {
 			break
@@ -1388,23 +1429,22 @@ func (s *appServer) handleCompact(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil {
 		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body)
 	}
+	shell := s.shellThreadID()
 	s.mu.Lock()
-	if s.busy {
+	if s.runs[shell] != nil {
 		s.mu.Unlock()
 		http.Error(w, "agent busy", http.StatusConflict)
 		return
 	}
-	s.busy = true
 	ctx, cancel := context.WithCancel(context.Background())
-	s.cancel = cancel
+	s.runs[shell] = &Run{Chat: shell, Shell: true, Cancel: cancel, Started: time.Now()}
 	s.mu.Unlock()
 
 	s.hub.Broadcast("status", map[string]string{"state": "compacting", "thread_id": s.agent.Cfg.ThreadID})
 	go func() {
 		defer func() {
 			s.mu.Lock()
-			s.busy = false
-			s.cancel = nil
+			delete(s.runs, shell)
 			s.mu.Unlock()
 			s.hub.Broadcast("status", map[string]string{"state": "idle", "thread_id": s.agent.Cfg.ThreadID})
 		}()
@@ -2264,7 +2304,7 @@ func (s *appServer) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	busy := s.busy
+	busy := s.shellBusyLocked()
 	s.mu.Unlock()
 	if busy && strings.TrimSpace(s.agent.Cfg.AgentInstanceID) == "" && strings.TrimSpace(s.agent.Cfg.WorkspaceID) != "" {
 		th, _, err := createParkedThread(s.agent.Cfg.WorkspaceID)
@@ -3186,70 +3226,55 @@ func (s *appServer) handleStop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no agent", http.StatusServiceUnavailable)
 		return
 	}
-	view := s.viewedThread()
+	view := s.requestThread(r)
+	shellID := s.shellThreadID()
 	s.mu.Lock()
-	if run := s.runs[view]; run != nil && run.cancel != nil {
-		cancel := run.cancel
-		others := s.busy || len(s.runs) > 1
+	run := s.runs[view]
+	if run != nil && run.Cancel != nil {
+		cancel := run.Cancel
+		run.Stopping = true
+		others := len(s.runs) > 1
 		s.mu.Unlock()
+		if id := strings.TrimSpace(s.agent.Cfg.AgentInstanceID); id != "" {
+			_ = setAgentWakesHeld(id, true)
+		}
+		// A decision queued before/while stopping must not auto-approve the next run.
+		drainApproval(s.agent)
 		cancel()
 		if !others {
 			killTrackedCommands()
 		}
+		if s.agent.Compaction != nil && s.agent.Compaction.cancel != nil {
+			s.agent.Compaction.cancel()
+		}
+		// Catch a decision that slipped in between the drain and cancel.
+		drainApproval(s.agent)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "stopped": true})
 		return
-	}
-	shellID := ""
-	if s.agent != nil {
-		shellID = s.agent.Cfg.ThreadID
 	}
 	if view != "" && view != shellID {
 		s.mu.Unlock()
 		http.Error(w, "agent not running", http.StatusConflict)
 		return
 	}
-	if !s.busy || s.cancel == nil {
-		on := s.realtimeOn
-		cancel := s.realtimeCancel
-		s.mu.Unlock()
-		if on && cancel != nil {
-			cancel()
-			s.mu.Lock()
-			if s.realtimeOn {
-				ctx, next := context.WithCancel(context.Background())
-				s.realtimeCtx = ctx
-				s.realtimeCancel = next
-			}
-			s.mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "stopped": true})
-			return
+	on := s.realtimeOn
+	cancelCall := s.realtimeCancel
+	s.mu.Unlock()
+	if on && cancelCall != nil {
+		cancelCall()
+		s.mu.Lock()
+		if s.realtimeOn {
+			ctx, next := context.WithCancel(context.Background())
+			s.realtimeCtx = ctx
+			s.realtimeCancel = next
 		}
-		http.Error(w, "agent not running", http.StatusConflict)
+		s.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "stopped": true})
 		return
 	}
-	cancel := s.cancel
-	s.stopRequested = true
-	others := len(s.runs) > 0
-	s.mu.Unlock()
-	if id := strings.TrimSpace(s.agent.Cfg.AgentInstanceID); id != "" {
-		_ = setAgentWakesHeld(id, true)
-	}
-
-	// A decision queued before/while stopping must not auto-approve the next run.
-	drainApproval(s.agent)
-	cancel()
-	if !others {
-		killTrackedCommands()
-	}
-	if s.agent.Compaction != nil && s.agent.Compaction.cancel != nil {
-		s.agent.Compaction.cancel()
-	}
-	// Catch a decision that slipped in between the drain and cancel.
-	drainApproval(s.agent)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "stopped": true})
+	http.Error(w, "agent not running", http.StatusConflict)
 }
 
 func drainApproval(a *Agent) {
@@ -3302,7 +3327,7 @@ func (s *appServer) handleBranch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.noteUserTurn()
+	s.noteUserTurn(s.shellThreadID())
 	if !s.startAgentRun(strings.TrimSpace(body.Text)) {
 		s.agent.branchUserReady = false
 		http.Error(w, "The agent is still working.", http.StatusConflict)
@@ -3318,15 +3343,17 @@ func (s *appServer) handleBranch(w http.ResponseWriter, r *http.Request) {
 // caller clears the hold, so no queued wake starts a run between stop and fork.
 // It reports false when the run did not end within the deadline.
 func (s *appServer) stopForFork() bool {
+	shell := s.shellThreadID()
 	s.mu.Lock()
-	if !s.busy {
+	run := s.runs[shell]
+	if run == nil {
 		s.mu.Unlock()
 		return true
 	}
-	s.stopRequested = true
+	run.Stopping = true
 	s.forkHold = true
-	cancel := s.cancel
-	others := len(s.runs) > 0
+	cancel := run.Cancel
+	others := len(s.runs) > 1
 	s.mu.Unlock()
 	// A decision queued before/while stopping must not auto-approve the next run.
 	drainApproval(s.agent)
@@ -3588,7 +3615,7 @@ func (s *appServer) workspaceMentionThread() (string, error) {
 	}
 	id := list[0].ID
 	s.mu.Lock()
-	busy := s.busy
+	busy := s.shellBusyLocked()
 	s.mu.Unlock()
 	if busy {
 		s.mu.Lock()
@@ -3612,7 +3639,7 @@ func (s *appServer) recordAgentMentions(text string, mentions []resolvedAgentMen
 	view := s.viewedThread()
 	running := s.agent.Cfg.ThreadID
 	s.mu.Lock()
-	busy := s.busy
+	busy := s.shellBusyLocked()
 	s.mu.Unlock()
 	ws := s.agent.Cfg.WorkspaceID
 	for _, m := range mentions {
@@ -3690,26 +3717,20 @@ func (s *appServer) handleThreadDeliver(w http.ResponseWriter, r *http.Request) 
 		"peer":      name,
 		"text":      text,
 	}
-	running := s.agent.Cfg.ThreadID
-	s.mu.Lock()
-	busy := s.busy
-	s.mu.Unlock()
-	attached := threadID == running && s.agent.Journal != nil
-	if attached {
-		raw, err := json.Marshal(item)
-		if err != nil {
+	raw, err := json.Marshal(item)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// A running chat stores the message without loading it into that run.
+	if journal := s.runJournal(threadID); journal != nil && s.threadBusy(threadID) {
+		if err := journal.AppendItemFileOnly(raw); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if busy {
-			if err := s.agent.Journal.AppendItemFileOnly(raw); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			// The running turn never loads this item, so the pump after that
-			// run wakes the thread for it.
-			s.queuePendingPeer(name, text)
-		} else if err := s.agent.add(item); err != nil {
+		s.queuePendingPeer(threadID, name, text)
+	} else if threadID == s.agent.Cfg.ThreadID && s.agent.Journal != nil {
+		if err := s.agent.add(item); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -3723,12 +3744,10 @@ func (s *appServer) handleThreadDeliver(w http.ResponseWriter, r *http.Request) 
 		"text":      text,
 		"thread_id": threadID,
 	})
-	if attached {
-		// A peer message wakes the attached thread when it is idle. The item is
-		// stored already, so a wake that does not start stays silent for the
-		// sender: no 5xx and no retry loop.
-		s.wakeAttachedThreadForPeer(name, text, wsID, threadID)
-	}
+	// A peer message wakes the chat it names, whether or not any client shows
+	// it (REQ-AG-39). The item is stored already, so a wake that cannot start
+	// stays silent for the sender: no 5xx and no retry loop.
+	s.wakePeerForChat(name, text, wsID, threadID)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 }
@@ -3745,7 +3764,7 @@ func (s *appServer) acceptAgentText(text, from, kind, view string) (queued bool,
 	if err := agentSpendLimitError(s.agent); err != nil {
 		return false, err
 	}
-	s.noteUserTurn()
+	s.noteUserTurn(view)
 	inst := ""
 	if s.agent != nil {
 		inst = strings.TrimSpace(s.agent.Cfg.AgentInstanceID)
@@ -3760,7 +3779,7 @@ func (s *appServer) acceptAgentText(text, from, kind, view string) (queued bool,
 		}
 		run := s.agent.Cfg.ThreadID
 		s.mu.Lock()
-		busy := s.busy
+		busy := s.shellBusyLocked()
 		s.mu.Unlock()
 		if view != "" && view != run {
 			if s.threadBusy(view) {
@@ -3814,21 +3833,26 @@ func (s *appServer) startAgentRun(text string) bool {
 // wakeAttachedThreadForPeer starts a run for a peer message that was just
 // appended to the attached thread, in the [From ...] form parsePeerUserText
 // reads.
-func (s *appServer) wakeAttachedThreadForPeer(name, text, ws, threadID string) bool {
-	return s.wakeAttachedThread(formatPeerUserText(name, text), ws, threadID)
+// wakePeerForChat starts one run for a peer message in the chat it names.
+// Whether a client shows that chat does not matter (REQ-AG-39).
+func (s *appServer) wakePeerForChat(name, text, ws, threadID string) bool {
+	return s.wakePeerRun(formatPeerUserText(name, text), ws, threadID)
 }
 
-// queuePendingPeer remembers a peer message that reached the attached thread
-// during a run. The journal keeps it for the transcript, but no run has seen
-// it yet.
-func (s *appServer) queuePendingPeer(name, text string) {
+// queuePendingPeer remembers, per chat, a peer message that reached a running
+// chat. The journal keeps it for the transcript, but no run has seen it yet.
+func (s *appServer) queuePendingPeer(threadID, name, text string) {
+	threadID = strings.TrimSpace(threadID)
 	name = strings.TrimSpace(name)
 	text = strings.TrimSpace(text)
-	if name == "" || text == "" {
+	if threadID == "" || name == "" || text == "" {
 		return
 	}
 	s.mu.Lock()
-	s.peerPending = append(s.peerPending, pendingPeer{Name: name, Text: text})
+	if s.peerPending == nil {
+		s.peerPending = map[string][]pendingPeer{}
+	}
+	s.peerPending[threadID] = append(s.peerPending[threadID], pendingPeer{Name: name, Text: text})
 	s.savePendingLocked()
 	s.mu.Unlock()
 }
@@ -3842,76 +3866,107 @@ func peerWakeText(peers []pendingPeer) string {
 	return strings.Join(lines, "\n")
 }
 
-// pumpPeerWakes starts one run for peer messages that arrived while the
-// attached thread was busy. Its text carries every message in the [From ...]
-// form, so one run handles them all and none waits for the human. Like a
-// delivery-time wake it stays bounded: one wake per run and per human turn
-// (peerWoken), and a live realtime call keeps its own delivery.
+// pumpPeerWakes starts one run for peer messages that arrived while their chat
+// was busy. One chat per pump keeps a fan-out bounded; each chat keeps its own
+// brake.
 func (s *appServer) pumpPeerWakes() bool {
-	if s.agent == nil || s.agent.Journal == nil || s.realtimeCallOpen() {
+	if s.agent == nil || s.realtimeCallOpen() {
+		// A live call owns delivery while it lasts; the stored messages wait
+		// for it to end. The call slot is one for the process.
 		return false
 	}
-	threadID := strings.TrimSpace(s.agent.Cfg.ThreadID)
-	if threadID == "" || s.threadBusy(threadID) {
-		return false
-	}
+	ws := s.agent.Cfg.WorkspaceID
 	s.mu.Lock()
-	peers := s.peerPending
-	s.peerPending = nil
-	s.savePendingLocked()
-	s.mu.Unlock()
-	if len(peers) == 0 {
-		return false
+	ids := make([]string, 0, len(s.peerPending))
+	for id, list := range s.peerPending {
+		if len(list) > 0 {
+			ids = append(ids, id)
+		}
 	}
-	if s.wakeAttachedThread(peerWakeText(peers), s.agent.Cfg.WorkspaceID, threadID) {
-		return true
-	}
-	// The thread is busy again or a peer chain waits for the human: keep the
-	// messages for the next idle moment after a human turn.
-	s.mu.Lock()
-	s.peerPending = append(peers, s.peerPending...)
-	s.savePendingLocked()
 	s.mu.Unlock()
+	sort.Strings(ids)
+	for _, id := range ids {
+		s.mu.Lock()
+		peers := s.peerPending[id]
+		delete(s.peerPending, id)
+		s.savePendingLocked()
+		s.mu.Unlock()
+		if len(peers) == 0 {
+			continue
+		}
+		if s.wakePeerRun(peerWakeText(peers), ws, id) {
+			return true
+		}
+		// The chat is busy again or its peer chain waits for the human: keep
+		// the messages for the next idle moment after a human turn there.
+		s.mu.Lock()
+		s.peerPending[id] = append(peers, s.peerPending[id]...)
+		s.savePendingLocked()
+		s.mu.Unlock()
+	}
 	return false
 }
 
-// wakeAttachedThread starts one run for a peer wake text. The text carries the
-// peer name in the form parsePeerUserText reads, so the run shows it as a peer
-// message and not as user text. A busy agent keeps the message for the run in
-// flight, and one peer message wakes the thread at most once until the human
-// writes (noteUserTurn), which bounds a chain of agents answering each other to
-// one step. It reports whether a run started.
-func (s *appServer) wakeAttachedThread(text, ws, threadID string) bool {
+// wakePeerRun starts one run for peer wake text in the named chat. The text
+// carries the peer name in the form parsePeerUserText reads, so the run shows
+// it as a peer message and not as user text. A chat that is already running
+// keeps the message for its next run, and one peer message wakes a chat at
+// most once until a human writes there (noteUserTurn). The brake is per chat:
+// two chats do not consume each other's.
+func (s *appServer) wakePeerRun(text, ws, threadID string) bool {
 	s.mu.Lock()
-	if s.busy || s.peerWoken || s.agent == nil {
+	if s.agent == nil || s.peerWoken[threadID] {
 		s.mu.Unlock()
 		return false
 	}
-	s.peerWoken = true
+	if s.runs[threadID] != nil {
+		s.mu.Unlock()
+		return false
+	}
+	shell := s.agent.Cfg.ThreadID
+	if s.peerWoken == nil {
+		s.peerWoken = map[string]bool{}
+	}
+	s.peerWoken[threadID] = true
 	s.savePendingLocked()
 	wake := s.startPeerRun
 	s.mu.Unlock()
 	if wake == nil {
-		wake = s.startAgentRunWake
+		if threadID == shell {
+			wake = s.startAgentRunWake
+		} else {
+			wake = func(text, ws, id string, item AgentQueueItem) bool {
+				return s.startForkedRunWake(id, text, ws, item) == nil
+			}
+		}
 	}
 	if wake(text, ws, threadID, AgentQueueItem{}) {
 		return true
 	}
 	// Nothing started (a race with another run or a closed realtime call). Allow
-	// the next peer message to wake the thread again instead of swallowing it.
+	// the next peer message to wake the chat again instead of swallowing it.
 	s.mu.Lock()
-	s.peerWoken = false
+	delete(s.peerWoken, threadID)
 	s.savePendingLocked()
 	s.mu.Unlock()
 	fmt.Fprintf(os.Stderr, "keimling: peer message for thread %s stored, no run started\n", threadID)
 	return false
 }
 
-// noteUserTurn ends a peer chain: once the human writes, a peer message may
-// wake the attached thread again.
-func (s *appServer) noteUserTurn() {
+// noteUserTurn ends a peer chain in one chat: once the human writes there, a
+// peer message may wake that chat again.
+func (s *appServer) noteUserTurn(threadID string) {
+	if s == nil {
+		return
+	}
+	threadID = strings.TrimSpace(threadID)
 	s.mu.Lock()
-	s.peerWoken = false
+	if threadID == "" && s.agent != nil {
+		threadID = strings.TrimSpace(s.agent.Cfg.ThreadID)
+	}
+	if threadID != "" {
+		delete(s.peerWoken, threadID)
+	}
 	s.savePendingLocked()
 	s.mu.Unlock()
 }
@@ -3940,15 +3995,13 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 		// The live call belongs to another chat. This thread still gets its run.
 	}
 	s.mu.Lock()
-	if s.busy || s.agent == nil {
+	if s.agent == nil || s.runs[s.agent.Cfg.ThreadID] != nil {
 		s.mu.Unlock()
 		return false
 	}
-	s.busy = true
-	s.stopRequested = false
 	ctx, cancel := context.WithCancel(context.Background())
-	s.cancel = cancel
 	agent := s.agent
+	s.runs[agent.Cfg.ThreadID] = &Run{Chat: agent.Cfg.ThreadID, Workspace: ws, Shell: true, Cancel: cancel, Started: time.Now()}
 	markThreadRun(s.runMarkerPlace(ws, threadID, agent))
 	control := newTaskControl(cancel)
 	agent.Control = control
@@ -3967,9 +4020,7 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 		defer func() {
 			clearThreadRun(s.runMarkerPlace(ws, threadID, agent))
 			s.mu.Lock()
-			s.busy = false
-			s.cancel = nil
-			s.stopRequested = false
+			delete(s.runs, threadID)
 			if s.agent != nil {
 				s.agent.Control = nil
 			}
@@ -3993,19 +4044,47 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 	return true
 }
 
-// liveThread is a model run that owns one thread while the shell agent owns another.
-type liveThread struct {
-	agent    *Agent
-	cancel   context.CancelFunc
-	approval map[string]any
+// Run is one live model run in one chat. The chat is the key: a run belongs to
+// a journal, never to a client's view. The shell chat is a run like any other.
+type Run struct {
+	Chat      string
+	Workspace string
+	Shell     bool
+	Agent     *Agent
+	Cancel    context.CancelFunc
+	Approval  map[string]any
+	Started   time.Time
+	Stopping  bool
+}
+
+// runJournal is the journal a chat is writing right now, whether a forked run
+// or the shell agent holds it.
+func (s *appServer) runJournal(id string) *Journal {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if run := s.runs[id]; run != nil && run.Agent != nil {
+		return run.Agent.Journal
+	}
+	if s.agent != nil && s.agent.Cfg.ThreadID == id {
+		return s.agent.Journal
+	}
+	return nil
+}
+
+// shellBusyLocked reports whether the shell chat holds a run. Callers hold s.mu.
+func (s *appServer) shellBusyLocked() bool {
+	return s.agent != nil && s.runs[s.agent.Cfg.ThreadID] != nil
+}
+
+func (s *appServer) shellBusy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shellBusyLocked()
 }
 
 func (s *appServer) threadBusy(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.busy && s.agent != nil && s.agent.Cfg.ThreadID == id {
-		return true
-	}
 	_, ok := s.runs[id]
 	return ok
 }
@@ -4015,24 +4094,17 @@ func (s *appServer) threadBusy(id string) bool {
 func (s *appServer) threadIDsRunning() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := []string{}
-	if s.agent != nil && s.busy {
-		out = append(out, s.agent.Cfg.ThreadID)
-	}
+	out := make([]string, 0, len(s.runs))
 	for id := range s.runs {
-		if len(out) == 0 || out[0] != id {
-			out = append(out, id)
-		}
+		out = append(out, id)
 	}
+	sort.Strings(out)
 	return out
 }
 
 func (s *appServer) otherBusy(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.busy && s.agent != nil && s.agent.Cfg.ThreadID != "" && s.agent.Cfg.ThreadID != id {
-		return true
-	}
 	for tid := range s.runs {
 		if tid != id {
 			return true
@@ -4044,8 +4116,8 @@ func (s *appServer) otherBusy(id string) bool {
 func (s *appServer) pendingApproval(id string) map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if run := s.runs[id]; run != nil && run.approval != nil {
-		return run.approval
+	if run := s.runs[id]; run != nil && run.Approval != nil {
+		return run.Approval
 	}
 	return nil
 }
@@ -4053,10 +4125,11 @@ func (s *appServer) pendingApproval(id string) map[string]any {
 func (s *appServer) steerThread(id, text string) (bool, error) {
 	s.mu.Lock()
 	var agent *Agent
-	if s.busy && s.agent != nil && s.agent.Cfg.ThreadID == id {
+	if run := s.runs[id]; run != nil {
+		agent = run.Agent
+	}
+	if agent == nil && s.agent != nil && s.agent.Cfg.ThreadID == id {
 		agent = s.agent
-	} else if run := s.runs[id]; run != nil {
-		agent = run.agent
 	}
 	s.mu.Unlock()
 	if agent == nil || agent.Control == nil {
@@ -4117,7 +4190,7 @@ func (s *appServer) startForkedRunWake(threadID, text, ws string, item AgentQueu
 		}
 		return fmt.Errorf("thread is already running")
 	}
-	s.runs[threadID] = &liveThread{agent: b, cancel: cancel}
+	s.runs[threadID] = &Run{Chat: threadID, Workspace: ws, Agent: b, Cancel: cancel, Started: time.Now()}
 	s.mu.Unlock()
 	markThreadRun(s.runMarkerPlace(ws, threadID, b))
 	s.hub.Broadcast("message", map[string]any{"role": "user", "text": text, "thread_id": threadID})
@@ -4188,12 +4261,16 @@ func (s *appServer) emitFork(a *Agent, kind, text string) {
 			payload["thread_id"] = id
 			s.mu.Lock()
 			if run := s.runs[id]; run != nil {
-				run.approval = payload
+				run.Approval = payload
 			}
 			s.mu.Unlock()
 			s.noteApproval(id, payload)
 			s.hub.Broadcast("approval", payload)
 		}
+		return
+	}
+	if kind == "line" {
+		s.hub.Broadcast("line", map[string]string{"text": text, "thread_id": id})
 		return
 	}
 	if s.agent != nil && s.agent.Emit != nil {
@@ -4259,7 +4336,7 @@ func (s *appServer) pumpAgentWakes() {
 		return
 	}
 	s.mu.Lock()
-	busy := s.busy
+	busy := s.shellBusyLocked()
 	s.mu.Unlock()
 	if busy {
 		return
@@ -4363,13 +4440,9 @@ func (s *appServer) drainThreadQueueFor(ws, threadID string, now time.Time) bool
 		return false
 	}
 	shellThread := s.agent.Cfg.ThreadID
-	shellBusy := s.busy && shellThread == threadID
 	callOn := s.realtimeOn
 	callThread := s.realtimeThread
 	s.mu.Unlock()
-	if shellBusy {
-		return false
-	}
 	item, ok, err := dequeueThreadMessage(ws, threadID)
 	if err != nil || !ok {
 		return false
@@ -4385,7 +4458,7 @@ func (s *appServer) drainThreadQueueFor(ws, threadID string, now time.Time) bool
 		s.finishThreadWake(ws, threadID, item)
 		return true
 	}
-	if shellThread == threadID && !s.isBusy() {
+	if shellThread == threadID {
 		if s.startAgentRunWake(text, ws, threadID, item) {
 			return true
 		}
@@ -4511,7 +4584,10 @@ func (s *appServer) handleApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	target, threadID := s.approvalTarget(strings.TrimSpace(body.ThreadID))
 	s.mu.Lock()
-	stopping := s.stopRequested
+	stopping := false
+	if run := s.runs[threadID]; run != nil {
+		stopping = run.Stopping
+	}
 	s.mu.Unlock()
 	if stopping {
 		http.Error(w, "no pending approval", http.StatusConflict)
@@ -4567,8 +4643,8 @@ func (s *appServer) approvalTarget(threadID string) (*Agent, string) {
 	if threadID != "" {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if run := s.runs[threadID]; run != nil && run.agent != nil && run.agent.ApprovalCh != nil {
-			return run.agent, threadID
+		if run := s.runs[threadID]; run != nil && run.Agent != nil && run.Agent.ApprovalCh != nil {
+			return run.Agent, threadID
 		}
 		if s.agent != nil && s.agent.Cfg.ThreadID == threadID {
 			return s.agent, threadID
@@ -4578,8 +4654,8 @@ func (s *appServer) approvalTarget(threadID string) (*Agent, string) {
 	if view := s.viewedThread(); view != "" {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if run := s.runs[view]; run != nil && run.agent != nil && run.agent.ApprovalCh != nil {
-			return run.agent, view
+		if run := s.runs[view]; run != nil && run.Agent != nil && run.Agent.ApprovalCh != nil {
+			return run.Agent, view
 		}
 	}
 	id := ""
@@ -4635,7 +4711,7 @@ func (s *appServer) clearApproval(threadID string) {
 	}
 	delete(s.approvals, threadID)
 	if run := s.runs[threadID]; run != nil {
-		run.approval = nil
+		run.Approval = nil
 	}
 	s.savePendingLocked()
 }
@@ -4661,11 +4737,12 @@ func (s *appServer) savePendingLocked() {
 	if path == "" {
 		return
 	}
-	st := workerPending{Peers: s.peerPending, PeerWoken: s.peerWoken}
-	if len(s.approvals) > 0 {
-		st.Approvals = s.approvals
+	st := workerPending{
+		Approvals:         s.approvals,
+		PeerPending:       s.peerPending,
+		PeerWokenByThread: s.peerWoken,
 	}
-	if len(st.Approvals) == 0 && len(st.Peers) == 0 && !st.PeerWoken {
+	if len(st.Approvals) == 0 && len(st.PeerPending) == 0 && len(st.PeerWokenByThread) == 0 {
 		_ = os.Remove(path)
 		return
 	}
@@ -4700,10 +4777,36 @@ func (s *appServer) restorePending() bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(st.Peers) > 0 {
-		s.peerPending = st.Peers
+	if s.peerPending == nil {
+		s.peerPending = map[string][]pendingPeer{}
 	}
-	s.peerWoken = st.PeerWoken
+	if s.peerWoken == nil {
+		s.peerWoken = map[string]bool{}
+	}
+	for id, list := range st.PeerPending {
+		if len(list) > 0 {
+			s.peerPending[id] = list
+		}
+	}
+	for id, on := range st.PeerWokenByThread {
+		if on {
+			s.peerWoken[id] = true
+		}
+	}
+	// A file written before the brake was per chat restores into the chat the
+	// shell agent holds.
+	shell := ""
+	if s.agent != nil {
+		shell = strings.TrimSpace(s.agent.Cfg.ThreadID)
+	}
+	if shell != "" {
+		if len(st.Peers) > 0 {
+			s.peerPending[shell] = append(st.Peers, s.peerPending[shell]...)
+		}
+		if st.PeerWoken {
+			s.peerWoken[shell] = true
+		}
+	}
 	if len(st.Approvals) == 0 {
 		return false
 	}
@@ -4806,7 +4909,15 @@ func (s *appServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	ch := s.hub.Subscribe(64)
+	// A client may name the chats it shows; an empty set keeps the old
+	// behaviour (everything) for clients that still filter on their own.
+	filter := map[string]struct{}{}
+	for _, id := range r.URL.Query()["thread"] {
+		if id = strings.TrimSpace(id); id != "" {
+			filter[id] = struct{}{}
+		}
+	}
+	ch := s.hub.Subscribe(filter, 64)
 	defer s.hub.Unsubscribe(ch)
 
 	fmt.Fprintf(w, "event: ready\ndata: {\"ok\":true,\"started_at\":%q}\n\n", s.startedAt.Format(time.RFC3339Nano))
@@ -4835,14 +4946,12 @@ func (s *appServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 func (s *appServer) isBusy() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.busy
+	return len(s.runs) > 0
 }
 
-// anyBusy is true while any thread runs, the shell thread or a forked one.
+// anyBusy is true while any chat runs.
 func (s *appServer) anyBusy() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.busy || len(s.runs) > 0
+	return s.isBusy()
 }
 
 func (s *appServer) requireSecret(next http.Handler) http.Handler {

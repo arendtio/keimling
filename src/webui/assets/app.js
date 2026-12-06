@@ -7970,7 +7970,7 @@
   function loadSession() {
     sessionEpoch += 1;
     var epoch = sessionEpoch;
-    return fetch(apiURL("/api/session?limit=600"), { headers: headers() }).then(function (r) {
+    return fetch(apiURL("/api/session?limit=600&thread=" + encodeURIComponent(currentThreadID || "")), { headers: headers() }).then(function (r) {
       return r.json().then(function (j) {
         if (epoch !== sessionEpoch) return;
         if (!r.ok) throw new Error((j && j.message) || ("HTTP " + r.status));
@@ -8619,7 +8619,7 @@
   }
   function refreshSideContext(opts) {
     if (!connected) return Promise.resolve();
-    return fetch(apiURL("/api/context"), { headers: headers() })
+    return fetch(apiURL("/api/context?thread=" + encodeURIComponent(currentThreadID || "")), { headers: headers() })
       .then(function (r) {
         return r.json().then(function (j) {
           if (!r.ok) throw new Error((j && j.error) || r.status);
@@ -11407,7 +11407,7 @@
 
   function loadNowWatches() {
     if (!connected) return Promise.resolve();
-    return fetch(apiURL("/api/watches"), { headers: headers() })
+    return fetch(apiURL("/api/watches?thread=" + encodeURIComponent(currentThreadID || "")), { headers: headers() })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j && j.error) || r.status); return j; }); })
       .then(function (j) { renderNowWatches((j && j.watches) || []); })
       .catch(function () { renderNowWatches([]); });
@@ -12826,7 +12826,7 @@
     setState(agentState);
     renderThreadListFromCache();
     appendLive("\n[stop] Stopping…\n");
-    fetch(apiURL("/api/stop"), { method: "POST", headers: headers() })
+    fetch(apiURL("/api/stop?thread=" + encodeURIComponent(currentThreadID || "")), { method: "POST", headers: headers() })
       .then(function (r) {
         return r.text().then(function (t) {
           var j = {};
@@ -13488,7 +13488,7 @@
     if (callDC && callDC.readyState === "open") callDC.send(JSON.stringify({ type: "response.cancel" }));
     stopCallPlayback();
     if (callTransport === "ws" && callLive) primeCallSpeaker();
-    fetch(apiURL("/api/stop"), { method: "POST", headers: headers() }).catch(function () {});
+    fetch(apiURL("/api/stop?thread=" + encodeURIComponent(currentThreadID || "")), { method: "POST", headers: headers() }).catch(function () {});
   }
 
   function toggleCallMute() {

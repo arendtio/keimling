@@ -122,17 +122,18 @@ func TestPendingApprovalSurvivesRestart(t *testing.T) {
 
 func TestPendingPeerMessagesSurviveRestart(t *testing.T) {
 	inst := restartWaker(t)
+	const chat = "main"
 	first := &appServer{agent: &Agent{Cfg: Config{AgentInstanceID: inst.ID}}}
-	first.queuePendingPeer("Bea", "are you done?")
+	first.queuePendingPeer(chat, "Bea", "are you done?")
 	first.mu.Lock()
-	first.peerWoken = true
+	first.peerWoken = map[string]bool{chat: true}
 	first.savePendingLocked()
 	first.mu.Unlock()
 
 	second := &appServer{agent: &Agent{Cfg: Config{AgentInstanceID: inst.ID}}}
 	second.restorePending()
 	second.mu.Lock()
-	peers, woken := second.peerPending, second.peerWoken
+	peers, woken := second.peerPending[chat], second.peerWoken[chat]
 	second.mu.Unlock()
 	if len(peers) != 1 || peers[0].Name != "Bea" || peers[0].Text != "are you done?" {
 		t.Fatalf("peers: %+v", peers)
