@@ -103,7 +103,7 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 				if s == "" {
 					continue
 				}
-				if strings.HasPrefix(s, "[AUTOPILOT") || strings.HasPrefix(s, "Continue the current plan") || s == interruptedRunText {
+				if strings.HasPrefix(s, "[AUTOPILOT") || strings.HasPrefix(s, "[RECALL") || strings.HasPrefix(s, "Continue the current plan") || s == interruptedRunText {
 					out = append(out, sessionMessage{Role: "system", Text: s, Collapsed: true, Event: ev})
 					continue
 				}
