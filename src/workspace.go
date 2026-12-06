@@ -162,6 +162,19 @@ func readWorkspaceMeta(id string) (WorkspaceMeta, error) {
 	return m, nil
 }
 
+// readOpenWorkspaceMeta reads a workspace that is in the menu. A hidden one is
+// not usable until its folder is opened again.
+func readOpenWorkspaceMeta(id string) (WorkspaceMeta, error) {
+	m, err := readWorkspaceMeta(id)
+	if err != nil {
+		return m, err
+	}
+	if m.Hidden {
+		return WorkspaceMeta{}, fmt.Errorf("unknown workspace")
+	}
+	return m, nil
+}
+
 // setWorkspaceInstructions stores the user's text for every thread in the
 // workspace. An empty text removes it.
 func setWorkspaceInstructions(id, text string) (WorkspaceMeta, error) {

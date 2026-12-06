@@ -820,7 +820,7 @@ func (h *Host) handleWorkspaceSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimSpace(body.ID)
-	if _, err := readWorkspaceMeta(id); err != nil {
+	if _, err := readOpenWorkspaceMeta(id); err != nil {
 		http.Error(w, "unknown workspace", http.StatusNotFound)
 		return
 	}

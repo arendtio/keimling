@@ -317,7 +317,7 @@ func createAgentInstance(recipe AgentRecipe, workspaceID, name string) (AgentIns
 	if workspaceID == "" {
 		return AgentInstanceMeta{}, fmt.Errorf("workspace_id required")
 	}
-	if _, err := readWorkspaceMeta(workspaceID); err != nil {
+	if _, err := readOpenWorkspaceMeta(workspaceID); err != nil {
 		return AgentInstanceMeta{}, fmt.Errorf("workspace: %w", err)
 	}
 	name = strings.TrimSpace(name)
@@ -539,7 +539,7 @@ func setAgentInstanceWorkspace(id, workspaceID string) error {
 	if !agentInstanceAllowsWorkspace(m, workspaceID) {
 		return fmt.Errorf("workspace %q not allowed for this agent", workspaceID)
 	}
-	if _, err := readWorkspaceMeta(workspaceID); err != nil {
+	if _, err := readOpenWorkspaceMeta(workspaceID); err != nil {
 		return err
 	}
 	m.CurrentWorkspace = workspaceID

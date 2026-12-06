@@ -47,6 +47,9 @@ func (a *Agent) chatExtraTools() []map[string]any {
 	extra := append(a.mcpToolDefs(), a.credentialToolDefs()...)
 	extra = append(extra, traceToolDefs()...)
 	extra = append(extra, a.agentExtraTools()...)
+	if strings.TrimSpace(a.Cfg.AgentInstanceID) == "" {
+		extra = append(extra, workspaceToolDefs()...)
+	}
 	if !a.Cfg.SkillsOff {
 		extra = append(extra, skillMarketToolDefs()...)
 	}
@@ -104,7 +107,7 @@ func (a *Agent) changeWorkspace(argsJSON string) string {
 	if !agentInstanceAllowsWorkspace(self, id) {
 		return "change_workspace error: workspace not in ACL"
 	}
-	meta, err := readWorkspaceMeta(id)
+	meta, err := readOpenWorkspaceMeta(id)
 	if err != nil {
 		return "change_workspace error: " + err.Error()
 	}
