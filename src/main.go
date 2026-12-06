@@ -230,6 +230,16 @@ func normalizeBaseURL(raw string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 func main() {
+	// Command verbs address a running server (ls, send, stop, wait, approvals,
+	// approve, attach). Without one, the flag-driven modes below are unchanged.
+	// shortcut: a verb needs --connect; it does not start a local supervisor yet.
+	if handled, err := runVerb(os.Args[1:], os.Stdout, os.Stderr); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	configPath := flag.String("config", "", "JSON configuration path (default ~/.config/keimling/config.json, or %AppData%\\keimling\\config.json on Windows)")
 	baseURL := flag.String("base-url", "", "Responses API base URL, e.g. http://localhost:8080/v1")
 	keyFile := flag.String("api-key-file", "", "Model provider API key file (optional for custom providers)")

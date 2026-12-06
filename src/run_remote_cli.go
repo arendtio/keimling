@@ -10,6 +10,12 @@ import (
 )
 
 func runRemoteCLI(connectURL, secret string) error {
+	return runRemoteCLIThread(connectURL, secret, "")
+}
+
+// runRemoteCLIThread attaches the REPL to one chat. An empty id keeps the
+// server's default, which is how --connect behaves without a verb.
+func runRemoteCLIThread(connectURL, secret, threadID string) error {
 	c, err := newRemoteClient(connectURL, secret)
 	if err != nil {
 		return err
@@ -20,11 +26,15 @@ func runRemoteCLI(connectURL, secret string) error {
 	if _, err := c.Health(ctx); err != nil {
 		return err
 	}
-	lines, model, mode, busy, err := c.Session(ctx)
+	lines, model, mode, busy, err := c.SessionFor(ctx, threadID)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("keimling remote | %s | mode=%s | %s\n", model, mode, c.base)
+	if threadID != "" {
+		fmt.Printf("keimling remote | %s | mode=%s | chat=%s | %s\n", model, mode, threadID, c.base)
+	} else {
+		fmt.Printf("keimling remote | %s | mode=%s | %s\n", model, mode, c.base)
+	}
 	for _, line := range lines {
 		fmt.Println(line)
 	}
@@ -72,13 +82,13 @@ func runRemoteCLI(connectURL, secret string) error {
 			allow := lower == "y" || lower == "yes" || lower == "j" || lower == "ja" || lower == "/approve"
 			deny := lower == "n" || lower == "no" || lower == "/deny"
 			if allow || deny {
-				if err := c.Approve(ctx, allow); err != nil {
+				if err := c.ApproveFor(ctx, threadID, allow); err != nil {
 					fmt.Println("approve:", err)
 				}
 				continue
 			}
 		}
-		if err := c.Message(ctx, line); err != nil {
+		if err := c.MessageTo(ctx, threadID, line); err != nil {
 			fmt.Println("send:", err)
 		}
 	}

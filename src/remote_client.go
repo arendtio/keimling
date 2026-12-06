@@ -64,7 +64,17 @@ func (c *remoteClient) Health(ctx context.Context) (map[string]any, error) {
 }
 
 func (c *remoteClient) Session(ctx context.Context) (lines []string, model, mode string, busy bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/session", nil)
+	return c.SessionFor(ctx, "")
+}
+
+// SessionFor reads the snapshot of one chat; an empty id keeps the server's
+// default.
+func (c *remoteClient) SessionFor(ctx context.Context, threadID string) (lines []string, model, mode string, busy bool, err error) {
+	path := c.base + "/api/session"
+	if id := strings.TrimSpace(threadID); id != "" {
+		path += "?thread=" + url.QueryEscape(id)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, "", "", false, err
 	}
@@ -93,7 +103,17 @@ func (c *remoteClient) Session(ctx context.Context) (lines []string, model, mode
 }
 
 func (c *remoteClient) Message(ctx context.Context, text string) error {
-	b, _ := json.Marshal(map[string]string{"text": text})
+	return c.MessageTo(ctx, "", text)
+}
+
+// MessageTo sends text into one chat, so a second process can address a chat it
+// does not show.
+func (c *remoteClient) MessageTo(ctx context.Context, threadID, text string) error {
+	body := map[string]string{"text": text}
+	if id := strings.TrimSpace(threadID); id != "" {
+		body["thread_id"] = id
+	}
+	b, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/api/message", bytes.NewReader(b))
 	if err != nil {
 		return err
@@ -107,15 +127,24 @@ func (c *remoteClient) Message(ctx context.Context, text string) error {
 		return err
 	}
 	defer res.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	resp, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode != http.StatusAccepted && res.StatusCode != http.StatusOK {
-		return fmt.Errorf("message: %s: %s", res.Status, truncate(string(body), 200))
+		return fmt.Errorf("message: %s: %s", res.Status, truncate(string(resp), 200))
 	}
 	return nil
 }
 
 func (c *remoteClient) Approve(ctx context.Context, allow bool) error {
-	b, _ := json.Marshal(map[string]bool{"allow": allow})
+	return c.ApproveFor(ctx, "", allow)
+}
+
+// ApproveFor answers a question in one chat.
+func (c *remoteClient) ApproveFor(ctx context.Context, threadID string, allow bool) error {
+	body := map[string]any{"allow": allow}
+	if id := strings.TrimSpace(threadID); id != "" {
+		body["thread_id"] = id
+	}
+	b, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/api/approve", bytes.NewReader(b))
 	if err != nil {
 		return err
@@ -129,9 +158,9 @@ func (c *remoteClient) Approve(ctx context.Context, allow bool) error {
 		return err
 	}
 	defer res.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	resp, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("approve: %s: %s", res.Status, truncate(string(body), 200))
+		return fmt.Errorf("approve: %s: %s", res.Status, truncate(string(resp), 200))
 	}
 	return nil
 }
