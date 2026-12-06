@@ -367,6 +367,14 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 	if threadID == "" || instance {
 		threadID = runningID
 	}
+	// A client can name a chat of the workspace it came from, or one that was
+	// deleted. Answer with this agent's own chat instead of a phantom id: the
+	// next message would be rejected as an unknown thread.
+	if !instance && threadID != runningID && strings.TrimSpace(s.agent.Cfg.WorkspaceID) != "" {
+		if st, err := os.Stat(threadDir(s.agent.Cfg.WorkspaceID, threadID)); err != nil || !st.IsDir() {
+			threadID = runningID
+		}
+	}
 	path := s.agent.Cfg.SessionPath
 	if !instance && strings.TrimSpace(s.agent.Cfg.WorkspaceID) != "" {
 		path = threadSessionPath(s.agent.Cfg.WorkspaceID, threadID)

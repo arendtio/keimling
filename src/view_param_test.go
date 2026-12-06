@@ -93,6 +93,28 @@ func TestWatchesFollowRequestedThread(t *testing.T) {
 	}
 }
 
+// A chat id belongs to one workspace. A client that names a chat this
+// workspace does not have (say, one left over from the workspace it came from)
+// must get its own chat back, not an id it could never send to.
+func TestSessionIgnoresForeignThread(t *testing.T) {
+	srv, a, _, _, _ := viewFixture(t)
+	foreign, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := createThread(foreign.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body, raw := getJSON(t, srv, "/api/session?thread="+other.ID)
+	if code != http.StatusOK {
+		t.Fatalf("session: %d %s", code, raw)
+	}
+	if body["thread_id"] != a.Cfg.ThreadID {
+		t.Fatalf("thread_id = %v, want the agent's own chat %s (%s)", body["thread_id"], a.Cfg.ThreadID, raw)
+	}
+}
+
 // Stop must hit the chat the caller names while another chat runs.
 func TestStopTargetsRequestedThread(t *testing.T) {
 	srv, _, _, _, otherID := viewFixture(t)
