@@ -156,7 +156,7 @@ func (s *appServer) shownChatTarget() chatTarget {
 	if s == nil || s.agent == nil {
 		return chatTarget{}
 	}
-	viewID := s.viewedThread()
+	viewID := s.shellThreadID()
 	runningID := s.agent.Cfg.ThreadID
 	background := viewID != "" && viewID != runningID && strings.TrimSpace(s.agent.Cfg.AgentInstanceID) == ""
 	if background {

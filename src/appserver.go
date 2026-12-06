@@ -39,8 +39,7 @@ type appServer struct {
 	// event stream, so a replaced backend turns into a page reload.
 	startedAt time.Time
 
-	mu         sync.Mutex
-	viewThread string // workspace thread shown while a run keeps another journal
+	mu sync.Mutex
 	// runs holds every live run, keyed by chat. The shell chat is one of them;
 	// there is no separate "busy" flag that only the shell run could set.
 	runs                  map[string]*Run
@@ -507,25 +506,13 @@ func (s *appServer) handleLowContext(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	id := s.viewedThread()
+	id := s.shellThreadID()
 	if err := s.agent.setLowContext(id, body.Enabled); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "enabled": body.Enabled, "thread_id": id})
-}
-
-func (s *appServer) viewedThread() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if strings.TrimSpace(s.viewThread) != "" {
-		return s.viewThread
-	}
-	if s.agent != nil {
-		return s.agent.Cfg.ThreadID
-	}
-	return ""
 }
 
 // requestThread is the chat a request names. A client that names it wins over
@@ -539,7 +526,7 @@ func (s *appServer) requestThread(r *http.Request) string {
 			}
 		}
 	}
-	return s.viewedThread()
+	return s.shellThreadID()
 }
 
 func (s *appServer) drainThreadQueue() {
@@ -547,10 +534,7 @@ func (s *appServer) drainThreadQueue() {
 		return
 	}
 	s.mu.Lock()
-	view := s.viewThread
-	if view == "" {
-		view = s.agent.Cfg.ThreadID
-	}
+	view := s.agent.Cfg.ThreadID
 	if s.runs[view] != nil {
 		s.mu.Unlock()
 		return
@@ -833,9 +817,6 @@ func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			s.mu.Lock()
-			s.viewThread = th.ID
-			s.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": th.ID})
 			return
@@ -848,9 +829,6 @@ func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		s.mu.Lock()
-		s.viewThread = ""
-		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":        true,
@@ -937,9 +915,6 @@ func (s *appServer) handleThreadSwitch(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unknown thread", http.StatusBadRequest)
 			return
 		}
-		s.mu.Lock()
-		s.viewThread = id
-		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": id})
 		return
@@ -949,24 +924,15 @@ func (s *appServer) handleThreadSwitch(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unknown thread", http.StatusBadRequest)
 			return
 		}
-		s.mu.Lock()
-		s.viewThread = id
-		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": id})
 		return
 	}
 	if busy {
-		s.mu.Lock()
-		s.viewThread = ""
-		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": s.agent.Cfg.ThreadID})
 		return
 	}
-	s.mu.Lock()
-	s.viewThread = id
-	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": id})
 	s.drainThreadQueue()
@@ -995,7 +961,6 @@ func (s *appServer) handleThreadDelete(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(body.ID)
 	s.mu.Lock()
 	busy := s.shellBusyLocked()
-	view := s.viewThread
 	s.mu.Unlock()
 	if (busy && id == s.agent.Cfg.ThreadID) || s.threadBusy(id) {
 		http.Error(w, "agent busy", http.StatusConflict)
@@ -1004,11 +969,6 @@ func (s *appServer) handleThreadDelete(w http.ResponseWriter, r *http.Request) {
 	if err := s.agent.DeleteThread(id); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
-	}
-	if id == view {
-		s.mu.Lock()
-		s.viewThread = ""
-		s.mu.Unlock()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -1071,7 +1031,7 @@ func (s *appServer) composerThreadID() string {
 	if strings.TrimSpace(s.agent.Cfg.AgentInstanceID) != "" {
 		return s.agent.Cfg.ThreadID
 	}
-	id := s.viewedThread()
+	id := s.shellThreadID()
 	if !isWorkspaceThreadID(id) {
 		return s.agent.Cfg.ThreadID
 	}
@@ -1083,7 +1043,7 @@ func (s *appServer) handleThreadModel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no thread", http.StatusServiceUnavailable)
 		return
 	}
-	threadID := s.composerThreadID()
+	threadID := s.requestThread(r)
 	switch r.Method {
 	case http.MethodGet:
 		s.writeThreadModel(w, threadID)
@@ -1185,7 +1145,7 @@ func (s *appServer) handleWatchUpdate(w http.ResponseWriter, r *http.Request) {
 
 // viewedWatchPlace is where the chat on screen keeps its watches.
 func (s *appServer) viewedWatchPlace() (watchPlace, bool) {
-	return s.watchPlaceFor(s.viewedThread())
+	return s.watchPlaceFor(s.shellThreadID())
 }
 
 // watchPlaceFor names the watch file of one chat.
@@ -1206,7 +1166,7 @@ func (s *appServer) watchPlaceFor(threadID string) (watchPlace, bool) {
 // viewedWatches reads the watch file of the chat on screen, not the one a run
 // may be writing.
 func (s *appServer) viewedWatches() []AgentWatch {
-	return s.watchesFor(s.viewedThread())
+	return s.watchesFor(s.shellThreadID())
 }
 
 // watchesFor reads the watch file of one chat, not the one a run may be
@@ -1228,7 +1188,7 @@ func (s *appServer) viewedContextBudget() ContextBudget {
 	if s == nil || s.agent == nil {
 		return budgetNumbers(0, 0)
 	}
-	viewID := s.viewedThread()
+	viewID := s.shellThreadID()
 	runningID := s.agent.Cfg.ThreadID
 	background := viewID != "" && viewID != runningID && strings.TrimSpace(s.agent.Cfg.AgentInstanceID) == ""
 	if !background {
@@ -2314,9 +2274,6 @@ func (s *appServer) handleNewChat(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		s.mu.Lock()
-		s.viewThread = th.ID
-		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": th.ID})
 		return
@@ -3501,7 +3458,7 @@ func (s *appServer) handleMessage(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			if err := s.recordAgentMentions(bodyText, mentions); err != nil {
+			if err := s.recordAgentMentions(bodyText, mentions, body.ThreadID); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
@@ -3618,7 +3575,7 @@ func (s *appServer) workspaceMentionThread() (string, error) {
 	if s.agent == nil || strings.TrimSpace(s.agent.Cfg.AgentInstanceID) != "" {
 		return "", fmt.Errorf("no workspace thread")
 	}
-	view := s.viewedThread()
+	view := s.shellThreadID()
 	if isWorkspaceThreadID(view) {
 		return view, nil
 	}
@@ -3630,17 +3587,17 @@ func (s *appServer) workspaceMentionThread() (string, error) {
 		return "", fmt.Errorf("no workspace thread")
 	}
 	id := list[0].ID
-	s.mu.Lock()
-	s.viewThread = id
-	s.mu.Unlock()
 	return id, nil
 }
 
-func (s *appServer) recordAgentMentions(text string, mentions []resolvedAgentMention) error {
+func (s *appServer) recordAgentMentions(text string, mentions []resolvedAgentMention, view string) error {
 	if s.agent == nil {
 		return fmt.Errorf("no agent")
 	}
-	view := s.viewedThread()
+	view = strings.TrimSpace(view)
+	if view == "" {
+		view = s.shellThreadID()
+	}
 	ws := s.agent.Cfg.WorkspaceID
 	busy := s.threadBusy(view)
 	for _, m := range mentions {
@@ -3767,7 +3724,7 @@ func (s *appServer) acceptAgentText(text, from, kind, view string) (queued bool,
 	if inst == "" && s.agent != nil && strings.TrimSpace(s.agent.Cfg.WorkspaceID) != "" {
 		view = strings.TrimSpace(view)
 		if view == "" {
-			view = s.viewedThread()
+			view = s.shellThreadID()
 		}
 		run := s.agent.Cfg.ThreadID
 		if view != "" && view != run {
@@ -4664,7 +4621,7 @@ func (s *appServer) approvalTarget(threadID string) (*Agent, string) {
 		}
 		return nil, threadID
 	}
-	if view := s.viewedThread(); view != "" {
+	if view := s.shellThreadID(); view != "" {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if run := s.runs[view]; run != nil && run.Agent != nil && run.Agent.ApprovalCh != nil {

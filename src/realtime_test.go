@@ -85,7 +85,7 @@ func TestRealtimeCallInAnotherThreadIgnoresTheRunningChat(t *testing.T) {
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
 	srv.testSetRunLocked(nil)
-	srv.viewThread = other.ID
+	srv.realtimeThread = other.ID
 	srv.mu.Unlock()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/realtime/session", nil)

@@ -362,10 +362,9 @@ func TestModelChoiceStaysOnViewedThread(t *testing.T) {
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
 	srv.testSetRunLocked(nil)
-	srv.viewThread = other.ID
 	srv.mu.Unlock()
 
-	req := httptest.NewRequest(http.MethodPut, "/api/threads/model", strings.NewReader(`{"provider_id":"p1","model_id":"m1"}`))
+	req := httptest.NewRequest(http.MethodPut, "/api/threads/model?thread="+other.ID, strings.NewReader(`{"provider_id":"p1","model_id":"m1"}`))
 	req.Header.Set("Authorization", "Bearer tok")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -380,7 +379,7 @@ func TestModelChoiceStaysOnViewedThread(t *testing.T) {
 	if err != nil || viewMeta.ModelID != "m1" || viewMeta.ModelProviderID != "p1" {
 		t.Fatalf("viewed thread: %+v %v", viewMeta, err)
 	}
-	req = httptest.NewRequest(http.MethodGet, "/api/session", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/session?thread="+other.ID, nil)
 	req.Header.Set("Authorization", "Bearer tok")
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -440,10 +439,9 @@ func TestContextViewFollowsTheOpenThread(t *testing.T) {
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
 	srv.testSetRunLocked(nil)
-	srv.viewThread = other.ID
 	srv.mu.Unlock()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/context", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/context?thread="+other.ID, nil)
 	req.Header.Set("Authorization", "Bearer tok")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)

@@ -638,10 +638,9 @@ func TestBusyWorkspaceStartsTheViewedThread(t *testing.T) {
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 	srv.mu.Lock()
 	srv.testSetRunLocked(nil)
-	srv.viewThread = other.ID
 	srv.mu.Unlock()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/message", strings.NewReader(`{"text":"hold this"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/message", strings.NewReader(`{"text":"hold this","thread_id":"`+other.ID+`"}`))
 	req.Header.Set("Authorization", "Bearer tok")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -671,7 +670,7 @@ func TestBusyWorkspaceStartsTheViewedThread(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/api/session", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/session?thread="+other.ID, nil)
 	req.Header.Set("Authorization", "Bearer tok")
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -796,18 +795,12 @@ func TestMentionOnAgentPlaceholderUsesWorkspaceThread(t *testing.T) {
 		Journal: j,
 	}
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
-	req := httptest.NewRequest(http.MethodPost, "/api/message", strings.NewReader(`{"text":"@Entertainer 4 hello from the thread"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/message", strings.NewReader(`{"text":"@Entertainer 4 hello from the thread","thread_id":"`+th.ID+`"}`))
 	req.Header.Set("Authorization", "Bearer tok")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"thread_id":"`+th.ID+`"`) {
 		t.Fatalf("deliver: %d %s", rec.Code, rec.Body.String())
-	}
-	srv.mu.Lock()
-	view := srv.viewThread
-	srv.mu.Unlock()
-	if view != th.ID {
-		t.Fatalf("view = %q, want %s", view, th.ID)
 	}
 	if a.Cfg.ThreadID != "main" {
 		t.Fatalf("shell agent moved to %s", a.Cfg.ThreadID)

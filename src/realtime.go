@@ -499,7 +499,7 @@ func (s *appServer) realtimeTargetLocked() string {
 	if s.agent == nil || strings.TrimSpace(s.agent.Cfg.WorkspaceID) == "" {
 		return ""
 	}
-	if t := strings.TrimSpace(s.viewThread); t != "" {
+	if t := strings.TrimSpace(s.realtimeThread); t != "" {
 		return t
 	}
 	return strings.TrimSpace(s.agent.Cfg.ThreadID)
