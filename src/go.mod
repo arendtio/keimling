@@ -1,6 +1,6 @@
 module keimling
 
-go 1.26.0
+go 1.27.0
 
 require github.com/samcharles93/webview_go v0.14.0
 

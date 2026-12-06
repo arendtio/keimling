@@ -36,7 +36,7 @@ The agent reads and edits files in the workspace and can run the shell. Skills, 
 
 ## Try it
 
-Download a [release](https://github.com/arendtio/keimling/releases) for your OS, or build it. Building needs Go 1.26 or newer. The window uses the system web view: WebKitGTK 4.1 on Linux, WKWebView on macOS, WebView2 on Windows.
+Download a [release](https://github.com/arendtio/keimling/releases) for your OS, or build it. Building needs Go 1.27 or newer. The window uses the system web view: WebKitGTK 4.1 on Linux, WKWebView on macOS, WebView2 on Windows.
 
 ```sh
 make

@@ -17,7 +17,7 @@
 ARG BASE_IMAGE=keimling-base:latest
 
 # ---- build keimling binary only ----
-FROM golang:1.26-trixie AS build
+FROM golang:1.27.4-trixie AS build
 
 WORKDIR /src
 COPY src/go.mod src/go.sum ./
