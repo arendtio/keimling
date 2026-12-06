@@ -363,15 +363,21 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 	s.agent.applyDefinitionApproval()
 	runningID := s.agent.Cfg.ThreadID
 	viewID := s.requestThread(r)
-	background := viewID != "" && viewID != runningID && strings.TrimSpace(s.agent.Cfg.AgentInstanceID) == ""
+	instance := strings.TrimSpace(s.agent.Cfg.AgentInstanceID) != ""
+	threadID := viewID
+	if threadID == "" || instance {
+		threadID = runningID
+	}
 	path := s.agent.Cfg.SessionPath
-	uiHistory := s.agent.History
+	if !instance && strings.TrimSpace(s.agent.Cfg.WorkspaceID) != "" {
+		path = threadSessionPath(s.agent.Cfg.WorkspaceID, threadID)
+	}
+	var uiHistory []json.RawMessage
 	var branchLines []int
-	threadID := runningID
-	if background {
-		path = threadSessionPath(s.agent.Cfg.WorkspaceID, viewID)
-		uiHistory = nil
-		threadID = viewID
+	// The agent's own chat (an instance, or a CLI agent without a workspace)
+	// keeps its history in memory; a workspace chat is read from its journal.
+	if path == s.agent.Cfg.SessionPath && len(s.agent.History) > 0 {
+		uiHistory = s.agent.History
 	}
 	// The reader just opened this thread: warm its prompt cache in the
 	// background, so the next message does not wait for the prefill.
@@ -401,8 +407,8 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 		msgs = msgs[len(msgs)-msgLimit:]
 	}
 	annotateBranchMessages(path, msgs, branchLines)
-	if background {
-		if queued, err := peekThreadMessages(s.agent.Cfg.WorkspaceID, viewID); err == nil {
+	if !instance {
+		if queued, err := peekThreadMessages(s.agent.Cfg.WorkspaceID, threadID); err == nil {
 			for _, q := range queued {
 				msgs = append(msgs, sessionMessage{Role: "user", Text: q.Text})
 			}
@@ -410,8 +416,8 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 	chat := s.agent.callChatTarget()
 	next := s.agent.effectiveChatTarget()
-	if background {
-		chat = s.agent.effectiveChatTargetFor(viewID)
+	if !instance && threadID != runningID {
+		chat = s.agent.effectiveChatTargetFor(threadID)
 		next = chat
 	}
 	label := chat.Label
@@ -1436,8 +1442,14 @@ func (s *appServer) handleCompact(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "agent busy", http.StatusConflict)
 		return
 	}
+	agent, ownsJournal, err := s.runAgentFor(shell)
+	if err != nil {
+		s.mu.Unlock()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s.runs[shell] = &Run{Chat: shell, Shell: true, Cancel: cancel, Started: time.Now()}
+	s.runs[shell] = &Run{Chat: shell, Shell: true, Agent: agent, Cancel: cancel, Started: time.Now()}
 	s.mu.Unlock()
 
 	s.hub.Broadcast("status", map[string]string{"state": "compacting", "thread_id": s.agent.Cfg.ThreadID})
@@ -1446,9 +1458,12 @@ func (s *appServer) handleCompact(w http.ResponseWriter, r *http.Request) {
 			s.mu.Lock()
 			delete(s.runs, shell)
 			s.mu.Unlock()
+			if ownsJournal && agent.Journal != nil {
+				_ = agent.Journal.Close()
+			}
 			s.hub.Broadcast("status", map[string]string{"state": "idle", "thread_id": s.agent.Cfg.ThreadID})
 		}()
-		if err := s.agent.compactContext(ctx, "hard", body.Guidance); err != nil && ctx.Err() == nil {
+		if err := agent.compactContext(ctx, "hard", body.Guidance); err != nil && ctx.Err() == nil {
 			s.hub.Broadcast("compaction", map[string]any{
 				"phase":   "error",
 				"message": err.Error(),
@@ -3239,7 +3254,10 @@ func (s *appServer) handleStop(w http.ResponseWriter, r *http.Request) {
 			_ = setAgentWakesHeld(id, true)
 		}
 		// A decision queued before/while stopping must not auto-approve the next run.
-		drainApproval(s.agent)
+		drainApproval(run.Agent)
+		if run.Agent != s.agent {
+			drainApproval(s.agent)
+		}
 		cancel()
 		if !others {
 			killTrackedCommands()
@@ -3248,7 +3266,10 @@ func (s *appServer) handleStop(w http.ResponseWriter, r *http.Request) {
 			s.agent.Compaction.cancel()
 		}
 		// Catch a decision that slipped in between the drain and cancel.
-		drainApproval(s.agent)
+		drainApproval(run.Agent)
+		if run.Agent != s.agent {
+			drainApproval(s.agent)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "stopped": true})
 		return
@@ -3323,7 +3344,15 @@ func (s *appServer) handleBranch(w http.ResponseWriter, r *http.Request) {
 		}
 		defer s.clearForkHold()
 	}
-	if err := s.agent.prepareFork(body.Line, body.Text); err != nil {
+	forkAgent, ownsJournal, err := s.runAgentFor(s.shellThreadID())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if ownsJournal && forkAgent.Journal != nil {
+		defer func() { _ = forkAgent.Journal.Close() }()
+	}
+	if err := forkAgent.prepareFork(body.Line, body.Text); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -3637,11 +3666,8 @@ func (s *appServer) recordAgentMentions(text string, mentions []resolvedAgentMen
 		return fmt.Errorf("no agent")
 	}
 	view := s.viewedThread()
-	running := s.agent.Cfg.ThreadID
-	s.mu.Lock()
-	busy := s.shellBusyLocked()
-	s.mu.Unlock()
 	ws := s.agent.Cfg.WorkspaceID
+	busy := s.threadBusy(view)
 	for _, m := range mentions {
 		meta, err := readAgentInstanceMeta(m.ID)
 		if err != nil {
@@ -3655,16 +3681,12 @@ func (s *appServer) recordAgentMentions(text string, mentions []resolvedAgentMen
 			name = m.ID
 		}
 		item := peerSentItem(name, text)
-		if view == running && s.agent.Journal != nil {
-			raw, err := json.Marshal(item)
-			if err != nil {
-				return err
-			}
-			if busy {
-				if err := s.agent.Journal.AppendItemFileOnly(raw); err != nil {
-					return err
-				}
-			} else if err := s.agent.add(item); err != nil {
+		raw, err := json.Marshal(item)
+		if err != nil {
+			return err
+		}
+		if journal := s.runJournal(view); journal != nil && busy {
+			if err := journal.AppendItemFileOnly(raw); err != nil {
 				return err
 			}
 			continue
@@ -3729,11 +3751,6 @@ func (s *appServer) handleThreadDeliver(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		s.queuePendingPeer(threadID, name, text)
-	} else if threadID == s.agent.Cfg.ThreadID && s.agent.Journal != nil {
-		if err := s.agent.add(item); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
 	} else if err := appendSessionItem(threadSessionPath(wsID, threadID), item); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -3999,9 +4016,12 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 		s.mu.Unlock()
 		return false
 	}
+	agent, ownsJournal, err := s.runAgentFor(threadID)
+	if err != nil {
+		return false
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	agent := s.agent
-	s.runs[agent.Cfg.ThreadID] = &Run{Chat: agent.Cfg.ThreadID, Workspace: ws, Shell: true, Cancel: cancel, Started: time.Now()}
+	s.runs[threadID] = &Run{Chat: threadID, Workspace: ws, Shell: true, Agent: agent, Cancel: cancel, Started: time.Now()}
 	markThreadRun(s.runMarkerPlace(ws, threadID, agent))
 	control := newTaskControl(cancel)
 	agent.Control = control
@@ -4021,10 +4041,10 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 			clearThreadRun(s.runMarkerPlace(ws, threadID, agent))
 			s.mu.Lock()
 			delete(s.runs, threadID)
-			if s.agent != nil {
-				s.agent.Control = nil
-			}
 			s.mu.Unlock()
+			if ownsJournal && agent.Journal != nil {
+				_ = agent.Journal.Close()
+			}
 			s.hub.Broadcast("status", map[string]string{"state": "idle", "thread_id": agent.Cfg.ThreadID})
 			s.settleThreadWake(ws, threadID, item, finished)
 			s.pumpAgentWakes()
@@ -4042,6 +4062,50 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 		finished = err == nil || ctx.Err() != nil
 	}()
 	return true
+}
+
+// newRunAgent builds the agent that carries one run: the shared runtime plus the
+// journal of that chat. The server's own agent stays runtime-only for a
+// workspace; an agent instance has exactly one chat and keeps its journal.
+func (s *appServer) newRunAgent(threadID string) (*Agent, error) {
+	if s.agent == nil || s.agent.Client == nil {
+		return nil, fmt.Errorf("no model client")
+	}
+	b := &Agent{
+		Cfg:         s.agent.Cfg,
+		Client:      &Client{APIKey: s.agent.Client.APIKey, BaseURL: s.agent.Client.BaseURL, HTTP: s.agent.Client.HTTP, Parallel: s.agent.Client.Parallel, Spend: s.agent.Client.Spend, SessionID: s.agent.Client.SessionID},
+		Skills:      s.agent.Skills,
+		MCP:         s.agent.MCP,
+		Credentials: s.agent.Credentials,
+		SessionCtx:  s.agent.SessionCtx,
+		Shares:      s.agent.Shares,
+		Artifacts:   s.agent.Artifacts,
+		ApprovalCh:  make(chan bool, 1),
+		dirs:        s.agent.dirTable(),
+	}
+	if err := b.attachThreadJournal(threadID); err != nil {
+		return nil, err
+	}
+	b.Emit = func(kind, text string) {
+		s.emitFork(b, kind, text)
+	}
+	return b, nil
+}
+
+// runAgentFor returns the agent that should carry a run of this chat, and
+// whether the caller owns (and must close) its journal.
+func (s *appServer) runAgentFor(threadID string) (*Agent, bool, error) {
+	if s.agent == nil {
+		return nil, false, fmt.Errorf("no agent")
+	}
+	if strings.TrimSpace(s.agent.Cfg.AgentInstanceID) != "" {
+		return s.agent, false, nil
+	}
+	b, err := s.newRunAgent(threadID)
+	if err != nil {
+		return nil, false, err
+	}
+	return b, true, nil
 }
 
 // Run is one live model run in one chat. The chat is the key: a run belongs to
@@ -4160,23 +4224,9 @@ func (s *appServer) startForkedRunWake(threadID, text, ws string, item AgentQueu
 	if callOn && callThread != "" && callThread == threadID {
 		return fmt.Errorf("thread is on a call")
 	}
-	b := &Agent{
-		Cfg:         s.agent.Cfg,
-		Client:      &Client{APIKey: s.agent.Client.APIKey, BaseURL: s.agent.Client.BaseURL, HTTP: s.agent.Client.HTTP, Parallel: s.agent.Client.Parallel, Spend: s.agent.Client.Spend, SessionID: s.agent.Client.SessionID},
-		Skills:      s.agent.Skills,
-		MCP:         s.agent.MCP,
-		Credentials: s.agent.Credentials,
-		SessionCtx:  s.agent.SessionCtx,
-		Shares:      s.agent.Shares,
-		Artifacts:   s.agent.Artifacts,
-		ApprovalCh:  make(chan bool, 1),
-		dirs:        s.agent.dirTable(),
-	}
-	if err := b.attachThreadJournal(threadID); err != nil {
+	b, err := s.newRunAgent(threadID)
+	if err != nil {
 		return err
-	}
-	b.Emit = func(kind, text string) {
-		s.emitFork(b, kind, text)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	control := newTaskControl(cancel)
