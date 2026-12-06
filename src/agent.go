@@ -270,6 +270,13 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 		if err := a.handleControls(ctx); err != nil {
 			return err
 		}
+		// A ceiling is checked before every model round, not only when a turn
+		// starts: a run that reaches it mid-way makes no further calls
+		// (REQ-AG-46).
+		if err := agentSpendLimitError(a); err != nil {
+			a.note("Stopped: " + err.Error())
+			return err
+		}
 		if step >= a.Cfg.MaxSteps {
 			if !a.Cfg.Autopilot || !a.TaskActive {
 				if a.TaskActive {
