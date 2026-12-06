@@ -361,7 +361,12 @@ func listWorkspaces() ([]WorkspaceMeta, error) {
 		if out[j].ID == workspaceGlobalID {
 			return false
 		}
-		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+		// One fixed order: a menu that reorders itself is hard to hit twice.
+		a, b := strings.ToLower(out[i].Name), strings.ToLower(out[j].Name)
+		if a != b {
+			return a < b
+		}
+		return out[i].ID < out[j].ID
 	})
 	return out, nil
 }

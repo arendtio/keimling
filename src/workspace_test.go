@@ -309,3 +309,25 @@ func TestShowWorkspaceRestoresMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The workspace menu keeps one order, so a listing cannot jump around while
+// the user works.
+func TestWorkspacesListedAlphabetically(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	for _, name := range []string{"alpha", "Zeta"} {
+		if _, err := ensureWorkspaceNamed(t.TempDir(), name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := listWorkspaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, m := range list {
+		names = append(names, m.Name)
+	}
+	if len(names) != 3 || names[0] != "Home" || names[1] != "alpha" || names[2] != "Zeta" {
+		t.Fatalf("workspace order = %v", names)
+	}
+}
