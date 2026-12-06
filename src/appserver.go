@@ -4929,11 +4929,44 @@ func (s *appServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 			filter[id] = struct{}{}
 		}
 	}
+	// since=t1:12,t2:4 names the last frame the client saw per chat.
+	since := map[string]uint64{}
+	for _, part := range strings.Split(r.URL.Query().Get("since"), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, num, ok := strings.Cut(part, ":")
+		if !ok {
+			continue
+		}
+		if n, err := strconv.ParseUint(strings.TrimSpace(num), 10, 64); err == nil {
+			since[strings.TrimSpace(id)] = n
+		}
+	}
 	ch := s.hub.Subscribe(filter, 64)
 	defer s.hub.Unsubscribe(ch)
 
 	fmt.Fprintf(w, "event: ready\ndata: {\"ok\":true,\"started_at\":%q}\n\n", s.startedAt.Format(time.RFC3339Nano))
 	flusher.Flush()
+
+	// Replay what the cursor missed before streaming new frames.
+	lastSent := map[string]uint64{}
+	if len(since) > 0 {
+		frames, stale := s.hub.Replay(filter, since)
+		for _, id := range stale {
+			fmt.Fprintf(w, "event: reload\ndata: {\"chat\":%q}\n\n", id)
+		}
+		for _, ev := range frames {
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, marshalEventData(ev.Data))
+			if id := eventThread(ev.Data); id != "" {
+				lastSent[id] = ev.Seq
+			}
+		}
+		if len(frames) > 0 || len(stale) > 0 {
+			flusher.Flush()
+		}
+	}
 
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
@@ -4948,6 +4981,14 @@ func (s *appServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case ev, ok := <-ch:
 			if !ok {
 				return
+			}
+			if ev.Seq != 0 {
+				if id := eventThread(ev.Data); id != "" {
+					if ev.Seq <= lastSent[id] {
+						continue
+					}
+					lastSent[id] = ev.Seq
+				}
 			}
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, marshalEventData(ev.Data))
 			flusher.Flush()
