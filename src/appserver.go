@@ -3740,17 +3740,15 @@ func (s *appServer) acceptAgentText(text, from, kind, view string) (queued bool,
 	if s.startAgentRun(text) {
 		return false, nil
 	}
-	// Busy: steer the in-flight run (same idea as CLI typing while working).
-	s.mu.Lock()
-	agent := s.agent
-	s.mu.Unlock()
-	if agent != nil && agent.Control != nil {
-		select {
-		case agent.Control.events <- controlEvent{kind: "steer", text: text}:
-			return true, nil
-		default:
-			return false, fmt.Errorf("steering queue is full")
-		}
+	// Busy: steer the in-flight run of that chat (same idea as CLI typing
+	// while working). The shell's own chat runs on a forked agent, so the
+	// run's agent is the one that reads steering — not the idle shell.
+	chat := strings.TrimSpace(view)
+	if chat == "" {
+		chat = s.shellThreadID()
+	}
+	if queued, err := s.steerThread(chat, text); err == nil {
+		return queued, nil
 	}
 	// Durable wake queue for agent instances (alarms / multi-agent).
 	if inst == "" {
