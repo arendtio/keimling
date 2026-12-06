@@ -89,6 +89,7 @@ func internalUserLabel(label string) bool {
 	}
 	for _, prefix := range []string{
 		"[AUTOPILOT",
+		"[RECALL",
 		"Continue the current plan",
 		"<compacted_conversation_memory>",
 		"[Watch]",
@@ -407,27 +408,28 @@ func (a *Agent) ensureChapterTitles(ctx context.Context, idx *HistoryIndex, even
 		}
 	}
 }
-func (a *Agent) searchHistory(args string) string {
-	var q struct {
-		Query string `json:"query"`
-	}
-	if e := decodeArgs(args, &q); e != nil {
-		return e.Error()
-	}
-	events, e := originalEvents(a.Cfg.SessionPath)
+
+// historyChat is one journal search_history may read.
+type historyChat struct {
+	label string
+	path  string
+}
+
+// historyHit is one ranked section with the excerpt that points into it.
+type historyHit struct {
+	score   int
+	s       HistorySection
+	excerpt string
+}
+
+// journalHits ranks the task and episode sections of one journal.
+func journalHits(sessionPath string, terms []string) []historyHit {
+	events, e := originalEvents(sessionPath)
 	if e != nil {
-		return e.Error()
+		return nil
 	}
-	idx := buildHistoryIndex(events, loadHistoryIndex(a.Cfg.SessionPath))
-	if len(idx.Sections) == 0 {
-		return "No history sections."
-	}
-	terms := strings.Fields(strings.ToLower(q.Query))
-	type hit struct {
-		score int
-		s     HistorySection
-	}
-	hits := []hit{}
+	idx := buildHistoryIndex(events, loadHistoryIndex(sessionPath))
+	hits := []historyHit{}
 	for _, s := range idx.Sections {
 		if s.Level != "task" && s.Level != "episode" {
 			continue
@@ -439,23 +441,27 @@ func (a *Agent) searchHistory(args string) string {
 				score += 3
 			}
 		}
-		// Search original events as a fallback when no summary contains the keywords.
-		if score == 0 {
-			for _, raw := range events[s.Start-1 : s.End] {
-				v := strings.ToLower(string(raw))
-				for _, t := range terms {
-					if len(t) > 2 && strings.Contains(v, t) {
-						score++
-						break
+		// The raw text is what the caller needs to see again, so always look there:
+		// count matching events and keep one excerpt as the scent for the next hop.
+		raw, excerpt := 0, ""
+		for _, e := range events[s.Start-1 : s.End] {
+			if raw >= 3 {
+				break
+			}
+			v := strings.ToLower(string(e))
+			for _, t := range terms {
+				if len(t) > 2 && strings.Contains(v, t) {
+					raw++
+					if excerpt == "" {
+						excerpt = eventExcerpt(string(e), t)
 					}
-				}
-				if score >= 3 {
 					break
 				}
 			}
 		}
+		score += raw
 		if score > 0 {
-			hits = append(hits, hit{score, s})
+			hits = append(hits, historyHit{score, s, excerpt})
 		}
 	}
 	for i := 0; i < len(hits); i++ {
@@ -465,20 +471,179 @@ func (a *Agent) searchHistory(args string) string {
 			}
 		}
 	}
-	if len(hits) == 0 {
-		return "No matching sections; try different keywords."
+	return hits
+}
+
+// workspaceHistoryChats lists every chat of one workspace, labelled the way
+// read_file addresses them.
+func workspaceHistoryChats(workspaceID string) []historyChat {
+	threads, e := listThreads(workspaceID)
+	if e != nil || len(threads) == 0 {
+		return nil
+	}
+	name := workspaceID
+	if m, e := readWorkspaceMeta(workspaceID); e == nil && strings.TrimSpace(m.Name) != "" {
+		name = m.Name
+	}
+	out := make([]historyChat, 0, len(threads))
+	for _, th := range threads {
+		title := strings.TrimSpace(th.Title)
+		if title == "" {
+			title = th.ID
+		}
+		out = append(out, historyChat{label: "chat:" + name + "/" + title, path: threadSessionPath(workspaceID, th.ID)})
+	}
+	return out
+}
+
+func (a *Agent) searchHistory(args string) string {
+	var q struct {
+		Query string `json:"query"`
+		Scope string `json:"scope"`
+	}
+	if e := decodeArgs(args, &q); e != nil {
+		return e.Error()
+	}
+	terms := strings.Fields(strings.ToLower(q.Query))
+	if len(terms) == 0 {
+		return "Empty query; give keywords or a question."
+	}
+	scope := strings.ToLower(strings.TrimSpace(q.Scope))
+	if scope == "" {
+		scope = "chat"
+	}
+	chats := []historyChat{{label: "this chat", path: a.Cfg.SessionPath}}
+	scanned, capped := 0, false
+	switch scope {
+	case "chat":
+	case "workspace":
+		chats = workspaceHistoryChats(a.Cfg.WorkspaceID)
+		if len(chats) == 0 {
+			chats = []historyChat{{label: "this chat", path: a.Cfg.SessionPath}}
+		}
+	case "global":
+		// Every workspace of this data directory, one journal after the other.
+		metas, e := listWorkspaces()
+		if e != nil {
+			return e.Error()
+		}
+		chats = nil
+		for _, m := range metas {
+			for _, c := range workspaceHistoryChats(m.ID) {
+				if scanned >= 200 {
+					capped = true
+					break
+				}
+				chats = append(chats, c)
+				scanned++
+			}
+			if capped {
+				break
+			}
+		}
+	default:
+		return "Unknown scope; use chat, workspace, or global."
+	}
+	type ranked struct {
+		historyHit
+		chat string
+	}
+	all := []ranked{}
+	for _, c := range chats {
+		if c.path == "" {
+			continue
+		}
+		for _, h := range journalHits(c.path, terms) {
+			all = append(all, ranked{h, c.label})
+		}
+	}
+	for i := 0; i < len(all); i++ {
+		for j := i + 1; j < len(all); j++ {
+			if all[j].score > all[i].score {
+				all[i], all[j] = all[j], all[i]
+			}
+		}
 	}
 	var out strings.Builder
-	for i, h := range hits {
+	if scope != "chat" {
+		fmt.Fprintf(&out, "scope=%s; %d chats searched\n", scope, len(chats))
+		if capped {
+			out.WriteString("(stopped after 200 chats; narrow the scope for the rest)\n")
+		}
+	}
+	if len(all) == 0 {
+		out.WriteString("No matching sections; try different keywords or a wider scope.")
+		return out.String()
+	}
+	lastChat := ""
+	for i, h := range all {
 		if i >= 10 {
+			out.WriteString("(more hits; narrow the query)\n")
 			break
 		}
-		fmt.Fprintf(&out, "%s (%s; events %d-%d; %s): %s\n", h.s.ID, h.s.Level, h.s.Start, h.s.End, h.s.Status, h.s.Title)
+		if h.chat != lastChat {
+			fmt.Fprintf(&out, "%s:\n", h.chat)
+			lastChat = h.chat
+		}
+		fmt.Fprintf(&out, "  %s (%s; events %d-%d; %s): %s\n", h.s.ID, h.s.Level, h.s.Start, h.s.End, h.s.Status, h.s.Title)
 		if h.s.Summary != "" {
-			fmt.Fprintf(&out, "  %s\n", trimLabel(h.s.Summary))
+			fmt.Fprintf(&out, "    %s\n", trimLabel(h.s.Summary))
+		}
+		if h.excerpt != "" {
+			fmt.Fprintf(&out, "    > %s\n", h.excerpt)
 		}
 	}
 	return out.String()
+}
+
+// recallHints adds one pointer line per matching chat of this workspace. It
+// spends no model call and injects no content: the agent still decides to search.
+// A note is an internal user label, so it opens no chapter and is no resumable task.
+func (a *Agent) recallHints(task string) {
+	if a == nil || strings.TrimSpace(a.Cfg.WorkspaceID) == "" {
+		return
+	}
+	terms := []string{}
+	for _, t := range strings.Fields(strings.ToLower(task)) {
+		if len(t) > 3 {
+			terms = append(terms, t)
+		}
+		if len(terms) >= 8 {
+			break
+		}
+	}
+	if len(terms) == 0 {
+		return
+	}
+	labels := []string{}
+	for _, c := range workspaceHistoryChats(a.Cfg.WorkspaceID) {
+		if c.path == a.Cfg.SessionPath {
+			continue
+		}
+		if len(journalHits(c.path, terms)) > 0 {
+			labels = append(labels, c.label)
+		}
+		if len(labels) >= 3 {
+			break
+		}
+	}
+	if len(labels) == 0 {
+		return
+	}
+	_ = a.add(map[string]any{"role": "user", "content": "[RECALL — harness note, not a user request] Earlier chats in this workspace that mention the task: " + strings.Join(labels, ", ") + ". Use search_history with scope=workspace to read what they hold, or ignore this note."})
+}
+
+// eventExcerpt is one readable line around the first term match, as the
+// pointer the caller follows with read_history.
+func eventExcerpt(raw, term string) string {
+	s := strings.Join(strings.Fields(raw), " ")
+	if i := strings.Index(strings.ToLower(s), term); i > 60 {
+		s = s[i-40:]
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return strings.TrimSpace(s)
 }
 func (a *Agent) readHistory(args string) string {
 	var q struct {

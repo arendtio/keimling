@@ -263,10 +263,16 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 	}
 	a.beginRunChat()
 	defer a.endRunChat()
+	// A pointer to earlier chats of this workspace, at turn start and once more
+	// after twelve model rounds. No content, no model call: the agent decides.
+	a.recallHints(message)
 	pilotCycles := 0
 	lastPilotReport := ""
 	repeatedReports := 0
 	for step := 0; ; step++ {
+		if step == 12 {
+			a.recallHints(message)
+		}
 		if err := a.handleControls(ctx); err != nil {
 			return err
 		}

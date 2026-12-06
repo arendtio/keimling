@@ -44,6 +44,11 @@ func TestV38HistoryIndexAndRetrieval(t *testing.T) {
 	if !strings.Contains(results, "task-1") {
 		t.Fatalf("search failed: %s", results)
 	}
+	// A hit carries one verbatim excerpt, so the caller sees the scent and can
+	// follow it with read_history instead of trusting a summary.
+	if !strings.Contains(results, "  > ") || !strings.Contains(results, "duplicate stdin reader") {
+		t.Fatalf("no raw excerpt: %s", results)
+	}
 	old := a.readHistory(`{"section_id":"task-1","start_event":0,"count":20}`)
 	if !strings.Contains(old, "duplicate stdin reader") {
 		t.Fatalf("read failed: %s", old)

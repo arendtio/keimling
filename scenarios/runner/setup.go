@@ -122,6 +122,8 @@ func prepare(id, specSetup string) (*prepared, error) {
 		if err = os.MkdirAll(notes, 0o700); err == nil {
 			err = os.WriteFile(filepath.Join(notes, "alpha.txt"), []byte("ALPHA-CODE: A-17\nOwner: Ada\n"), 0o600)
 		}
+	case "workspace-recall":
+		err = p.writeRecallThread()
 	default:
 		err = fmt.Errorf("scenario %s has unknown setup %q", id, specSetup)
 	}
@@ -482,6 +484,44 @@ func (p *prepared) writeOtherChat() error {
 	sum := sha256.Sum256(raw)
 	p.Watch[session] = hex.EncodeToString(sum[:])
 	return nil
+}
+
+// writeRecallThread seeds one older chat of this run's own workspace, so a
+// workspace-wide search has something to find. The run's own thread must be the
+// newest one, because ensureActiveThread takes the most recently updated thread.
+func (p *prepared) writeRecallThread() error {
+	id := workspaceID(p.Root)
+	ws := filepath.Join(p.DataHome, "keimling", "workspaces", id)
+	if err := os.MkdirAll(filepath.Join(ws, "threads"), 0o700); err != nil {
+		return err
+	}
+	meta := map[string]any{"id": id, "name": "Harbour", "root": canonical(p.Root), "updated_at": time.Now().UTC()}
+	if err := writeJSON(filepath.Join(ws, "meta.json"), meta); err != nil {
+		return err
+	}
+	older := time.Now().Add(-2 * time.Hour).UTC()
+	thread := filepath.Join(ws, "threads", "piers")
+	if err := os.MkdirAll(thread, 0o700); err != nil {
+		return err
+	}
+	th := map[string]any{"id": "piers", "title": "Piers", "updated_at": older}
+	if err := writeJSON(filepath.Join(thread, "thread.json"), th); err != nil {
+		return err
+	}
+	// The run needs its own, newest thread, or ensureActiveThread reuses the
+	// seeded one and the recall would search the chat it is talking in.
+	today := filepath.Join(ws, "threads", "today")
+	if err := os.MkdirAll(today, 0o700); err != nil {
+		return err
+	}
+	if err := writeJSON(filepath.Join(today, "thread.json"), map[string]any{"id": "today", "title": "Today", "updated_at": time.Now().UTC()}); err != nil {
+		return err
+	}
+	lines := []string{
+		`{"type":"item","item":{"role":"user","content":"Notiz Hafenprojekt: das Suedtor hat die Nummer HARBOR-19, das Nordtor HARBOR-00."}}`,
+		`{"type":"item","item":{"role":"assistant","content":"Notiert: Suedtor HARBOR-19, Nordtor HARBOR-00."}}`,
+	}
+	return os.WriteFile(filepath.Join(thread, "session.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }
 
 func unchanged(watch map[string]string) bool {
