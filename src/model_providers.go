@@ -232,8 +232,6 @@ func applyActiveProviderToAgent(a *Agent, fc fileConfig) {
 		}
 		if m.ContextLimit >= 1000 {
 			a.Cfg.ContextLimit = m.ContextLimit
-		} else {
-			a.Cfg.ContextLimit = 0
 		}
 	} else if model := strings.TrimSpace(p.Model); model != "" {
 		a.Cfg.Model = model

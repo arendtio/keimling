@@ -224,11 +224,12 @@ func (a *Agent) settingsChatTarget() chatTarget {
 		return chatTarget{}
 	}
 	fallback := chatTarget{
-		Model:     a.Cfg.Model,
-		Label:     a.Cfg.Model,
-		Reasoning: a.Cfg.Reasoning,
-		BaseURL:   a.Cfg.BaseURL,
-		APIKey:    a.Cfg.Key,
+		Model:        a.Cfg.Model,
+		Label:        a.Cfg.Model,
+		Reasoning:    a.Cfg.Reasoning,
+		ContextLimit: a.Cfg.ContextLimit,
+		BaseURL:      a.Cfg.BaseURL,
+		APIKey:       a.Cfg.Key,
 	}
 	if a == nil {
 		return fallback
@@ -246,9 +247,11 @@ func (a *Agent) settingsChatTarget() chatTarget {
 }
 
 func chatTargetFrom(p *modelProvider, m *providerModel, globalLimit int, globalReasoning string) chatTarget {
-	_ = globalLimit
+	// A model without a listed window keeps the configured one: a chat with a
+	// long history must still show how full its context is.
 	t := chatTarget{
-		Reasoning: globalReasoning,
+		Reasoning:    globalReasoning,
+		ContextLimit: globalLimit,
 	}
 	if p == nil {
 		return t
