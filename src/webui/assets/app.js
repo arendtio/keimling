@@ -7158,10 +7158,29 @@
         }
       });
     }
-    messages.push({ role: role, text: text, name: payload.name || "", collapsed: !!payload.collapsed });
+    if (role === "user") {
+      if (!showSentUserMessage({ role: "user", text: text, name: payload.name || "", collapsed: !!payload.collapsed })) return;
+    } else {
+      messages.push({ role: role, text: text, name: payload.name || "", collapsed: !!payload.collapsed });
+    }
     paintTranscript();
     if (role === "user") scrollTranscriptToEnd();
     noteGrowthMessage(payload);
+  }
+
+  // A message the user just sent is shown here at once, and a run that starts in
+  // another chat also broadcasts it for the other windows. Keep one row.
+  function showSentUserMessage(row) {
+    var t = String((row && row.text) || "").trim();
+    if (!t) return false;
+    if (lastUserEchoText === t && Date.now() - lastUserEchoAt < 5000) {
+      lastUserEchoText = "";
+      return false;
+    }
+    lastUserEchoText = t;
+    lastUserEchoAt = Date.now();
+    messages.push(row);
+    return true;
   }
 
   function pendingToolCard(name) {
@@ -12765,10 +12784,9 @@
           pendingFiles = [];
         }
         renderAttachRow();
-        messages.push({ role: "user", text: text, files: files.map(function (f) { return f.name; }) });
-        lastUserEchoText = String(text || "").trim();
-        lastUserEchoAt = Date.now();
-        noteGrowthMessage({ role: "user" });
+        if (showSentUserMessage({ role: "user", text: text, files: files.map(function (f) { return f.name; }) })) {
+          noteGrowthMessage({ role: "user" });
+        }
         if (j && j.queued) {
           messages.push({
             role: "system",
