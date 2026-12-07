@@ -53,6 +53,11 @@ func everyToolDefinition() []map[string]any {
 	extra = append(extra, (&Agent{}).credentialToolDefs()...)
 	extra = append(extra, escalationToolDefs()...)
 	extra = append(extra, skillMarketToolDefs()...)
+	extra = append(extra, screenToolDefs()...)
+	extra = append(extra, cameraToolDefs()...)
+	extra = append(extra, workspaceToolDefs()...)
+	extra = append(extra, traceToolDefs()...)
+	extra = append(extra, dataLangTools()...)
 	extra = append(extra, findToolsDef())
 	return definitions(true, false, extra)
 }
