@@ -14,7 +14,7 @@ func workspaceToolDefs() []map[string]any {
 			"root":         str("Absolute path of an existing folder"),
 			"name":         str("Name shown in the menu; empty keeps the folder name"),
 			"instructions": str("Text for every thread in this workspace; empty leaves it unchanged"),
-		}, "root"),
+		}, "root", "name", "instructions"),
 		toolDef("remove_workspace", "Take a workspace out of Keimling: it leaves the menu, its agents and watches stop, and every file on disk stays. Opening the folder again restores it.", map[string]any{
 			"id": str("Workspace id"),
 		}, "id"),
