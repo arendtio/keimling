@@ -6945,8 +6945,16 @@
       renderThreadContents(replacement);
       var fragment = document.createDocumentFragment();
       while (replacement.firstChild) fragment.appendChild(replacement.firstChild);
+      // The swap itself drops the page to the top and its scroll event clears
+      // transcriptStick, so a follower has to be remembered before it.
+      var follow = followWanted();
       thread.replaceChildren(fragment);
       delete thread.dataset.rebuild;
+      if (follow) scrollTranscriptToEnd(function () {
+        var el = document.scrollingElement || document.documentElement;
+        // Undo only the reset the swap caused, never a reader who moved.
+        return el.scrollTop <= 0 || transcriptStick;
+      });
       return;
     }
     renderThreadContents(thread);
