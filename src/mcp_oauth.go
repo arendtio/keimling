@@ -98,6 +98,7 @@ type mcpAuthServer struct {
 	RegistrationEndpoint  string   `json:"registration_endpoint"`
 	CodeChallengeMethods  []string `json:"code_challenge_methods_supported"`
 	CIMDSupported         bool     `json:"client_id_metadata_document_supported"`
+	ScopesSupported       []string `json:"scopes_supported"`
 }
 
 type mcpResourceMeta struct {
@@ -256,11 +257,21 @@ func mcpProbeResource(ctx context.Context, client *http.Client, resourceURL stri
 // mcpSignInScope is the scope list for this sign-in attempt.
 // A scope saved from an earlier sign-in is not used.
 // The 401 challenge wins over scopes_supported, which can still name scopes the server no longer accepts.
-func mcpSignInScope(res mcpResourceMeta) string {
-	if s := strings.TrimSpace(res.ChallengeScope); s != "" {
-		return s
+func mcpSignInScope(res mcpResourceMeta, as mcpAuthServer) string {
+	scope := strings.TrimSpace(res.ChallengeScope)
+	if scope == "" {
+		scope = strings.Join(res.Scopes, " ")
 	}
-	return strings.Join(res.Scopes, " ")
+	// Without offline_access most providers issue no refresh token, so the
+	// sign-in would have to be repeated as soon as the access token expires.
+	// Only asked for when the server lists it: an unknown scope is rejected.
+	if !containsString(as.ScopesSupported, "offline_access") || containsString(strings.Fields(scope), "offline_access") {
+		return scope
+	}
+	if scope == "" {
+		return "offline_access"
+	}
+	return scope + " offline_access"
 }
 
 func resourceMetadataURL(wwwAuth, resourceURL string) string {
@@ -505,8 +516,13 @@ func applyTokenSet(oauth *MCPOAuth, set mcpTokenSet, now time.Time) {
 	if set.RefreshToken != "" {
 		oauth.RefreshToken = set.RefreshToken
 	}
+	// No lifetime in the answer means unknown: use the token until a call is
+	// rejected instead of keeping an expiry that is already past and would make
+	// every call refresh again.
 	if set.ExpiresIn > 0 {
 		oauth.ExpiresAt = now.Add(time.Duration(set.ExpiresIn) * time.Second)
+	} else {
+		oauth.ExpiresAt = time.Time{}
 	}
 }
 
@@ -615,7 +631,7 @@ func startMCPSignIn(ctx context.Context, client *http.Client, name, resourceURL,
 		return "", err
 	}
 	state := base64.RawURLEncoding.EncodeToString(stateBuf)
-	scope := mcpSignInScope(res)
+	scope := mcpSignInScope(res, as)
 	resource := res.Resource
 	if resource == "" {
 		resource = resourceURL
