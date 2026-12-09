@@ -411,3 +411,105 @@ func TestRejectedRefreshTokenAsksForSignInOnce(t *testing.T) {
 		t.Fatalf("status %+v", st)
 	}
 }
+
+// A provider that only issues a refresh token for offline_access must be asked
+// for it. Without it the access token expires and the browser sign-in has to be
+// repeated the same day.
+func TestSignInRequestsOfflineAccessWhenAdvertised(t *testing.T) {
+	var asURL, resourceURL string
+	as := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/oauth-authorization-server" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(mcpAuthServer{
+			AuthorizationEndpoint: asURL + "/auth",
+			TokenEndpoint:         asURL + "/token",
+			CodeChallengeMethods:  []string{"S256"},
+			ScopesSupported:       []string{"mcp:read", "offline_access"},
+		})
+	}))
+	defer as.Close()
+	asURL = as.URL
+	resource := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/oauth-protected-resource" {
+			_ = json.NewEncoder(w).Encode(mcpResourceMeta{
+				Resource:             resourceURL + "/mcp",
+				AuthorizationServers: []string{as.URL},
+				Scopes:               []string{"mcp:read"},
+			})
+			return
+		}
+		w.Header().Set("WWW-Authenticate", `Bearer realm="mcp", scope="mcp:read", resource_metadata="`+resourceURL+`/.well-known/oauth-protected-resource"`)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	defer resource.Close()
+	resourceURL = resource.URL
+	authURL, err := startMCPSignIn(context.Background(), resource.Client(), "demo", resource.URL+"/mcp", "http://127.0.0.1:7420", "", &MCPOAuth{ClientID: "already"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := u.Query().Get("scope")
+	if !strings.Contains(scope, "offline_access") || !strings.Contains(scope, "mcp:read") {
+		t.Fatalf("scope %q in %s", scope, authURL)
+	}
+}
+
+// A server that does not offer offline_access must not be asked for it: the
+// authorization request would fail with invalid_scope.
+func TestSignInLeavesScopeAloneWithoutOfflineAccess(t *testing.T) {
+	var asURL, resourceURL string
+	as := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/oauth-authorization-server" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(mcpAuthServer{
+			AuthorizationEndpoint: asURL + "/auth",
+			TokenEndpoint:         asURL + "/token",
+			CodeChallengeMethods:  []string{"S256"},
+			ScopesSupported:       []string{"mcp:read"},
+		})
+	}))
+	defer as.Close()
+	asURL = as.URL
+	resource := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/oauth-protected-resource" {
+			_ = json.NewEncoder(w).Encode(mcpResourceMeta{
+				Resource:             resourceURL + "/mcp",
+				AuthorizationServers: []string{as.URL},
+				Scopes:               []string{"mcp:read"},
+			})
+			return
+		}
+		w.Header().Set("WWW-Authenticate", `Bearer realm="mcp", scope="mcp:read", resource_metadata="`+resourceURL+`/.well-known/oauth-protected-resource"`)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	defer resource.Close()
+	resourceURL = resource.URL
+	authURL, err := startMCPSignIn(context.Background(), resource.Client(), "demo", resource.URL+"/mcp", "http://127.0.0.1:7420", "", &MCPOAuth{ClientID: "already"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(authURL)
+	if got := u.Query().Get("scope"); got != "mcp:read" {
+		t.Fatalf("scope %q in %s", got, authURL)
+	}
+}
+
+// A refresh answer without expires_in leaves the lifetime unknown. Keeping the
+// old, already passed expiry would make every call refresh again.
+func TestTokenSetWithoutLifetimeClearsTheOldExpiry(t *testing.T) {
+	oauth := &MCPOAuth{AccessToken: "old", ExpiresAt: time.Now().Add(-time.Hour)}
+	applyTokenSet(oauth, mcpTokenSet{AccessToken: "new"}, time.Now())
+	if oauth.AccessToken != "new" || !oauth.ExpiresAt.IsZero() {
+		t.Fatalf("oauth %#v", oauth)
+	}
+	if oauthAccessDue(oauth, time.Now()) {
+		t.Fatal("a token of unknown lifetime is not due")
+	}
+}
