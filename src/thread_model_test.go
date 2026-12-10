@@ -470,3 +470,56 @@ func writeModelConfig(t *testing.T, path string, fc fileConfig) {
 		t.Fatal(err)
 	}
 }
+
+// The sidebar plant and the context tab answer with the same fill, also for a
+// chat a run holds instead of the shell: one implementation, one number.
+func TestContextFillIsTheSameInBothViews(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, session, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := createParkedThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: running.ID, SessionPath: session, ContextLimit: 100000}}
+	fork := &Agent{
+		Cfg:     Config{WorkspaceID: ws.ID, ThreadID: other.ID, SessionPath: threadSessionPath(ws.ID, other.ID), ContextLimit: 100000},
+		History: []json.RawMessage{mustRaw(map[string]any{"role": "user", "content": strings.Repeat("history ", 4000)})},
+	}
+	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: shell})
+	srv.mu.Lock()
+	srv.runs[other.ID] = &Run{Chat: other.ID, Agent: fork, Cancel: func() {}}
+	srv.mu.Unlock()
+
+	get := func(path string) map[string]any {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer tok")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	growth, _ := get("/api/session?thread=" + other.ID)["growth"].(map[string]any)
+	budget, _ := get("/api/context?thread=" + other.ID)["budget"].(map[string]any)
+	if growth == nil || budget == nil {
+		t.Fatalf("missing meters: %v %v", growth, budget)
+	}
+	if growth["used_pct"] != budget["used_pct"] {
+		t.Fatalf("plant %v and context tab %v disagree", growth["used_pct"], budget["used_pct"])
+	}
+	if pct, _ := budget["used_pct"].(float64); pct <= 0 {
+		t.Fatalf("a chat with history shows an empty context: %v", budget)
+	}
+}
