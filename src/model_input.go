@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 )
 
 // modelInputCore is the recent conversational tail followed by the charter (no
@@ -14,11 +15,14 @@ import (
 func (a *Agent) modelInputCore() []json.RawMessage {
 	var out []json.RawMessage
 	for _, raw := range a.History {
-		if isArchivalMemoryItem(raw) {
-			continue
+		drop, ok := historyItemDrop(raw)
+		if !ok {
+			drop = isArchivalMemoryItem(raw) || compactionSkipEvent(raw)
+			rememberHistoryItem(raw, drop)
 		}
-		if compactionSkipEvent(raw) {
-			// Drop leftover system/developer items from older sessions; we inject our own.
+		if drop {
+			// Archival memory is replayed as the charter; leftover system or
+			// developer items from older sessions are replaced by our own.
 			continue
 		}
 		out = append(out, raw)
@@ -277,4 +281,32 @@ func isArchivalMemoryItem(raw json.RawMessage) bool {
 		strings.Contains(s, "</semantic_history>") ||
 		strings.Contains(s, "<project_charter>") ||
 		strings.Contains(s, "<context_budget>")
+}
+
+// historyItemDropCache remembers which history items the request leaves out.
+// Deciding it costs two json.Unmarshal per item, and the whole history is
+// decided again on every append — about 300 ms on a long chat, paid on every
+// recorded tool result, which made a parallel wave of reads look sequential.
+var historyItemDropCache struct {
+	mu sync.Mutex
+	m  map[string]bool
+}
+
+func historyItemDrop(raw json.RawMessage) (drop, ok bool) {
+	historyItemDropCache.mu.Lock()
+	defer historyItemDropCache.mu.Unlock()
+	drop, ok = historyItemDropCache.m[string(raw)]
+	return drop, ok
+}
+
+func rememberHistoryItem(raw json.RawMessage, drop bool) {
+	historyItemDropCache.mu.Lock()
+	defer historyItemDropCache.mu.Unlock()
+	if historyItemDropCache.m == nil {
+		historyItemDropCache.m = map[string]bool{}
+	}
+	if len(historyItemDropCache.m) > 50000 {
+		historyItemDropCache.m = map[string]bool{}
+	}
+	historyItemDropCache.m[string(raw)] = drop
 }
