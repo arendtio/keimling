@@ -523,3 +523,20 @@ func TestContextFillIsTheSameInBothViews(t *testing.T) {
 		t.Fatalf("a chat with history shows an empty context: %v", budget)
 	}
 }
+
+// A chat is served by the shell agent and by forked ones. The request that was
+// sent last belongs to the chat, so every view finds it — otherwise the context
+// meter drops to 0 % the moment the run ends.
+func TestLastChatRequestBelongsToTheChatNotTheAgent(t *testing.T) {
+	shell := &Agent{Cfg: Config{WorkspaceID: "ws-a", ThreadID: "one"}}
+	fork := &Agent{Cfg: Config{WorkspaceID: "ws-a", ThreadID: "two"}}
+	fork.noteSentChat("two", []byte(`{"instructions":"x","input":[{"role":"user","content":"`+strings.Repeat("history ", 400)+`"}]}`))
+	other := &Agent{Cfg: Config{WorkspaceID: "ws-b", ThreadID: "two"}}
+
+	if got := shell.rawContextFor("two")["est_tokens"]; got == 0 {
+		t.Fatal("the shell agent cannot see the request the fork sent")
+	}
+	if got := other.rawContextFor("two")["est_tokens"]; got != 0 {
+		t.Fatal("another workspace answered with this chat's request")
+	}
+}

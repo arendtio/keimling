@@ -6936,28 +6936,36 @@
     heldOpen = prevHeld;
   }
 
+  // The one place that paints the transcript. Nothing else may touch its
+  // nodes: emptying them makes the browser clamp the page to the top, which is
+  // what a reader saw as "the chat jumps to the start". Every paint builds
+  // off-screen, swaps once, and puts the reader back where they were.
   function renderThread() {
-    if (thread.dataset.rebuild === "1") {
-      heldOpen = openMapFrom(thread);
-      // Build off-screen so the page never collapses to an empty transcript
-      // while a session snapshot is replacing the live messages.
-      var replacement = document.createElement("div");
-      renderThreadContents(replacement);
-      var fragment = document.createDocumentFragment();
-      while (replacement.firstChild) fragment.appendChild(replacement.firstChild);
-      // The swap itself drops the page to the top and its scroll event clears
-      // transcriptStick, so a follower has to be remembered before it.
-      var follow = followWanted();
-      thread.replaceChildren(fragment);
-      delete thread.dataset.rebuild;
-      if (follow) scrollTranscriptToEnd(function () {
-        var el = document.scrollingElement || document.documentElement;
-        // Undo only the reset the swap caused, never a reader who moved.
-        return el.scrollTop <= 0 || transcriptStick;
-      });
-      return;
-    }
-    renderThreadContents(thread);
+    var follow = followWanted();
+    var el = document.scrollingElement || document.documentElement;
+    var top = el.scrollTop;
+    heldOpen = openMapFrom(thread);
+    var replacement = document.createElement("div");
+    renderThreadContents(replacement);
+    var fragment = document.createDocumentFragment();
+    while (replacement.firstChild) fragment.appendChild(replacement.firstChild);
+    thread.replaceChildren(fragment);
+    delete thread.dataset.rebuild;
+    var afterSwap = (document.scrollingElement || document.documentElement).scrollTop;
+    requestAnimationFrame(function () {
+      var page = document.scrollingElement || document.documentElement;
+      // Anyone who moved the page after the swap chose that place themselves.
+      if (page.scrollTop !== afterSwap) return;
+      var bottom = Math.max(0, page.scrollHeight - page.clientHeight);
+      if (follow) {
+        window.scrollTo(0, bottom);
+        transcriptStick = true;
+        return;
+      }
+      // A reader who was higher up keeps the offset; only what the shorter
+      // page cannot hold is clamped.
+      if (top > 0) window.scrollTo(0, Math.min(top, bottom));
+    });
   }
 
   function renderThreadContents(target) {

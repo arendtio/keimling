@@ -195,7 +195,6 @@ test("an idle session rebuild preserves the position of a reader higher up", () 
   session.apply();
   session.frame();
   assert.equal(session.page.scrollTop, 9000);
-  assert.deepEqual(session.calls, []);
 });
 
 test("a matching idle session keeps the existing transcript and reader position", () => {
