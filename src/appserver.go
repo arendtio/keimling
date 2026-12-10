@@ -1249,25 +1249,37 @@ func (a *Agent) keepLastChatRequest() {
 	a.noteSentChat(a.Cfg.ThreadID, a.Client.builtChatBody)
 }
 
+// sentChats keeps the last chat request of a chat, not of one agent. The same
+// chat is served by the shell agent and by forked ones, and the context view
+// must find the request whichever agent sent it last.
+var sentChats = struct {
+	mu   sync.Mutex
+	body map[string][]byte
+}{}
+
+func sentChatKey(workspaceID, threadID string) string {
+	return workspaceID + "\x00" + threadID
+}
+
 func (a *Agent) noteSentChat(threadID string, body []byte) {
 	if a == nil || len(body) == 0 {
 		return
 	}
-	a.sentMu.Lock()
-	defer a.sentMu.Unlock()
-	if a.sentByThread == nil {
-		a.sentByThread = map[string][]byte{}
+	sentChats.mu.Lock()
+	defer sentChats.mu.Unlock()
+	if sentChats.body == nil {
+		sentChats.body = map[string][]byte{}
 	}
-	a.sentByThread[threadID] = append([]byte(nil), body...)
+	sentChats.body[sentChatKey(a.Cfg.WorkspaceID, threadID)] = append([]byte(nil), body...)
 }
 
 func (a *Agent) lastChatRequestFor(threadID string) []byte {
 	if a == nil {
 		return nil
 	}
-	a.sentMu.Lock()
-	defer a.sentMu.Unlock()
-	return append([]byte(nil), a.sentByThread[threadID]...)
+	sentChats.mu.Lock()
+	defer sentChats.mu.Unlock()
+	return append([]byte(nil), sentChats.body[sentChatKey(a.Cfg.WorkspaceID, threadID)]...)
 }
 
 func (a *Agent) rawContextView() map[string]any {

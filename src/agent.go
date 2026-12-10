@@ -73,9 +73,6 @@ type Agent struct {
 	mcpSlots    *mcpRunGate
 	// mcpInvoke, when set, replaces the MCP server call. Tests use it.
 	mcpInvoke func(ctx context.Context, name, args string) (display, kind string, value any, stored bool)
-	// sentByThread keeps the last chat request body per thread.
-	sentMu       sync.Mutex
-	sentByThread map[string][]byte
 	// dirs is the working directory of each thread, shared with a forked run
 	// of the same workspace. A cd in one thread does not move another.
 	dirsMu sync.Mutex
