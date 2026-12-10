@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 )
 
 // normalizeResponseInput converts persisted response OUTPUT objects to the
@@ -13,12 +14,60 @@ import (
 func normalizeResponseInput(history []json.RawMessage) ([]json.RawMessage, error) {
 	result := make([]json.RawMessage, 0, len(history))
 	for i, raw := range history {
-		var item map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &item); err != nil {
+		normalized, err := normalizeResponseItem(raw)
+		if err != nil {
 			return nil, fmt.Errorf("history item %d: %w", i, err)
 		}
+		if normalized == nil {
+			continue
+		}
+		result = append(result, normalized)
+	}
+	return result, nil
+}
+
+// normalizedItems keeps the replay shape of each history item. Re-normalizing
+// the whole history on every append costs about 0.1 ms per item — 300 ms on a
+// long chat — and that ran on every recorded tool result, so a wave of parallel
+// reads still appeared to land one per second.
+var normalizedItems struct {
+	mu sync.Mutex
+	m  map[string]json.RawMessage
+}
+
+// normalizeResponseItem is one item's replay shape. A nil result drops the item.
+func normalizeResponseItem(raw json.RawMessage) (json.RawMessage, error) {
+	key := string(raw)
+	normalizedItems.mu.Lock()
+	cached, ok := normalizedItems.m[key]
+	normalizedItems.mu.Unlock()
+	if ok {
+		return cached, nil
+	}
+	out, err := normalizeResponseItemUncached(raw)
+	if err != nil {
+		return nil, err
+	}
+	normalizedItems.mu.Lock()
+	if normalizedItems.m == nil {
+		normalizedItems.m = map[string]json.RawMessage{}
+	}
+	if len(normalizedItems.m) > 50000 {
+		normalizedItems.m = map[string]json.RawMessage{}
+	}
+	normalizedItems.m[key] = out
+	normalizedItems.mu.Unlock()
+	return out, nil
+}
+
+func normalizeResponseItemUncached(raw json.RawMessage) (json.RawMessage, error) {
+	{
+		var item map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return nil, err
+		}
 		if item == nil {
-			return nil, fmt.Errorf("history item %d: not an object", i)
+			return nil, fmt.Errorf("not an object")
 		}
 		var typ string
 		_ = json.Unmarshal(item["type"], &typ)
@@ -66,7 +115,7 @@ func normalizeResponseInput(history []json.RawMessage) ([]json.RawMessage, error
 		case "keimling_thinking":
 			// Readable reasoning is for the transcript. Replaying it would put
 			// the model's private notes back into the next request.
-			continue
+			return nil, nil
 		case "keimling_notice":
 			var text string
 			_ = json.Unmarshal(item["text"], &text)
@@ -92,11 +141,10 @@ func normalizeResponseInput(history []json.RawMessage) ([]json.RawMessage, error
 		}
 		normalized, err := json.Marshal(item)
 		if err != nil {
-			return nil, fmt.Errorf("history item %d: %w", i, err)
+			return nil, err
 		}
-		result = append(result, normalized)
+		return normalized, nil
 	}
-	return result, nil
 }
 
 func keepInputFields(item map[string]json.RawMessage, names ...string) map[string]json.RawMessage {
