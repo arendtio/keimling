@@ -437,7 +437,7 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 	locked, source, unresolved, saved := s.agent.chatModelLock()
 	limit := chat.ContextLimit
-	growth := sessionGrowth(msgs, s.viewedContextBudget().UsedPct)
+	growth := sessionGrowth(msgs, s.contextBudgetForView(threadID).UsedPct)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"model":                 label,
@@ -1191,24 +1191,36 @@ func (s *appServer) watchesFor(threadID string) []AgentWatch {
 	return list
 }
 
-// viewedContextBudget is the context fill of the chat on screen.
-func (s *appServer) viewedContextBudget() ContextBudget {
-	if s == nil || s.agent == nil {
+// viewAgent is the agent that writes the chat on screen: its run while it
+// runs, else the shell agent when it owns that chat.
+func (s *appServer) viewAgent(viewID string) *Agent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if run := s.runs[viewID]; run != nil && run.Agent != nil {
+		return run.Agent
+	}
+	if s.agent != nil && (viewID == "" || viewID == s.agent.Cfg.ThreadID) {
+		return s.agent
+	}
+	return nil
+}
+
+// contextBudgetForView is the one answer to "how full is this chat", for the
+// sidebar plant and the context tab alike. A chat without a live agent answers
+// with the last request it sent.
+func (s *appServer) contextBudgetForView(viewID string) ContextBudget {
+	if a := s.viewAgent(viewID); a != nil {
+		return a.contextBudget()
+	}
+	if s.agent == nil {
 		return budgetNumbers(0, 0)
 	}
-	viewID := s.shellThreadID()
-	runningID := s.agent.Cfg.ThreadID
-	background := viewID != "" && viewID != runningID && strings.TrimSpace(s.agent.Cfg.AgentInstanceID) == ""
-	if !background {
-		return s.agent.contextBudget()
-	}
-	raw := s.agent.rawContextFor(viewID)
 	limit := s.agent.effectiveChatTargetFor(viewID).ContextLimit
 	if limit <= 0 {
 		limit = s.agent.Cfg.ContextLimit
 	}
 	used := 0
-	if n, ok := raw["est_tokens"].(int); ok {
+	if n, ok := s.agent.rawContextFor(viewID)["est_tokens"].(int); ok {
 		used = n
 	}
 	return budgetNumbers(limit, used)
@@ -1217,29 +1229,17 @@ func (s *appServer) viewedContextBudget() ContextBudget {
 // contextForView is the open chat. While a run holds another thread, this is
 // the thread on screen, not the one the run is writing.
 func (s *appServer) contextForView(viewID string) (*Charter, ContextBudget, map[string]any) {
-	runningID := ""
-	if s.agent != nil {
-		runningID = s.agent.Cfg.ThreadID
+	if a := s.viewAgent(viewID); a != nil {
+		return a.ensureCharter(), a.contextBudget(), a.rawContextView()
 	}
-	background := viewID != "" && viewID != runningID && s.agent != nil && strings.TrimSpace(s.agent.Cfg.AgentInstanceID) == ""
-	if !background {
-		c := s.agent.ensureCharter()
-		return c, s.agent.contextBudget(), s.agent.rawContextView()
+	if s.agent == nil {
+		return &Charter{Version: charterVersion}, budgetNumbers(0, 0), nil
 	}
 	c, err := loadCharter(threadSessionPath(s.agent.Cfg.WorkspaceID, viewID))
 	if err != nil || c == nil {
 		c = &Charter{Version: charterVersion}
 	}
-	raw := s.agent.rawContextFor(viewID)
-	limit := s.agent.effectiveChatTargetFor(viewID).ContextLimit
-	if limit <= 0 {
-		limit = s.agent.Cfg.ContextLimit
-	}
-	used := 0
-	if n, ok := raw["est_tokens"].(int); ok {
-		used = n
-	}
-	return c, budgetNumbers(limit, used), raw
+	return c, s.contextBudgetForView(viewID), s.agent.rawContextFor(viewID)
 }
 
 func (a *Agent) keepLastChatRequest() {
