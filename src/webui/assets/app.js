@@ -3567,8 +3567,10 @@
     if (agentState !== "running" && agentState !== "compacting") clearProgress();
     var waiting = agentState === "awaiting_approval";
     var busyish = agentState === "running" || agentState === "compacting" || waiting;
-    approve.disabled = !waiting;
-    deny.disabled = !waiting;
+    // A visible question is answerable even when the state event lags behind.
+    var canDecide = !!shownApproval || waiting;
+    approve.disabled = !canDecide;
+    deny.disabled = !canDecide;
     // Allow typing/voice/sending while busy → server queues or steers (CLI-like).
     // While recording, Send/Queue = stop mic + transcribe + send/queue.
     var queueHere = busyish;
@@ -3650,13 +3652,34 @@
     el.innerHTML = window.ansiToHtml(text || "");
   }
 
+  // shownApproval is the approval the composer dialog displays. The buttons and
+  // the decision read it, so the dialog and the sidebar answer the same question.
+  var shownApproval = null;
+
+  // approvalForView is the pending approval of the chat on screen. The sidebar
+  // list and the composer dialog both come from this one rule.
+  function approvalForView(list, threadID, agentID) {
+    list = list || [];
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i] || {};
+      if (agentID) {
+        if (it.agent_instance_id === agentID) return it;
+        continue;
+      }
+      if ((it.thread_id || "") === (threadID || "")) return it;
+    }
+    return null;
+  }
+
   function showApproval(payload) {
     payload = payload || {};
     if (payload.clear) {
       hideApproval();
       return;
     }
-    var name = payload.name || "tool";
+    shownApproval = payload;
+    // The SSE event says name, the sidebar list says tool: one dialog, both shapes.
+    var name = payload.name || payload.tool || "tool";
     var cmd = payload.command || name;
     approvalReason.textContent = payload.reason
       ? payload.reason
@@ -3673,6 +3696,7 @@
   }
 
   function hideApproval() {
+    shownApproval = null;
     approvalEl.hidden = true;
     approvalReason.textContent = "";
     approvalCmd.textContent = "";
@@ -4563,8 +4587,8 @@
       loadAgents({ poll: true });
       if (sideTab === "agents" || sideTab === "now") loadAgentBoard();
       if (sideTab === "now") loadNowWatches();
+      loadApprovals();
       if (artifactPane && !artifactPane.hidden) {
-        loadApprovals();
         if (sideTab === "gateways") loadGateways();
         if (sideTab === "escalations") loadEscalations();
       }
@@ -11123,7 +11147,15 @@
     if (!connected) return Promise.resolve();
     return fetch(apiURL("/api/approvals"), { headers: headers() })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j && j.error) || r.status); return j; }); })
-      .then(function (j) { renderApprovals((j && j.approvals) || []); })
+      .then(function (j) {
+        var list = (j && j.approvals) || [];
+        renderApprovals(list);
+        // The chat dialog follows the same list, so it cannot arrive later than
+        // the sidebar entry: both paint from this answer.
+        var mine = approvalForView(list, currentThreadID, currentAgentInstanceID);
+        if (mine) showApproval(mine);
+        else hideApproval();
+      })
       .catch(function () { renderApprovals([]); });
   }
 
@@ -13609,14 +13641,10 @@
     el.addEventListener("drop", takeComposerDrop);
   });
 
+  // One decision for both views: the composer dialog answers the approval it
+  // shows, the sidebar item answers its own chat.
   function decide(allow) {
-    fetch(apiURL("/api/approve"), {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({ allow: allow }),
-    }).catch(function (err) {
-      appendLive("\n[approve] " + err + "\n");
-    });
+    return decideApproval(shownApproval || { thread_id: currentThreadID }, allow);
   }
   approve.addEventListener("click", function () { decide(true); });
   deny.addEventListener("click", function () { decide(false); });

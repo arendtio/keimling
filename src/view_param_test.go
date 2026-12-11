@@ -136,3 +136,36 @@ func TestStopTargetsRequestedThread(t *testing.T) {
 		t.Fatal("the named chat's run was not cancelled")
 	}
 }
+
+// A decision names the chat it answers. Without that, a fork's question was
+// answered on the shell agent's channel and the dialog stayed on screen.
+func TestApprovalDecisionReachesTheNamedChat(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	shell := &Agent{Cfg: Config{ThreadID: "shell"}, ApprovalCh: make(chan bool, 1)}
+	fork := &Agent{Cfg: Config{ThreadID: "other"}, ApprovalCh: make(chan bool, 1)}
+	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: shell})
+	srv.mu.Lock()
+	srv.runs["other"] = &Run{Chat: "other", Agent: fork, Cancel: func() {}}
+	srv.mu.Unlock()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/approve", strings.NewReader(`{"allow":true,"thread_id":"other"}`))
+	req.Header.Set("Authorization", "Bearer tok")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body.String())
+	}
+	select {
+	case allow := <-fork.ApprovalCh:
+		if !allow {
+			t.Fatal("the answer was a deny")
+		}
+	default:
+		t.Fatal("the named chat's question was not answered")
+	}
+	select {
+	case <-shell.ApprovalCh:
+		t.Fatal("the shell agent answered another chat's question")
+	default:
+	}
+}
