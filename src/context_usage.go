@@ -1,59 +1,58 @@
 package main
 
 import (
-	"encoding/binary"
+	"bytes"
 	"encoding/json"
-	"hash/fnv"
-	"sync"
 )
 
-// contextEstimateCache memoizes rawModelContextEstimate. The GUI asks for it
-// after every message, tool result and history entry, and the estimate walks
-// the whole history (normalizeResponseInput unmarshals and re-marshals every
-// item). The key is a hash of the model input itself, so the cache cannot go
-// stale: different input means a different key.
-var contextEstimateCache struct {
-	mu  sync.Mutex
-	key uint64
-	val int
-	set bool
-}
-
-func modelInputFingerprint(core []json.RawMessage) uint64 {
-	h := fnv.New64a()
-	var n [8]byte
-	for _, raw := range core {
-		binary.LittleEndian.PutUint64(n[:], uint64(len(raw)))
-		_, _ = h.Write(n[:])
-		_, _ = h.Write(raw)
+// historyItemCost is one transcript item's contribution to the estimate.
+func historyItemCost(raw json.RawMessage) int {
+	drop, ok := historyItemDrop(raw)
+	if !ok {
+		drop = isArchivalMemoryItem(raw) || compactionSkipEvent(raw)
+		rememberHistoryItem(raw, drop)
 	}
-	return h.Sum64()
+	if drop {
+		return 0
+	}
+	norm, err := normalizeResponseItem(raw)
+	if err != nil || norm == nil {
+		return 0
+	}
+	return len(norm)/3 + 16
 }
 
-// rawModelContextEstimate is the local heuristic for charter + recent tail + budget overhead.
+// historyCost advances a running sum instead of walking the whole transcript.
+// Walking it on every recorded tool result cost 376 ms on a long chat, and the
+// model reads one file per turn, so that price was paid for every read.
+func (a *Agent) historyCost() int {
+	a.costMu.Lock()
+	defer a.costMu.Unlock()
+	h := a.History
+	if a.costN > len(h) || (a.costN > 0 && (len(h) == 0 || !bytes.Equal(h[a.costN-1], a.costLast))) {
+		a.costN, a.costSum, a.costLast = 0, 0, nil
+	}
+	for i := a.costN; i < len(h); i++ {
+		a.costSum += historyItemCost(h[i])
+	}
+	a.costN = len(h)
+	if len(h) > 0 {
+		a.costLast = h[len(h)-1]
+	}
+	return a.costSum
+}
+
+// rawModelContextEstimate is the local heuristic for history + charter + tail +
+// budget block. The tail is two items, so only the transcript needs the sum.
 func (a *Agent) rawModelContextEstimate() int {
 	if a == nil {
 		return budgetBlockOverhead
 	}
-	core := a.modelInputCore()
-	key := modelInputFingerprint(core)
-	contextEstimateCache.mu.Lock()
-	if contextEstimateCache.set && contextEstimateCache.key == key {
-		val := contextEstimateCache.val
-		contextEstimateCache.mu.Unlock()
-		return val
+	est := a.historyCost()
+	for _, raw := range a.modelInputTail() {
+		est += len(raw)/3 + 16
 	}
-	contextEstimateCache.mu.Unlock()
-	if normalized, err := normalizeResponseInput(core); err == nil {
-		core = normalized
-	}
-	est := contextEstimate(core) + budgetBlockOverhead
-	contextEstimateCache.mu.Lock()
-	contextEstimateCache.key = key
-	contextEstimateCache.val = est
-	contextEstimateCache.set = true
-	contextEstimateCache.mu.Unlock()
-	return est
+	return est + budgetBlockOverhead
 }
 
 // contextOccupancyEstimate calibrates the raw JSON-size heuristic against the

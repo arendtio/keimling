@@ -68,6 +68,12 @@ type Agent struct {
 	branchHold      *tailSnap
 	branchPending   int
 	branchUserReady bool
+	// costMu guards the running context estimate of the transcript, so that
+	// recording a tool result does not walk the whole history.
+	costMu   sync.Mutex
+	costN    int
+	costSum  int
+	costLast []byte
 	// mcpSlots is the shared cap for chat MCP calls and DataLang mcp().
 	mcpGateOnce sync.Once
 	mcpSlots    *mcpRunGate
