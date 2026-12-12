@@ -13,6 +13,8 @@ type Journal struct {
 	mu      sync.Mutex
 	File    *os.File
 	History []json.RawMessage
+	// lastSync is when the file was last flushed to the device; see syncLocked.
+	lastSync time.Time
 	// Branch tags new rows. Empty is the original transcript.
 	Branch string
 }
@@ -107,6 +109,22 @@ func (j *Journal) AppendRow(typ string, value any) error {
 	if _, err := fmt.Fprintln(j.File, string(row)); err != nil {
 		return err
 	}
+	return j.syncLocked()
+}
+
+// journalSyncInterval amortizes the fsync of the transcript.
+var journalSyncInterval = time.Second
+
+// syncLocked flushes at most once per interval. One fsync per row cost about
+// 6 ms, so a wave of 100 parallel reads spent most of a second writing a
+// transcript the reader does not need on disk that badly: the reads themselves
+// took 2 ms. A machine crash can now lose the last second of the transcript; a
+// process crash loses nothing, and checkpoints still sync.
+func (j *Journal) syncLocked() error {
+	if time.Since(j.lastSync) < journalSyncInterval {
+		return nil
+	}
+	j.lastSync = time.Now()
 	return j.File.Sync()
 }
 
@@ -150,7 +168,7 @@ func (j *Journal) writeItemLocked(item json.RawMessage) error {
 	if _, err := fmt.Fprintln(j.File, string(row)); err != nil {
 		return err
 	}
-	return j.File.Sync()
+	return j.syncLocked()
 }
 func (j *Journal) AppendCheckpoint(history []json.RawMessage, level string) error {
 	j.mu.Lock()
@@ -170,7 +188,12 @@ func (j *Journal) AppendCheckpoint(history []json.RawMessage, level string) erro
 	j.History = history
 	return nil
 }
-func (j *Journal) Close() error { return j.File.Close() }
+func (j *Journal) Close() error {
+	j.mu.Lock()
+	_ = j.File.Sync()
+	j.mu.Unlock()
+	return j.File.Close()
+}
 
 // NewChat preserves the previous journal as a timestamped archive.
 func (j *Journal) NewChat() error {
