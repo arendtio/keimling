@@ -13,6 +13,13 @@ import (
 // cache of the provider then keeps the long history and only the charter and
 // the newest turn are prefilled.
 func (a *Agent) modelInputCore() []json.RawMessage {
+	out := a.modelInputHistory()
+	return append(out, a.modelInputTail()...)
+}
+
+// modelInputHistory is the transcript part of the request: the items the model
+// replays, without what this turn adds after them.
+func (a *Agent) modelInputHistory() []json.RawMessage {
 	var out []json.RawMessage
 	for _, raw := range a.History {
 		drop, ok := historyItemDrop(raw)
@@ -27,6 +34,13 @@ func (a *Agent) modelInputCore() []json.RawMessage {
 		}
 		out = append(out, raw)
 	}
+	return out
+}
+
+// modelInputTail is what this turn adds after the transcript: the peer reply
+// hint and the charter.
+func (a *Agent) modelInputTail() []json.RawMessage {
+	var out []json.RawMessage
 	// A definition test learns the recipient from the definition and the
 	// scripted message. The per-turn hint would name a recipient of its own.
 	if a != nil && a.defTest == nil && strings.TrimSpace(a.Cfg.AgentInstanceID) != "" {
