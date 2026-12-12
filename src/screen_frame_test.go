@@ -58,11 +58,11 @@ func TestScreenShareFrameReachesTheChatModel(t *testing.T) {
 		t.Fatalf("stored %q %v", raw, err)
 	}
 	item, _ := jsonMarshalUser(joinChatFiles("what is on the screen?", uploads))
-	on := expandChatFiles([]json.RawMessage{item}, true, false)
+	on := expandChatFiles([]json.RawMessage{item}, true, false, true)
 	if !bytes.Contains(on[0], []byte("input_image")) || !bytes.Contains(on[0], []byte("data:image/jpeg;base64,")) {
 		t.Fatalf("model input %s", on[0])
 	}
-	off := expandChatFiles([]json.RawMessage{item}, false, false)
+	off := expandChatFiles([]json.RawMessage{item}, false, false, true)
 	if bytes.Contains(off[0], []byte("input_image")) || bytes.Contains(off[0], []byte("base64")) {
 		t.Fatalf("seeing off embedded the picture: %s", off[0])
 	}
@@ -96,7 +96,7 @@ func TestOnlyTheLatestScreenFrameIsSentToTheModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := expandChatFiles([]json.RawMessage{first, second}, true, false)
+	out := expandChatFiles([]json.RawMessage{first, second}, true, false, true)
 	if bytes.Contains(out[0], []byte("input_image")) || bytes.Contains(out[0], []byte("base64")) {
 		t.Fatalf("older frame stayed in context: %s", out[0])
 	}

@@ -2339,6 +2339,8 @@ type agentSettings struct {
 	VoiceProviderID            *string         `json:"voice_provider_id,omitempty"`
 	VisionModel                *string         `json:"vision_model,omitempty"`
 	VisionProviderID           *string         `json:"vision_provider_id,omitempty"`
+	ImageInput                 *string         `json:"image_input,omitempty"`
+	PictureQuality             *int            `json:"picture_quality,omitempty"`
 	SpeechModel                *string         `json:"speech_model,omitempty"`
 	SpeechProviderID           *string         `json:"speech_provider_id,omitempty"`
 	RealtimeModel              string          `json:"realtime_model,omitempty"`
@@ -2414,6 +2416,8 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"voice_provider_id":             s.agent.Cfg.VoiceProviderID,
 		"vision_model":                  s.agent.Cfg.VisionModel,
 		"vision_provider_id":            s.agent.Cfg.VisionProviderID,
+		"image_input":                   s.agent.Cfg.ImageInput,
+		"picture_quality":               jpegQuality(),
 		"speech_model":                  s.agent.Cfg.SpeechModel,
 		"speech_provider_id":            s.agent.Cfg.SpeechProviderID,
 		"idle_sound":                    s.agent.Cfg.IdleSound,
@@ -2636,6 +2640,16 @@ func (s *appServer) applySettings(body agentSettings) error {
 			cfg.VisionModel = ""
 		} else if body.VisionModel != nil {
 			cfg.VisionModel = strings.TrimSpace(*body.VisionModel)
+		}
+	}
+	if body.PictureQuality != nil {
+		cfg.PictureQuality = *body.PictureQuality
+		setPictureQuality(cfg.PictureQuality)
+	}
+	if body.ImageInput != nil {
+		cfg.ImageInput = strings.TrimSpace(*body.ImageInput)
+		if !strings.EqualFold(cfg.ImageInput, "delegate") {
+			cfg.ImageInput = ""
 		}
 	}
 	if body.SpeechProviderID != nil {
@@ -3169,6 +3183,8 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.VoiceProviderID = cfg.VoiceProviderID
 		fc.VisionModel = cfg.VisionModel
 		fc.VisionProviderID = cfg.VisionProviderID
+		fc.ImageInput = cfg.ImageInput
+		fc.PictureQuality = cfg.PictureQuality
 		fc.SpeechModel = cfg.SpeechModel
 		fc.SpeechProviderID = cfg.SpeechProviderID
 		fc.Features.IdleSound = cfg.IdleSound

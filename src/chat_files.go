@@ -24,8 +24,20 @@ const (
 	chatUploadLimit = 32 << 20
 )
 
-// imageDelegateHint tells the chat model how to look at an attached picture.
-const imageDelegateHint = "Call delegate with image set to this path. task is the user's question in the user's words. Do not rewrite it into a detailed description. context is the earlier conversation that question depends on, or empty. This conversation does not include the image bytes. Call delegate again with the same path for another question."
+// imageDelegateHint tells the chat model how to look at an attached picture
+// whose bytes are not in this request.
+const imageDelegateHint = "Call delegate with image set to this path. task is the user's question in the user's words. Do not rewrite it into a detailed description. context is the earlier conversation that question depends on, or empty. This request does not include the image bytes. Call delegate again with the same path for another question."
+
+// imageIncludedCaption marks a picture whose bytes are in this request.
+const imageIncludedCaption = "The picture is in this request as image input."
+
+// pictureInChat reports whether a picture attached to a message goes into the
+// chat request itself. Only the newest attached picture is sent as bytes; an
+// older one keeps its path and the delegate hint, so it is never re-sent on
+// every later turn.
+func (a *Agent) pictureInChat() bool {
+	return a == nil || !strings.EqualFold(strings.TrimSpace(a.Cfg.ImageInput), "delegate")
+}
 
 // chatFile is a file a user message refers to. The path is what tools open.
 type chatFile struct {
@@ -392,12 +404,15 @@ func chatFileNames(files []chatFile) []string {
 
 // expandChatFiles turns attached-file trailers into model input.
 // Text is included. Audio bytes are included only when the model can hear.
-// An image stays as its path. The bytes go out only on a delegate call.
-// The live screen and camera shares are the exception: only their newest
-// frame is included.
-func expandChatFiles(items []json.RawMessage, images, audio bool) []json.RawMessage {
+// A picture is sent as bytes when the model can see and pictures go into the
+// chat (the default); only the newest attached picture is sent, so an older one
+// keeps its path and the delegate hint. With the delegate setting the bytes go
+// out only on a delegate call. The live screen and camera shares are the
+// exception: only their newest frame is included.
+func expandChatFiles(items []json.RawMessage, images, audio, imagesDirect bool) []json.RawMessage {
 	lastScreen := -1
 	lastCamera := -1
+	lastImage := -1
 	for i, raw := range items {
 		if itemHasLiveFrame(raw, screenShareFileName) {
 			lastScreen = i
@@ -405,12 +420,52 @@ func expandChatFiles(items []json.RawMessage, images, audio bool) []json.RawMess
 		if itemHasLiveFrame(raw, cameraShareFileName) {
 			lastCamera = i
 		}
+		if imagesDirect && itemHasPicture(raw) {
+			lastImage = i
+		}
 	}
 	out := make([]json.RawMessage, len(items))
 	for i, raw := range items {
-		out[i] = expandChatFileItem(raw, images, audio, i == lastScreen, i == lastCamera)
+		out[i] = expandChatFileItem(raw, chatMedia{
+			see:    images,
+			hear:   audio,
+			image:  i == lastImage,
+			screen: i == lastScreen,
+			camera: i == lastCamera,
+		})
 	}
 	return out
+}
+
+// chatMedia says which media one request may carry.
+type chatMedia struct {
+	see, hear bool // the model can see pictures and hear audio
+	image     bool // this item's own picture bytes go into the request
+	screen    bool // this item holds the newest live screen frame
+	camera    bool // this item holds the newest live camera frame
+}
+
+// itemHasPicture reports a user item that refers to an attached picture, not a
+// live share frame.
+func itemHasPicture(raw json.RawMessage) bool {
+	var item map[string]any
+	if json.Unmarshal(raw, &item) != nil {
+		return false
+	}
+	if role, _ := item["role"].(string); !strings.EqualFold(role, "user") {
+		return false
+	}
+	content, ok := item["content"].(string)
+	if !ok {
+		return false
+	}
+	_, files := splitChatFiles(content)
+	for _, f := range files {
+		if chatFileKind(f.Path) == "image" && f.Name != screenShareFileName && f.Name != cameraShareFileName {
+			return true
+		}
+	}
+	return false
 }
 
 func itemHasLiveFrame(raw json.RawMessage, name string) bool {
@@ -432,7 +487,7 @@ func itemHasLiveFrame(raw json.RawMessage, name string) bool {
 	return false
 }
 
-func expandChatFileItem(raw json.RawMessage, images, audio, inlineScreen, inlineCamera bool) json.RawMessage {
+func expandChatFileItem(raw json.RawMessage, m chatMedia) json.RawMessage {
 	var item map[string]any
 	if json.Unmarshal(raw, &item) != nil {
 		return raw
@@ -446,7 +501,7 @@ func expandChatFileItem(raw json.RawMessage, images, audio, inlineScreen, inline
 	if len(files) == 0 {
 		return raw
 	}
-	text, parts := chatFileModelContent(body, files, images, audio, inlineScreen, inlineCamera)
+	text, parts := chatFileModelContent(body, files, m)
 	if len(parts) == 0 {
 		item["content"] = text
 	} else {
@@ -459,7 +514,7 @@ func expandChatFileItem(raw json.RawMessage, images, audio, inlineScreen, inline
 	return next
 }
 
-func chatFileModelContent(body string, files []chatFile, images, audio, inlineScreen, inlineCamera bool) (string, []any) {
+func chatFileModelContent(body string, files []chatFile, m chatMedia) (string, []any) {
 	var b strings.Builder
 	b.WriteString(strings.TrimRight(body, "\n"))
 	if b.Len() > 0 {
@@ -477,8 +532,8 @@ func chatFileModelContent(body string, files []chatFile, images, audio, inlineSc
 		b.WriteByte('\n')
 		if chatFileKind(f.Path) == "image" {
 			if f.Name == screenShareFileName {
-				if inlineScreen && images {
-					if part, ok := screenShareImagePart(f.Path); ok {
+				if m.screen && m.see {
+					if part, ok := imageInputPart(f.Path); ok {
 						b.WriteString("  ")
 						b.WriteString(screenShareCaption())
 						b.WriteByte('\n')
@@ -486,14 +541,14 @@ func chatFileModelContent(body string, files []chatFile, images, audio, inlineSc
 						continue
 					}
 				}
-				if !inlineScreen {
+				if !m.screen {
 					b.WriteString("  A newer live screen frame replaced this one.\n")
 					continue
 				}
 			}
 			if f.Name == cameraShareFileName {
-				if inlineCamera && images {
-					if part, ok := screenShareImagePart(f.Path); ok {
+				if m.camera && m.see {
+					if part, ok := imageInputPart(f.Path); ok {
 						b.WriteString("  ")
 						b.WriteString(cameraShareCaption())
 						b.WriteByte('\n')
@@ -501,13 +556,21 @@ func chatFileModelContent(body string, files []chatFile, images, audio, inlineSc
 						continue
 					}
 				}
-				if !inlineCamera {
+				if !m.camera {
 					b.WriteString("  A newer live camera frame replaced this one.\n")
 					continue
 				}
 			}
-			if images {
+			if m.see {
 				b.WriteString("  ")
+				if m.image {
+					if part, ok := imageInputPart(f.Path); ok {
+						b.WriteString(imageIncludedCaption)
+						b.WriteByte('\n')
+						parts = append(parts, part)
+						continue
+					}
+				}
 				b.WriteString(imageDelegateHint)
 				b.WriteByte('\n')
 			}
@@ -526,7 +589,7 @@ func chatFileModelContent(body string, files []chatFile, images, audio, inlineSc
 			b.WriteString("</file>\n")
 		case "audio":
 			format := audioFormat(f.Path)
-			if audio && format != "" && len(data) > 0 && len(data) <= chatAudioLimit {
+			if m.hear && format != "" && len(data) > 0 && len(data) <= chatAudioLimit {
 				parts = append(parts, map[string]any{
 					"type": "input_audio",
 					"input_audio": map[string]any{
@@ -540,7 +603,7 @@ func chatFileModelContent(body string, files []chatFile, images, audio, inlineSc
 	return b.String(), parts
 }
 
-func screenShareImagePart(path string) (map[string]any, bool) {
+func imageInputPart(path string) (map[string]any, bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, false

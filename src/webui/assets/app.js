@@ -270,12 +270,29 @@
   var threadAutopilotSaved = "";
   var threadAutopilotUndoText = "";
   var setMaxSteps = document.getElementById("set-max-steps");
+  var setPictureQuality = document.getElementById("set-picture-quality");
+  var setPictureQualityValue = document.getElementById("set-picture-quality-value");
+  // JPEG quality for shared and pasted pictures, refreshed from settings.
+  var pictureQuality = 90;
+  function applyPictureQuality(percent) {
+    var v = parseInt(percent, 10);
+    if (!(v >= 50 && v <= 100)) v = 90;
+    pictureQuality = v;
+    if (setPictureQuality) setPictureQuality.value = String(v);
+    if (setPictureQualityValue) setPictureQualityValue.textContent = String(v);
+  }
+  if (setPictureQuality) {
+    setPictureQuality.addEventListener("input", function () {
+      applyPictureQuality(setPictureQuality.value);
+    });
+  }
   var setMCPParallel = document.getElementById("set-mcp-parallel");
   var setContextLimit = document.getElementById("set-context-limit");
   var setVoiceModel = document.getElementById("set-voice-model");
   var setAuxiliaryModel = document.getElementById("set-auxiliary-model");
   var setMainModel = document.getElementById("set-main-model");
   var setVisionModel = document.getElementById("set-vision-model");
+  var setImageInput = document.getElementById("set-image-input");
   var setSpeechModel = document.getElementById("set-speech-model");
   var setIdleSound = document.getElementById("set-idle-sound");
   var setIdleNotify = document.getElementById("set-idle-notify");
@@ -2416,6 +2433,7 @@
     }
     var vision = (j.vision_provider_id && j.vision_model) ? j.vision_provider_id + "\n" + j.vision_model : "";
     fillCapabilitySelect(setVisionModel, vision, function (m) { return !!m.sees_images && m.use_images !== false; });
+    if (setImageInput) setImageInput.value = j.image_input === "delegate" ? "delegate" : "direct";
     var speech = (j.speech_provider_id && j.speech_model) ? j.speech_provider_id + "\n" + j.speech_model : "";
     fillCapabilitySelect(setSpeechModel, speech, function (m) { return !!m.speaks; });
     var voice = (j.voice_provider_id && j.voice_model) ? j.voice_provider_id + "\n" + j.voice_model : "";
@@ -2504,6 +2522,7 @@
     if (setOutputFilter) setOutputFilter.checked = !!j.output_filter;
     if (setOverrideAgentMode) setOverrideAgentMode.checked = !!j.override_agent_mode;
     if (setAutopilotInstructionsUndo) setAutopilotInstructionsUndo.hidden = true;
+    applyPictureQuality(j.picture_quality != null ? j.picture_quality : 90);
     setMaxSteps.value = j.max_steps != null ? j.max_steps : 200;
     if (setMCPParallel) setMCPParallel.value = j.mcp_parallel != null ? j.mcp_parallel : 10;
     if (setContextLimit) setContextLimit.value = j.context_limit != null ? j.context_limit : 128000;
@@ -2633,6 +2652,7 @@
       voice_provider_id: voice.provider,
       vision_model: vision.model,
       vision_provider_id: vision.provider,
+      image_input: setImageInput ? setImageInput.value : "",
       speech_model: speech.model,
       speech_provider_id: speech.provider,
       realtime_model: live.model,
@@ -2657,6 +2677,7 @@
       mode: setMode.value,
       autopilot: setAutopilot.checked,
       max_steps: parseInt(setMaxSteps.value, 10),
+      picture_quality: pictureQuality,
       mcp_parallel: setMCPParallel ? parseInt(setMCPParallel.value, 10) : 10,
       idle_sound: !!(setIdleSound && setIdleSound.checked),
       idle_notify: !!(setIdleNotify && setIdleNotify.checked),
@@ -12571,6 +12592,25 @@
       updateMentionMenu();
     });
     msg.addEventListener("click", function () { updateMentionMenu(); });
+    // A screenshot pasted into the composer becomes an attachment, like a drop.
+    msg.addEventListener("paste", function (e) {
+      var dt = e.clipboardData;
+      if (!dt) return;
+      var files = [];
+      Array.prototype.forEach.call(dt.files || [], function (f) {
+        if (f && f.size > 0) files.push(f);
+      });
+      if (!files.length) {
+        Array.prototype.forEach.call(dt.items || [], function (it) {
+          if (it.kind !== "file") return;
+          var f = it.getAsFile();
+          if (f && f.size > 0) files.push(f);
+        });
+      }
+      if (!files.length) return;
+      e.preventDefault();
+      files.forEach(addAttachmentFile);
+    });
   }
   window.addEventListener("resize", placeMentionMenu);
   var threadEl = document.getElementById("thread");
@@ -13721,17 +13761,18 @@
 
   function screenImageDataURL() {
     if (!screenLatest || !screenLatest.length) return "";
-    var edge = screenInput ? 1280 : 768;
-    var quality = 0.6;
-    var limit = screenInput ? 180000 : 100000;
+    // shortcut: fixed edge and quality, raise them if small text stays unreadable
+    var edge = screenInput ? 1920 : 1280;
+    var quality = pictureQuality / 100;
+    var limit = screenInput ? 500000 : 300000;
     var url = "";
     for (var attempt = 0; attempt < 3; attempt++) {
       url = scaledScreenDataURL(edge, quality);
       if (url && url.length <= limit) return url;
       edge = Math.round(edge * 0.7);
-      quality = 0.5;
+      quality = Math.max(0.5, quality - 0.15);
     }
-    if (url && url.length <= 220000) return url;
+    if (url && url.length <= 600000) return url;
     return "";
   }
 
@@ -14013,10 +14054,10 @@
   function canvasJpeg(canvas) {
     if (canvas.toBlob) {
       return new Promise(function (resolve) {
-        canvas.toBlob(function (blob) { resolve(blob || null); }, "image/jpeg", 0.6);
+        canvas.toBlob(function (blob) { resolve(blob || null); }, "image/jpeg", pictureQuality / 100);
       });
     }
-    var url = canvas.toDataURL("image/jpeg", 0.6);
+    var url = canvas.toDataURL("image/jpeg", pictureQuality / 100);
     return fetch(url).then(function (r) { return r.blob(); }).catch(function () { return null; });
   }
 

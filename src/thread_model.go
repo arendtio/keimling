@@ -596,7 +596,7 @@ func (a *Agent) respondMain(ctx context.Context, input []json.RawMessage, extra 
 	input = prepareReasoningInput(input, t.ProviderID, t.Model, a.reasoningOwnerMap())
 	var resp Response
 	var err error
-	input = expandChatFiles(input, t.SeeImages, t.HearAudio)
+	input = expandChatFiles(input, t.SeeImages, t.HearAudio, a.pictureInChat())
 	if a.lowContextOn() {
 		full := filterGrantedTools(definitions(a.Cfg.Web, a.Cfg.OutputFilter, extra), a.instanceToolGrant())
 		narrow := a.narrowBuiltinTools(full)
