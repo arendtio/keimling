@@ -332,7 +332,7 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 			}
 			// A done without a report is a claim without evidence.
 			if len([]rune(strings.TrimSpace(f.Summary))) < 30 {
-				return "finish_task error: a done needs a closing report in summary: what changed, the artifact (path or commit), what you verified, and what stays open", ""
+				return "finish_task error: a done needs a closing report in summary that answers the user's original request first, then what changed, the artifact (path or commit), what you verified, and what stays open", ""
 			}
 		}
 		a.TaskDone = f.Status == "done"
