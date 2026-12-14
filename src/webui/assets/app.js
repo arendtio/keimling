@@ -238,6 +238,7 @@
   var setTraceMatch = document.getElementById("set-trace-match");
   var setSkillsSh = document.getElementById("set-skills-sh");
   var setOutputFilter = document.getElementById("set-output-filter");
+  var setDevcontainer = document.getElementById("set-devcontainer");
   var setOverrideAgentMode = document.getElementById("set-override-agent-mode");
   var editAutopilotText = document.getElementById("edit-autopilot-text");
   var editReviewText = document.getElementById("edit-review-text");
@@ -2502,6 +2503,7 @@
     if (setTraceMatch) setTraceMatch.value = j.trace_match || "";
     if (setSkillsSh) setSkillsSh.checked = j.skills_sh !== false;
     if (setOutputFilter) setOutputFilter.checked = !!j.output_filter;
+    if (setDevcontainer) setDevcontainer.checked = j.devcontainer !== false;
     if (setOverrideAgentMode) setOverrideAgentMode.checked = !!j.override_agent_mode;
     if (setAutopilotInstructionsUndo) setAutopilotInstructionsUndo.hidden = true;
     setMaxSteps.value = j.max_steps != null ? j.max_steps : 200;
@@ -2662,6 +2664,7 @@
       idle_notify: !!(setIdleNotify && setIdleNotify.checked),
       skills_sh: !!(setSkillsSh && setSkillsSh.checked),
       output_filter: !!(setOutputFilter && setOutputFilter.checked),
+      devcontainer: !!(setDevcontainer && setDevcontainer.checked),
     };
     if (agentSettingsLoaded) {
       body.web = setWeb ? setWeb.checked : false;

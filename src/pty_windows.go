@@ -12,15 +12,22 @@ import (
 // interactiveExec attaches the command to the current console. Windows has no
 // POSIX PTY here; the child shares the terminal the user is typing in.
 func interactiveExec(ctx context.Context, shell, command string, timeout time.Duration, extraEnv ...string) string {
+	cmd, notice := devcontainerCommand(ctx, shell, command, threadDirFrom(ctx), extraEnv)
+	if cmd == nil {
+		cmd = shellCommand(shell, command)
+		if dir := threadDirFrom(ctx); dir != "" {
+			cmd.Dir = dir
+		}
+		if len(extraEnv) > 0 {
+			cmd.Env = overlayEnv(os.Environ(), extraEnv)
+		}
+	}
+	return withFallbackNotice(interactiveExecCmd(ctx, cmd, shell, timeout), notice)
+}
+
+func interactiveExecCmd(ctx context.Context, cmd *exec.Cmd, shell string, timeout time.Duration) string {
 	if !isTerminal(os.Stdin.Fd()) {
 		return "interactive execution unavailable: stdin is not a terminal"
-	}
-	cmd := shellCommand(shell, command)
-	if dir := threadDirFrom(ctx); dir != "" {
-		cmd.Dir = dir
-	}
-	if len(extraEnv) > 0 {
-		cmd.Env = overlayEnv(os.Environ(), extraEnv)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	setProcessGroup(cmd)

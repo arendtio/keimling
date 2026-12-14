@@ -369,6 +369,8 @@
         <p class="hint">When on, the agent may search the public skills.sh directory and install a skill you previewed. Off hides those tools entirely.</p>
         <label class="check"><input id="set-output-filter" type="checkbox"> Filter long exec output</label>
         <p class="hint">When on, a side model condenses long command output and every exec call must name what to keep. Off means raw output reaches the model.</p>
+        <label class="check"><input id="set-devcontainer" type="checkbox" checked> Run commands in the project's devcontainer</label>
+        <p class="hint">When on and the workspace has <code>.devcontainer/devcontainer.json</code>, exec runs inside that container. Off keeps every command on the host.</p>
         <label>Max steps
           <input id="set-max-steps" type="number" min="1" step="1">
         </label>

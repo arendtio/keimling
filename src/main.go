@@ -60,7 +60,10 @@ type Config struct {
 	Search                                           searchConfig
 	Web                                              bool
 	// SkillsOff hides the skills.sh search, preview and install tools.
-	SkillsOff       bool
+	SkillsOff bool
+	// DevcontainerOff keeps exec on the host even when the workspace has a
+	// devcontainer config. On by default.
+	DevcontainerOff bool
 	OutputFilter    bool // side model condenses long exec output
 	CompactParallel bool // parallel leaf distill/summarize (API); off for local models
 	// OverrideAgentMode keeps the user mode instead of the definition mode.
@@ -130,6 +133,7 @@ type fileConfig struct {
 		IdleNotify              bool            `json:"idle_notify,omitempty"`
 		OutputFilter            bool            `json:"output_filter,omitempty"`
 		SkillsSh                *bool           `json:"skills_sh,omitempty"`
+		Devcontainer            *bool           `json:"devcontainer,omitempty"`
 	} `json:"features"`
 	Reasoning             string                     `json:"reasoning,omitempty"`
 	VoiceModel            string                     `json:"voice_model,omitempty"`
@@ -654,6 +658,7 @@ func main() {
 	a.Cfg.IdleSound = fc.Features.IdleSound
 	a.Cfg.IdleNotify = fc.Features.IdleNotify
 	a.Cfg.OutputFilter = fc.Features.OutputFilter
+	a.Cfg.DevcontainerOff = fc.Features.Devcontainer != nil && !*fc.Features.Devcontainer
 	a.applyDefinitionApproval()
 	if ch, chErr := loadCharter(*session); chErr == nil {
 		a.Charter = ch
