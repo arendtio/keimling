@@ -407,7 +407,7 @@ func screenPipeWireArgs(node uint32) []string {
 		"pipewiresrc", "fd=3", "path=" + strconv.FormatUint(uint64(node), 10), "do-timestamp=true",
 		"!", "videoconvert",
 		"!", "queue", "max-size-buffers=1", "max-size-bytes=0", "max-size-time=0", "leaky=downstream",
-		"!", "jpegenc", "quality=70",
+		"!", "jpegenc", "quality=" + strconv.Itoa(jpegQuality()),
 		"!", "fdsink", "fd=1", "sync=false",
 	}
 }

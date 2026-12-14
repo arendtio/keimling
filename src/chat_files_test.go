@@ -204,7 +204,7 @@ func TestExpandChatFilesInlinesTextAndGatesSenses(t *testing.T) {
 		{Name: "hi.wav", Path: wav, Source: "temp"},
 	}
 	raw, _ := json.Marshal(map[string]any{"role": "user", "content": joinChatFiles("look", files)})
-	off := expandChatFiles([]json.RawMessage{raw}, false, false)
+	off := expandChatFiles([]json.RawMessage{raw}, false, false, true)
 	var item map[string]any
 	if err := json.Unmarshal(off[0], &item); err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestExpandChatFilesInlinesTextAndGatesSenses(t *testing.T) {
 	if strings.Contains(text, "input_image") || strings.Contains(text, "base64") {
 		t.Fatalf("senses off should not embed media: %s", text)
 	}
-	on := expandChatFiles([]json.RawMessage{raw}, true, true)
+	on := expandChatFiles([]json.RawMessage{raw}, true, true, true)
 	if err := json.Unmarshal(on[0], &item); err != nil {
 		t.Fatal(err)
 	}
@@ -224,20 +224,78 @@ func TestExpandChatFilesInlinesTextAndGatesSenses(t *testing.T) {
 	if !ok || len(parts) < 2 {
 		t.Fatalf("content %#v", item["content"])
 	}
-	blob, _ := json.Marshal(parts)
+	blob, _ := json.Marshal(on[0])
 	s := string(blob)
-	if strings.Contains(s, "input_image") || strings.Contains(s, "iVBORw") {
-		t.Fatalf("image bytes belong on the delegate call: %s", s)
+	if !strings.Contains(s, "input_image") || !strings.Contains(s, "iVBORw") || !strings.Contains(s, imageIncludedCaption) {
+		t.Fatalf("a seeing chat model gets the newest picture: %s", s)
 	}
-	if !strings.Contains(s, "input_audio") || !strings.Contains(s, "# hello") || !strings.Contains(s, imageDelegateHint) {
+	if !strings.Contains(s, "input_audio") || !strings.Contains(s, "# hello") || !strings.Contains(s, img) {
 		t.Fatalf("native parts: %s", s)
 	}
-	if !strings.Contains(s, img) {
-		t.Fatal("path missing while seeing is on")
+	if strings.Contains(s, imageDelegateHint) {
+		t.Fatalf("a picture in this request needs no delegate hint: %s", s)
 	}
-	again := expandChatFiles([]json.RawMessage{raw}, true, true)
-	if !strings.Contains(string(again[0]), img) || strings.Contains(string(again[0]), "input_image") {
-		t.Fatal("a later turn lost the path or gained the bytes")
+	delegated := expandChatFiles([]json.RawMessage{raw}, true, true, false)
+	ds := string(delegated[0])
+	if strings.Contains(ds, "input_image") || strings.Contains(ds, "iVBORw") || !strings.Contains(ds, img) || !strings.Contains(ds, imageDelegateHint) {
+		t.Fatalf("the delegate setting keeps the bytes out of the chat: %s", ds)
+	}
+}
+
+// Only the newest attached picture travels as bytes, so an older one is not
+// sent again on every later turn.
+func TestExpandChatFilesKeepsOnlyTheNewestPicture(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "first.png")
+	second := filepath.Join(dir, "second.jpg")
+	if err := os.WriteFile(first, []byte("first-picture-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("second-picture-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	older, _ := json.Marshal(map[string]any{"role": "user", "content": joinChatFiles("one", []chatFile{{Name: "first.png", Path: first, Source: "temp"}})})
+	newer, _ := json.Marshal(map[string]any{"role": "user", "content": joinChatFiles("two", []chatFile{{Name: "second.jpg", Path: second, Source: "temp"}})})
+	out := expandChatFiles([]json.RawMessage{older, newer}, true, false, true)
+	if strings.Contains(string(out[0]), "input_image") {
+		t.Fatalf("older picture stayed in the request: %s", out[0])
+	}
+	if !strings.Contains(string(out[0]), first) || !strings.Contains(string(out[0]), imageDelegateHint) {
+		t.Fatalf("older picture lost its path or hint: %s", out[0])
+	}
+	if !strings.Contains(string(out[1]), "input_image") || !strings.Contains(string(out[1]), imageIncludedCaption) {
+		t.Fatalf("newest picture is missing: %s", out[1])
+	}
+}
+
+// Every picture of one message travels together. They stop travelling when a
+// newer message brings pictures.
+func TestExpandChatFilesSendsAllPicturesOfOneMessage(t *testing.T) {
+	dir := t.TempDir()
+	var files []chatFile
+	for _, name := range []string{"a.png", "b.png", "c.png"} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("pixels-"+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, chatFile{Name: name, Path: path, Source: "temp"})
+	}
+	three, _ := json.Marshal(map[string]any{"role": "user", "content": joinChatFiles("three shots", files)})
+	later, _ := json.Marshal(map[string]any{"role": "user", "content": "and what about the layout?"})
+	out := expandChatFiles([]json.RawMessage{three, later}, true, false, true)
+	if got := strings.Count(string(out[0]), `"input_image"`); got != 3 {
+		t.Fatalf("three pictures in one message: %d parts: %s", got, out[0])
+	}
+	if strings.Contains(string(out[1]), "input_image") {
+		t.Fatalf("a text-only follow-up must not repeat pictures: %s", out[1])
+	}
+	next, _ := json.Marshal(map[string]any{"role": "user", "content": joinChatFiles("one more", files[:1])})
+	after := expandChatFiles([]json.RawMessage{three, later, next}, true, false, true)
+	if strings.Contains(string(after[0]), "input_image") || !strings.Contains(string(after[0]), imageDelegateHint) {
+		t.Fatalf("older pictures keep only their path: %s", after[0])
+	}
+	if strings.Count(string(after[2]), `"input_image"`) != 1 {
+		t.Fatalf("newest message carries its picture: %s", after[2])
 	}
 }
 

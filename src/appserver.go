@@ -2339,6 +2339,8 @@ type agentSettings struct {
 	VoiceProviderID            *string         `json:"voice_provider_id,omitempty"`
 	VisionModel                *string         `json:"vision_model,omitempty"`
 	VisionProviderID           *string         `json:"vision_provider_id,omitempty"`
+	ImageInput                 *string         `json:"image_input,omitempty"`
+	PictureQuality             *int            `json:"picture_quality,omitempty"`
 	SpeechModel                *string         `json:"speech_model,omitempty"`
 	SpeechProviderID           *string         `json:"speech_provider_id,omitempty"`
 	RealtimeModel              string          `json:"realtime_model,omitempty"`
@@ -2414,6 +2416,8 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"voice_provider_id":             s.agent.Cfg.VoiceProviderID,
 		"vision_model":                  s.agent.Cfg.VisionModel,
 		"vision_provider_id":            s.agent.Cfg.VisionProviderID,
+		"image_input":                   s.agent.Cfg.ImageInput,
+		"picture_quality":               jpegQuality(),
 		"speech_model":                  s.agent.Cfg.SpeechModel,
 		"speech_provider_id":            s.agent.Cfg.SpeechProviderID,
 		"idle_sound":                    s.agent.Cfg.IdleSound,
@@ -2636,6 +2640,16 @@ func (s *appServer) applySettings(body agentSettings) error {
 			cfg.VisionModel = ""
 		} else if body.VisionModel != nil {
 			cfg.VisionModel = strings.TrimSpace(*body.VisionModel)
+		}
+	}
+	if body.PictureQuality != nil {
+		cfg.PictureQuality = *body.PictureQuality
+		setPictureQuality(cfg.PictureQuality)
+	}
+	if body.ImageInput != nil {
+		cfg.ImageInput = strings.TrimSpace(*body.ImageInput)
+		if !strings.EqualFold(cfg.ImageInput, "delegate") {
+			cfg.ImageInput = ""
 		}
 	}
 	if body.SpeechProviderID != nil {
@@ -3169,6 +3183,8 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.VoiceProviderID = cfg.VoiceProviderID
 		fc.VisionModel = cfg.VisionModel
 		fc.VisionProviderID = cfg.VisionProviderID
+		fc.ImageInput = cfg.ImageInput
+		fc.PictureQuality = cfg.PictureQuality
 		fc.SpeechModel = cfg.SpeechModel
 		fc.SpeechProviderID = cfg.SpeechProviderID
 		fc.Features.IdleSound = cfg.IdleSound
@@ -3760,17 +3776,15 @@ func (s *appServer) acceptAgentText(text, from, kind, view string) (queued bool,
 	if s.startAgentRun(text) {
 		return false, nil
 	}
-	// Busy: steer the in-flight run (same idea as CLI typing while working).
-	s.mu.Lock()
-	agent := s.agent
-	s.mu.Unlock()
-	if agent != nil && agent.Control != nil {
-		select {
-		case agent.Control.events <- controlEvent{kind: "steer", text: text}:
-			return true, nil
-		default:
-			return false, fmt.Errorf("steering queue is full")
-		}
+	// Busy: steer the in-flight run of that chat (same idea as CLI typing
+	// while working). The shell's own chat runs on a forked agent, so the
+	// run's agent is the one that reads steering — not the idle shell.
+	chat := strings.TrimSpace(view)
+	if chat == "" {
+		chat = s.shellThreadID()
+	}
+	if queued, err := s.steerThread(chat, text); err == nil {
+		return queued, nil
 	}
 	// Durable wake queue for agent instances (alarms / multi-agent).
 	if inst == "" {

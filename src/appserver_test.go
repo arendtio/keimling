@@ -1169,3 +1169,33 @@ func TestWatchesEndpointListsTheViewedThreadWatches(t *testing.T) {
 		t.Fatalf("watches: %#v", body.Watches)
 	}
 }
+
+// A workspace shell's own chat runs on a forked agent too (runAgentFor). A
+// message typed while that run is live must reach the running agent, not the
+// idle shell runtime that holds no Control.
+func TestAcceptAgentTextSteersTheShellChatsOwnRun(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: "main"}}
+	fork := &Agent{Control: newTaskControl(func() {})}
+	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: shell})
+	srv.mu.Lock()
+	srv.runs["main"] = &Run{Agent: fork, Cancel: func() {}}
+	srv.mu.Unlock()
+
+	queued, err := srv.acceptAgentText("please pivot", "user", "message", "main")
+	if err != nil || !queued {
+		t.Fatalf("steer own run: queued=%v err=%v", queued, err)
+	}
+	select {
+	case ev := <-fork.Control.events:
+		if ev.kind != "steer" || ev.text != "please pivot" {
+			t.Fatalf("event %#v", ev)
+		}
+	default:
+		t.Fatal("expected steer event on the shell chat's run")
+	}
+}

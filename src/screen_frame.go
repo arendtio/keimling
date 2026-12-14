@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -80,6 +81,24 @@ func withScreenShare(uploads []chatFile) []chatFile {
 }
 
 var errScreenCancelled = errors.New("cancelled")
+
+// pictureQuality is the JPEG quality for shared pictures, 50..100. Zero keeps
+// the default. A higher value is a larger picture.
+var pictureQuality atomic.Int32
+
+func setPictureQuality(percent int) {
+	if percent < 50 || percent > 100 {
+		percent = 0
+	}
+	pictureQuality.Store(int32(percent))
+}
+
+func jpegQuality() int {
+	if q := int(pictureQuality.Load()); q >= 50 {
+		return q
+	}
+	return 90
+}
 
 // screenCast is one live share chosen in the desktop dialog.
 type screenCast struct {

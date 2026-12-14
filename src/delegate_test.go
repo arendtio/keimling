@@ -135,7 +135,8 @@ func TestDelegateImageUsesTheSeeingModelOnce(t *testing.T) {
 	}
 
 	raw, _ := json.Marshal(map[string]any{"role": "user", "content": joinChatFiles("look", []chatFile{{Name: "shot.png", Path: img, Source: "temp"}})})
-	main := expandChatFiles([]json.RawMessage{raw}, true, false)
+	// The delegate setting keeps the bytes out of the chat even when the chat model can see.
+	main := expandChatFiles([]json.RawMessage{raw}, true, false, false)
 	mainText := string(main[0])
 	if strings.Contains(mainText, encoded) || strings.Contains(mainText, "input_image") || !strings.Contains(mainText, img) || !strings.Contains(mainText, imageDelegateHint) {
 		t.Fatalf("main input: %s", mainText)
