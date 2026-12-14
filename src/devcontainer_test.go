@@ -167,3 +167,52 @@ func TestDevcontainerSettingDefaultsOn(t *testing.T) {
 		t.Fatal("enabled setting not applied")
 	}
 }
+
+// devcontainer.json allows comments and trailing commas on top of JSON.
+func TestReadDevcontainerConfigAcceptsJSONC(t *testing.T) {
+	root := devcontainerProject(t, "")
+	path := filepath.Join(root, "devcontainer.json")
+	text := "\xef\xbb\xbf// leading comment\n" + `{
+  /* block
+     comment */
+  "name": "demo",
+  "image": "alpine", // trailing comment
+  "containerEnv": {
+    "URL": "https://example.com/a//b", // the // inside the string stays
+  },
+  "postCreateCommand": ["echo one", "echo two",],
+}`
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := readDevcontainerConfig(path)
+	if err != nil {
+		t.Fatalf("config with comments failed: %v", err)
+	}
+	if cfg.Image != "alpine" {
+		t.Fatalf("image = %q", cfg.Image)
+	}
+	if cfg.ContainerEnv["URL"] != "https://example.com/a//b" {
+		t.Fatalf("string literal damaged: %q", cfg.ContainerEnv["URL"])
+	}
+	if cfg.PostCreateCommand != "echo one && echo two" {
+		t.Fatalf("postCreateCommand = %q", cfg.PostCreateCommand)
+	}
+}
+
+// postCreateCommand may be an object of commands, per the schema.
+func TestReadDevcontainerConfigPostCreateObject(t *testing.T) {
+	root := devcontainerProject(t, "")
+	path := filepath.Join(root, "devcontainer.json")
+	text := `{"image":"alpine","postCreateCommand":{"b":"echo b","a":"echo a"}}`
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := readDevcontainerConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PostCreateCommand != "echo a && echo b" {
+		t.Fatalf("postCreateCommand = %q", cfg.PostCreateCommand)
+	}
+}
