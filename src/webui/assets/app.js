@@ -1557,7 +1557,12 @@
     if (paneSpend) paneSpend.hidden = tab !== "spend";
     saveSettingsBtn.hidden = true;
     connectBtn.hidden = tab !== "connection";
-    if (tab === "secrets" && connected) loadCredentialsUI();
+    if (tab === "secrets" && connected) {
+      // The tool picker needs both lists; both loaders are cached elsewhere.
+      if (!mcpServersCache.length) loadMcpServers();
+      if (!agentToolCatalog.length) loadDefinitions().catch(function () {});
+      loadCredentialsUI();
+    }
     if (tab === "plugins" && connected) loadPlugins();
     if (tab === "skills" && connected) {
       loadSkillsList().catch(function (err) { showSkillsErr(String(err.message || err)); });
@@ -1663,7 +1668,10 @@
     if (credEditDescription) credEditDescription.value = c ? (c.description || "") : "";
     if (credEditType) credEditType.value = (c && c.type) || "password";
     if (credEditService) credEditService.value = c ? (c.service || "") : "";
-    if (credEditTools) credEditTools.value = c && c.allowed_tools ? c.allowed_tools.join(", ") : "";
+    var allowed = (c && c.allowed_tools) || [];
+    var concrete = toolPickerConcrete();
+    if (credEditTools) credEditTools.value = allowed.filter(function (n) { return !concrete[n]; }).join(", ");
+    renderToolPicker(document.getElementById("cred-edit-picker"), { selected: allowed, patterns: false });
     if (credEditInject) credEditInject.value = c ? (c.inject_arg || "") : "";
     if (credEditInjectEnv) credEditInjectEnv.value = c ? (c.inject_env || "") : "";
     if (credEditSecret) {
@@ -1697,7 +1705,7 @@
     if (credEditToolsHint) {
       credEditToolsHint.textContent = ssh
         ? "Write exec. Git and ssh run as a shell command."
-        : "Write exec for a shell command, or an MCP tool name such as mcp__server__tool. Separate several names with commas.";
+        : "Tick a tool or a whole server above, or write names and patterns here: exec, mcp__server, mcp__server__*, mcp__*__read_*.";
     }
     if (credEditSecretTitle) credEditSecretTitle.textContent = ssh ? "Private key" : "Secret";
     if (credEditSecretHint) {
@@ -1713,7 +1721,10 @@
   }
 
   function saveCredentialEditor() {
-    var tools = (credEditTools && credEditTools.value || "").split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+    var tools = checkedToolNames(document.getElementById("cred-edit-picker"));
+    splitToolList(credEditTools && credEditTools.value).forEach(function (n) {
+      if (tools.indexOf(n) < 0) tools.push(n);
+    });
     var body = {
       name: credEditName ? credEditName.value.trim() : "",
       description: credEditDescription ? credEditDescription.value.trim() : "",
@@ -5104,88 +5115,159 @@
     return parts.length >= 3 ? parts.slice(2).join("__") : exposed;
   }
 
-  function serverChoiceOn(grant, opts) {
-    if (opts.mcp) {
-      if (opts.mcp.granted_all) return true;
-      return (opts.mcp.granted || []).indexOf(grant) >= 0;
+  // One tool selection for the whole app: credentials and agent grants use the
+  // same rows. A checkbox carries data-tool-names, so checkedToolNames reads it
+  // anywhere; the pattern field takes names that the rows do not list.
+  function splitToolList(text) {
+    return String(text || "").split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+
+  function toolPickerConcrete() {
+    var known = {};
+    (agentToolCatalog || []).forEach(function (t) { if (t && t.name) known[t.name] = true; });
+    (mcpServersCache || []).forEach(function (s) {
+      (s.tools || []).forEach(function (t) { known[t] = true; });
+    });
+    return known;
+  }
+
+  function toolPickerRow(labelText, value, checked, disabled, partial) {
+    var label = document.createElement("label");
+    label.className = "agent-cap";
+    var box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.toolNames = value;
+    box.checked = !!checked;
+    if (partial && partial.length) {
+      box.indeterminate = true;
+      box.dataset.partialNames = partial.join(",");
     }
-    var names = opts.granted;
-    if (!Array.isArray(names)) return true;
-    if (names.indexOf("mcp") >= 0) return true;
-    return names.indexOf(grant) >= 0;
+    if (disabled) box.disabled = true;
+    box.addEventListener("change", markAgentAccessUnsaved);
+    var text = document.createElement("span");
+    text.textContent = labelText;
+    label.appendChild(box);
+    label.appendChild(text);
+    return label;
   }
 
-  function serverChoiceAllowed(grant, opts) {
-    if (!opts.mcp) return true;
-    if (opts.mcp.allowed_all) return true;
-    return (opts.mcp.allowed || []).indexOf(grant) >= 0;
-  }
-
-  function renderMCPServers(el, opts) {
+  function toolPickerSection(titleText) {
     var block = document.createElement("section");
     block.className = "agent-mcp-block";
     var title = document.createElement("h3");
     title.className = "settings-section-title";
-    title.textContent = "MCP servers";
+    title.textContent = titleText;
     block.appendChild(title);
+    return block;
+  }
+
+  // renderToolPicker draws internal tools, every MCP server (whole server, single
+  // tools) and the pattern field. opts.selected is what is currently granted.
+  function renderToolPicker(el, opts) {
+    if (!el) return;
+    opts = opts || {};
+    var selected = opts.selected || [];
+    var on = {};
+    selected.forEach(function (n) { if (n) on[n] = true; });
+    var all = opts.all === true;
+    var concrete = toolPickerConcrete();
+    el.innerHTML = "";
+
+    if (opts.internal !== false) {
+      var internal = toolPickerSection("Keimling tools");
+      var grid = document.createElement("div");
+      grid.className = "tool-picker-grid";
+      (agentToolCatalog || []).forEach(function (t) {
+        if (!t || !t.name) return;
+        var st = opts.states ? opts.states[t.name] : null;
+        if (opts.states && (!st || st.allowed === false)) return;
+        grid.appendChild(toolPickerRow(t.label || t.name, t.name, all || !!on[t.name], !!opts.lock));
+      });
+      internal.appendChild(grid);
+      el.appendChild(internal);
+    }
+
+    (mcpServersCache || []).forEach(function (s) {
+      var grant = s.grant || "";
+      if (!grant) return;
+      if (opts.mcp && opts.mcp.allowed && opts.mcp.allowed_all !== true && opts.mcp.allowed.indexOf(grant) < 0) return;
+      var block = toolPickerSection(s.name || grant);
+      var tools = s.tools || [];
+      var partial = all ? [] : tools.filter(function (t) { return on[t]; });
+      var whole = all || !!on[grant] || (tools.length > 0 && partial.length === tools.length);
+      block.appendChild(toolPickerRow("whole server", grant, whole, !!opts.lock, partial.length && partial.length < tools.length ? partial : null));
+      if (opts.perTool === false) {
+        var listed = document.createElement("p");
+        listed.className = "hint";
+        listed.textContent = tools.length
+          ? tools.map(function (t) { return mcpShortTool(t, grant); }).join(", ")
+          : (s.error ? "Not connected" : "No tools yet");
+        block.appendChild(listed);
+        el.appendChild(block);
+        return;
+      }
+      var grid = document.createElement("div");
+      grid.className = "tool-picker-grid";
+      tools.forEach(function (t) {
+        grid.appendChild(toolPickerRow(mcpShortTool(t, grant), t, all || !!on[t], !!opts.lock));
+      });
+      if (!tools.length) {
+        var none = document.createElement("p");
+        none.className = "hint";
+        none.textContent = s.error ? "Not connected" : "No tools yet";
+        block.appendChild(none);
+      }
+      block.appendChild(grid);
+      el.appendChild(block);
+    });
+
+    if (opts.patterns === false) return;
+    var patterns = selected.filter(function (n) { return n && !concrete[n]; });
+    var wrap = document.createElement("label");
+    wrap.className = "tool-picker-patterns";
+    var hint = document.createElement("span");
+    hint.className = "hint";
+    hint.textContent = "More tools as names or patterns, comma separated: mcp__Operations, mcp__Operations__*, mcp__*__read_*.";
+    var input = document.createElement("input");
+    input.type = "text";
+    input.autocomplete = "off";
+    input.placeholder = "mcp__Operations__*";
+    input.value = all ? "" : patterns.join(", ");
+    input.setAttribute("data-tool-patterns", "1");
+    wrap.appendChild(hint);
+    wrap.appendChild(input);
+    el.appendChild(wrap);
+  }
+
+  function renderMCPServers(el, opts) {
+    if (!el) return;
+    opts = opts || {};
+    var block = toolPickerSection("MCP servers");
     var hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "A server is on or off as a whole. The names are that server’s tools.";
+    hint.textContent = "A server is on or off as a whole, or tick single tools. Patterns work too.";
     block.appendChild(hint);
-    var known = mcpServersCache || [];
-    var servers = known.filter(function (s) {
-      return serverChoiceAllowed(s.grant || "", opts);
-    });
-    if (!servers.length) {
-      var empty = document.createElement("p");
-      empty.className = "hint";
-      empty.textContent = known.length ? "This definition has no MCP servers." : "No MCP servers.";
-      block.appendChild(empty);
-      el.appendChild(block);
-      return;
-    }
-    var table = document.createElement("table");
-    table.className = "agent-tool-table";
-    var head = document.createElement("thead");
-    var hr = document.createElement("tr");
-    ["Server", "Tools"].forEach(function (label) {
-      var th = document.createElement("th");
-      th.scope = "col";
-      th.textContent = label;
-      hr.appendChild(th);
-    });
-    head.appendChild(hr);
-    var body = document.createElement("tbody");
-    servers.forEach(function (s) {
-      var grant = s.grant || "";
-      var tr = document.createElement("tr");
-      var server = document.createElement("th");
-      server.scope = "row";
-      var label = document.createElement("label");
-      label.className = "agent-cap";
-      var box = document.createElement("input");
-      box.type = "checkbox";
-      box.dataset.toolNames = grant;
-      box.checked = serverChoiceOn(grant, opts);
-      if (opts.lock) box.disabled = true;
-      box.addEventListener("change", markAgentAccessUnsaved);
-      var name = document.createElement("span");
-      name.textContent = s.name || grant;
-      label.appendChild(box);
-      label.appendChild(name);
-      server.appendChild(label);
-      var tools = document.createElement("td");
-      var list = (s.tools || []).map(function (tool) { return mcpShortTool(tool, grant); });
-      tools.textContent = list.length ? list.join(", ") : (s.error ? "Not connected" : "No tools yet");
-      if (!list.length) tools.className = "agent-cap-empty";
-      tr.appendChild(server);
-      tr.appendChild(tools);
-      body.appendChild(tr);
-    });
-    table.appendChild(head);
-    table.appendChild(body);
-    block.appendChild(table);
+    var body = document.createElement("div");
+    block.appendChild(body);
     el.appendChild(block);
+    var selected = [];
+    var all = true;
+    if (opts.mcp) {
+      all = !!opts.mcp.granted_all;
+      selected = opts.mcp.granted || [];
+    } else if (Array.isArray(opts.granted)) {
+      all = false;
+      selected = opts.granted;
+    }
+    renderToolPicker(body, {
+      internal: false,
+      perTool: false,
+      selected: selected,
+      all: all,
+      states: opts.states,
+      lock: opts.lock,
+      mcp: opts.mcp,
+    });
   }
 
   function checkedToolNames(el) {
@@ -5204,6 +5286,10 @@
         return;
       }
       if (box.checked) (box.dataset.toolNames || "").split(",").forEach(add);
+    });
+    // The same selection also takes names and patterns the rows do not list.
+    el.querySelectorAll("input[data-tool-patterns]").forEach(function (input) {
+      splitToolList(input.value).forEach(add);
     });
     return names;
   }

@@ -500,6 +500,29 @@ func (m *MCPManager) ToolDefs() []map[string]any {
 	return out
 }
 
+// DeclaredParams lists the argument names a loaded MCP tool declares, so a
+// secret is only injected into an argument the tool actually accepts.
+func (m *MCPManager) DeclaredParams(exposed string) map[string]bool {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, d := range m.defs {
+		if n, _ := d["name"].(string); n != exposed {
+			continue
+		}
+		params, _ := d["parameters"].(map[string]any)
+		props, _ := params["properties"].(map[string]any)
+		out := make(map[string]bool, len(props))
+		for k := range props {
+			out[k] = true
+		}
+		return out
+	}
+	return nil
+}
+
 func (m *MCPManager) noteAllow(name string, tools []string) {
 	if m == nil {
 		return

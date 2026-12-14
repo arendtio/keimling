@@ -877,6 +877,15 @@ button.wide { width: 100%; max-width: 100%; }
 .agent-mcp-block { margin-top: 1.1rem; }
 .agent-mcp-block h3 { margin: 0 0 0.2rem; }
 .agent-mcp-block .agent-tool-table th[scope="row"] { width: 14rem; }
+.tool-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.15rem 0.9rem;
+  margin: 0.3rem 0 0 1.45rem;
+}
+.tool-picker-patterns { display: block; margin-top: 1.1rem; }
+.tool-picker-patterns input { width: 100%; }
+.tool-picker-wrap .tool-picker { max-height: 20rem; overflow-y: auto; }
 .agent-cap:has(input:disabled) { opacity: 0.45; }
 .agent-access-follow {
   margin: 0 0 0.45rem;
