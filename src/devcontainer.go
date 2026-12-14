@@ -12,6 +12,7 @@ package main
 // If none works, commands run on the host and the tool result says why.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -38,6 +39,8 @@ type devcontainerConfig struct {
 	ContainerEnv      map[string]string
 	PostCreateCommand string
 	WorkspaceFolder   string
+	DockerComposeFile bool
+	Features          map[string]any
 }
 
 type dcState struct {
@@ -138,18 +141,25 @@ func bringUpDevcontainer(root string) (string, string) {
 	if err != nil {
 		return "", "devcontainer: " + err.Error() + "; ran on host"
 	}
+	if cfg.DockerComposeFile {
+		return "", "devcontainer: dockerComposeFile needs the devcontainer CLI; ran on host"
+	}
 	return startDevcontainer(ctx, root, cfgPath, cfg)
 }
 
 // startDevcontainer builds and starts a container from the config subset
 // keimling understands. Used when the devcontainer CLI is not installed.
 func startDevcontainer(ctx context.Context, root, cfgPath string, cfg *devcontainerConfig) (string, string) {
+	warn := ""
+	if len(cfg.Features) > 0 {
+		warn = "devcontainer: features were ignored without the devcontainer CLI"
+	}
 	name := "keimling-" + dcHash(root)
 	if out, err := dcOutput(ctx, root, "docker", "ps", "-aq", "--filter", "name=^"+name+"$"); err == nil && strings.TrimSpace(out) != "" {
 		if out, err := dcOutput(ctx, root, "docker", "start", name); err != nil {
 			return "", "devcontainer: docker start failed: " + dcErrLine(out, err) + "; ran on host"
 		}
-		return name, ""
+		return name, warn
 	}
 	image := strings.TrimSpace(cfg.Image)
 	if cfg.BuildFile != "" {
@@ -187,7 +197,7 @@ func startDevcontainer(ctx context.Context, root, cfgPath string, cfg *devcontai
 			return name, "devcontainer: postCreateCommand failed: " + dcErrLine(out, err)
 		}
 	}
-	return name, ""
+	return name, warn
 }
 
 // findDevcontainer returns the id of a container that already runs for root.
@@ -201,25 +211,111 @@ func findDevcontainer(root string) string {
 	return strings.TrimSpace(out)
 }
 
+// stripJSONC removes what devcontainer.json allows on top of plain JSON:
+// // and /* */ comments, trailing commas and a leading byte order mark.
+// String literals stay untouched, so a URL such as "https://…" survives.
+func stripJSONC(data []byte) []byte {
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	// Pass 1: drop comments, keeping string literals intact. A comma before a
+	// closing brace may be followed by a comment, so trailing commas only go
+	// once the comments are gone.
+	clean := make([]byte, 0, len(data))
+	inString, escaped := false, false
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		if inString {
+			clean = append(clean, c)
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		switch {
+		case c == '"':
+			inString = true
+			clean = append(clean, c)
+		case c == '/' && i+1 < len(data) && data[i+1] == '/':
+			for i < len(data) && data[i] != '\n' {
+				i++
+			}
+			clean = append(clean, '\n')
+		case c == '/' && i+1 < len(data) && data[i+1] == '*':
+			for i += 2; i+1 < len(data) && !(data[i] == '*' && data[i+1] == '/'); i++ {
+			}
+			if i+1 < len(data) {
+				i++ // step onto '/', the loop increment leaves the comment
+			} else {
+				i = len(data) // unterminated comment ends the file
+			}
+			clean = append(clean, ' ')
+		default:
+			clean = append(clean, c)
+		}
+	}
+	// Pass 2: drop commas that sit right before a closing brace or bracket.
+	out := make([]byte, 0, len(clean))
+	inString, escaped = false, false
+	for i := 0; i < len(clean); i++ {
+		c := clean[i]
+		if inString {
+			out = append(out, c)
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			out = append(out, c)
+			continue
+		}
+		if c == ',' {
+			j := i + 1
+			for j < len(clean) && (clean[j] == ' ' || clean[j] == '\t' || clean[j] == '\n' || clean[j] == '\r') {
+				j++
+			}
+			if j < len(clean) && (clean[j] == '}' || clean[j] == ']') {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
 func readDevcontainerConfig(path string) (*devcontainerConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	var raw struct {
-		Image           string            `json:"image"`
-		Build           json.RawMessage   `json:"build"`
-		ContainerEnv    map[string]string `json:"containerEnv"`
-		PostCreate      any               `json:"postCreateCommand"`
-		WorkspaceFolder string            `json:"workspaceFolder"`
+		Image             string            `json:"image"`
+		Build             json.RawMessage   `json:"build"`
+		ContainerEnv      map[string]string `json:"containerEnv"`
+		PostCreate        any               `json:"postCreateCommand"`
+		WorkspaceFolder   string            `json:"workspaceFolder"`
+		DockerComposeFile any               `json:"dockerComposeFile"`
+		Features          map[string]any    `json:"features"`
 	}
-	if err := json.Unmarshal(data, &raw); err != nil {
+	if err := json.Unmarshal(stripJSONC(data), &raw); err != nil {
 		return nil, fmt.Errorf("%s: %v", path, err)
 	}
 	cfg := &devcontainerConfig{
-		Image:           strings.TrimSpace(raw.Image),
-		ContainerEnv:    raw.ContainerEnv,
-		WorkspaceFolder: strings.TrimSpace(raw.WorkspaceFolder),
+		Image:             strings.TrimSpace(raw.Image),
+		ContainerEnv:      raw.ContainerEnv,
+		WorkspaceFolder:   strings.TrimSpace(raw.WorkspaceFolder),
+		DockerComposeFile: raw.DockerComposeFile != nil,
+		Features:          raw.Features,
 	}
 	if len(raw.Build) > 0 {
 		var b struct {
@@ -239,6 +335,20 @@ func readDevcontainerConfig(path string) (*devcontainerConfig, error) {
 		var parts []string
 		for _, item := range v {
 			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				parts = append(parts, strings.TrimSpace(s))
+			}
+		}
+		cfg.PostCreateCommand = strings.Join(parts, " && ")
+	case map[string]any:
+		// The schema allows an object of commands that all run in order.
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var parts []string
+		for _, k := range keys {
+			if s, ok := v[k].(string); ok && strings.TrimSpace(s) != "" {
 				parts = append(parts, strings.TrimSpace(s))
 			}
 		}

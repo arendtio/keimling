@@ -41,6 +41,13 @@ docker, or when no container can be started, commands stay on the host and the
 notice says why. Inside a container there is no host-side working-directory
 tracking: `cd` affects one command, not the thread.
 
+`devcontainer.json` is read as JSON with comments: `//` and `/* */` comments,
+trailing commas and a byte order mark are accepted (`stripJSONC`). `image`,
+`build`, `containerEnv` and `postCreateCommand` (string, array or object) are
+honoured. `features` needs the devcontainer CLI; without it they are skipped
+with a notice. `dockerComposeFile` needs the CLI too — without it the command
+stays on the host with a notice.
+
 Settings → "Run commands in the project's devcontainer"
 (`features.devcontainer`) turns the whole route off and keeps every command on
 the host; it is on by default.
