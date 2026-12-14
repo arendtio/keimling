@@ -443,10 +443,12 @@
               <input id="cred-edit-service" type="text" autocomplete="off" placeholder="git.example.org, github.com">
               <span id="cred-edit-service-hint" class="hint"></span>
             </label>
-            <label>Tools that may use this
-              <input id="cred-edit-tools" type="text" autocomplete="off" placeholder="exec">
+            <div class="tool-picker-wrap">
+              <span class="hint">Tools that may use this. Tick a tool or a whole server, or write a pattern such as <code>mcp__Operations__*</code>.</span>
+              <div id="cred-edit-picker" class="tool-picker" aria-label="Tools that may use this"></div>
+              <input id="cred-edit-tools" type="text" autocomplete="off" placeholder="exec, mcp__Operations, mcp__*__read_*" data-tool-patterns>
               <span id="cred-edit-tools-hint" class="hint"></span>
-            </label>
+            </div>
             <label id="cred-edit-inject-label">Argument on an MCP tool
               <input id="cred-edit-inject" type="text" autocomplete="off" placeholder="password">
               <span class="hint">The argument that receives the value, such as password. Leave this blank and Keimling picks a default for the type. Change it when the tool calls the argument something else.</span>

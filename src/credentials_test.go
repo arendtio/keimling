@@ -63,14 +63,14 @@ func TestUnauthorizedCredentialID(t *testing.T) {
 
 func TestMCPToolWithoutVaultSkipsCredential(t *testing.T) {
 	b := NewCredentialBroker(filepath.Join(t.TempDir(), "config.json"))
-	out, sec, err := b.prepareToolArgs("mcp__Operations__list_projects", `{}`)
+	out, sec, err := b.prepareToolArgs("mcp__Operations__list_projects", `{}`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sec != "" || strings.Contains(out, "credential") {
 		t.Fatalf("out %q secret %q", out, sec)
 	}
-	_, _, err = b.prepareToolArgs("mcp__Operations__list_projects", `{"credential_id":"missing"}`)
+	_, _, err = b.prepareToolArgs("mcp__Operations__list_projects", `{"credential_id":"missing"}`, nil)
 	if err == nil || !strings.Contains(err.Error(), "vault locked") {
 		t.Fatalf("named credential: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestMCPToolWithoutVaultSkipsCredential(t *testing.T) {
 	if !locked.Exists() || locked.Unlocked() {
 		t.Fatal("want a locked vault")
 	}
-	if _, _, err := locked.prepareToolArgs("mcp__Operations__list_projects", `{}`); err != nil {
+	if _, _, err := locked.prepareToolArgs("mcp__Operations__list_projects", `{}`, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -99,7 +99,7 @@ func TestPrepareToolArgsInjectAndStrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, sec, err := b.prepareToolArgs("mcp__xmpp__send", `{"recipient":"a@b","message":"hi","credential_id":"x"}`)
+	out, sec, err := b.prepareToolArgs("mcp__xmpp__send", `{"recipient":"a@b","message":"hi","credential_id":"x"}`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

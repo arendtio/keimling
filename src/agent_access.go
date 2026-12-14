@@ -126,10 +126,7 @@ func definitionAllowsName(def *[]string, name string) bool {
 	}
 	name = canonicalTool(name)
 	for _, g := range *def {
-		if canonicalTool(g) == name {
-			return true
-		}
-		if g == "mcp" && isMCPServerGrant(name) {
+		if toolAllowed(g, name) {
 			return true
 		}
 	}
@@ -298,13 +295,7 @@ func toolNameGranted(grant []string, name string) bool {
 	}
 	name = canonicalTool(name)
 	for _, g := range grant {
-		if canonicalTool(g) == name {
-			return true
-		}
-		if g == "mcp" && strings.HasPrefix(name, "mcp__") {
-			return true
-		}
-		if isMCPServerGrant(g) && g != "mcp" && strings.HasPrefix(name, g+"__") {
+		if toolAllowed(g, name) {
 			return true
 		}
 	}

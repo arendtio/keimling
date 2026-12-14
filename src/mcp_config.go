@@ -468,7 +468,7 @@ func mcpToolAlwaysAllowed(configPath, exposed string) bool {
 	}
 	for _, cfg := range LoadMCPServerConfigs(configPath) {
 		for _, name := range cfg.AllowTools {
-			if name == exposed {
+			if toolAllowed(name, exposed) {
 				return true
 			}
 		}

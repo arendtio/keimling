@@ -109,7 +109,11 @@ type mcpDone struct {
 func (a *Agent) callMCPTool(ctx context.Context, name, args string) mcpDone {
 	secret := ""
 	if a.Credentials != nil {
-		prepared, sec, err := a.Credentials.prepareToolArgs(name, args)
+		var declared map[string]bool
+		if a.MCP != nil {
+			declared = a.MCP.DeclaredParams(name)
+		}
+		prepared, sec, err := a.Credentials.prepareToolArgs(name, args, declared)
 		if err != nil {
 			return mcpDone{display: "credential error: " + err.Error()}
 		}
