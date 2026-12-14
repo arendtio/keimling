@@ -22,6 +22,8 @@ type (
 	cwdSlotKey struct{}
 	wsRootKey  struct{}
 	modeKey    struct{}
+	// devcontainerOffKey marks a run that must keep exec on the host.
+	devcontainerOffKey struct{}
 )
 
 // yolo reports whether this agent runs without any gate or path check.
@@ -72,6 +74,7 @@ func (a *Agent) bindDirs(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, wsRootKey{}, root)
 	ctx = context.WithValue(ctx, cwdSlotKey{}, a.cwdSlot())
 	ctx = context.WithValue(ctx, modeKey{}, a.Cfg.Mode)
+	ctx = context.WithValue(ctx, devcontainerOffKey{}, a.Cfg.DevcontainerOff)
 	return ctx
 }
 

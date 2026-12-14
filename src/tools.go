@@ -167,7 +167,16 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 		slot := cwdSlotFrom(ctx)
 		dir, notice := commandDir(ctx)
 		reply := func(s string) string { return withFallbackNotice(s, notice) }
-		if dir != "" {
+		shell := selectedShell()
+		binDir := pluginExecDir()
+		// A devcontainer runs the command via docker exec. Its host-side cwd
+		// marker would point nowhere inside the container, so the marker is
+		// only used when the command stays on the host.
+		dcCmd, dcNotice := devcontainerCommand(ctx, shell, x.Command, dir, extraEnv)
+		if dcNotice != "" {
+			notice = strings.TrimSpace(notice + " " + dcNotice)
+		}
+		if dcCmd == nil && dir != "" {
 			f, ferr := os.CreateTemp("", "keimling-cwd-*")
 			if ferr != nil {
 				return reply("working directory: " + ferr.Error())
@@ -192,8 +201,6 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 		}
 		runCtx, cancel := context.WithTimeout(ctx, time.Duration(x.TimeoutSeconds)*time.Second)
 		defer cancel()
-		shell := selectedShell()
-		binDir := pluginExecDir()
 		if x.Interactive {
 			env := append([]string{}, extraEnv...)
 			if binDir != "" {
@@ -201,15 +208,18 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 			}
 			return reply(interactiveExec(runCtx, shell, command, time.Duration(x.TimeoutSeconds)*time.Second, env...))
 		}
-		cmd := shellCommand(shell, command)
-		if dir != "" {
-			cmd.Dir = dir
-		}
-		if len(extraEnv) > 0 || binDir != "" {
-			cmd.Env = commandEnv(extraEnv, binDir)
+		cmd := dcCmd
+		if cmd == nil {
+			cmd = shellCommand(shell, command)
+			if dir != "" {
+				cmd.Dir = dir
+			}
+			if len(extraEnv) > 0 || binDir != "" {
+				cmd.Env = commandEnv(extraEnv, binDir)
+			}
 		}
 		// sudo prompts use /dev/tty during a separate credential refresh.
-		if commandUsesSudo(x.Command) {
+		if dcCmd == nil && commandUsesSudo(x.Command) {
 			if err := authorizeSudo(ctx); err != nil {
 				return "sudo authorization failed: " + err.Error()
 			}

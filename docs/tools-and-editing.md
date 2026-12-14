@@ -23,6 +23,28 @@ once, and the thread stays on the workspace root for later commands
 (REQ-WS-12). Nothing recreates the removed directory, and a path the command
 itself names — `cd missing && …` — stays the command's own error.
 
+## Devcontainers
+
+When the workspace root holds `.devcontainer/devcontainer.json` (or
+`.devcontainer.json`), `exec` runs the project's commands inside that
+container instead of on the host; the tool result then starts with a
+`devcontainer: <id>` notice. Three routes are tried, cheapest first:
+a container already running for this folder (VS Code, devcontainer CLI), then
+the `devcontainer` CLI itself, then `docker build`/`docker run` from the parts
+of the config keimling reads on its own (`image` or `build`, `containerEnv`,
+`postCreateCommand`). Everything else — `features`, `mounts`, `runArgs`,
+`remoteEnv` — needs the CLI.
+
+The workspace is mounted at the same absolute path inside the container, so
+`read_file`, `write_file` and `edit_file` keep working on host paths. Without
+docker, or when no container can be started, commands stay on the host and the
+notice says why. Inside a container there is no host-side working-directory
+tracking: `cd` affects one command, not the thread.
+
+Settings → "Run commands in the project's devcontainer"
+(`features.devcontainer`) turns the whole route off and keeps every command on
+the host; it is on by default.
+
 ## Reading files
 
 `read_file` reads a whole file (`start_line` and `end_line` both `0`) or an

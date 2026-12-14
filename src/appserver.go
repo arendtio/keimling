@@ -2330,6 +2330,7 @@ type agentSettings struct {
 	TraceMatch                 *string         `json:"trace_match,omitempty"`
 	OutputFilter               *bool           `json:"output_filter,omitempty"`
 	SkillsSh                   *bool           `json:"skills_sh,omitempty"`
+	Devcontainer               *bool           `json:"devcontainer,omitempty"`
 	OverrideAgentMode          *bool           `json:"override_agent_mode,omitempty"`
 	MaxSteps                   *int            `json:"max_steps,omitempty"`
 	MCPParallel                *int            `json:"mcp_parallel,omitempty"`
@@ -2400,6 +2401,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"approval_policy_custom":        strings.TrimSpace(s.agent.Cfg.ApprovalPolicy) != "" && s.agent.Cfg.ApprovalPolicyReplace,
 		"tool_ask":                      builtinToolChoices(s.agent.Cfg.ToolAsk),
 		"artifact_proxy":                s.agent.Cfg.ArtifactProxy,
+		"devcontainer":                  !s.agent.Cfg.DevcontainerOff,
 		"trace_enabled":                 traceLive.Enabled,
 		"trace_dir":                     traceDirFor(traceLive),
 		"trace_match":                   traceLive.Match,
@@ -2568,6 +2570,9 @@ func (s *appServer) applySettings(body agentSettings) error {
 	}
 	if body.ArtifactProxy != nil {
 		cfg.ArtifactProxy = *body.ArtifactProxy
+	}
+	if body.Devcontainer != nil {
+		cfg.DevcontainerOff = !*body.Devcontainer
 	}
 	if body.TraceEnabled != nil || body.TraceDir != nil || body.TraceMatch != nil {
 		// Start from the saved value: this agent may not be the one that last
@@ -3162,6 +3167,8 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.Features.OutputFilter = cfg.OutputFilter
 		skillsSh := !cfg.SkillsOff
 		fc.Features.SkillsSh = &skillsSh
+		devcontainer := !cfg.DevcontainerOff
+		fc.Features.Devcontainer = &devcontainer
 		fc.OverrideAgentMode = cfg.OverrideAgentMode
 		fc.Reasoning = cfg.Reasoning
 		fc.VoiceModel = cfg.VoiceModel
