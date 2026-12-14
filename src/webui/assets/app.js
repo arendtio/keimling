@@ -5509,6 +5509,138 @@
       });
   }
 
+  // Not every mobile browser shows native <datalist> suggestions, so each
+  // input[list] gets a plain dropdown that behaves the same on every platform.
+  function enhanceSuggestions(input) {
+    var listID = input.getAttribute("list");
+    if (!listID) return;
+    var list = document.getElementById(listID);
+    if (!list) return;
+    input.removeAttribute("list");
+    if (!input.getAttribute("autocomplete")) input.setAttribute("autocomplete", "off");
+    var menu = document.createElement("div");
+    menu.className = "suggest-menu";
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+    (input.closest("dialog") || document.body).appendChild(menu);
+    var items = [];
+    var active = -1;
+
+    function options() {
+      var out = [];
+      var opts = list.querySelectorAll("option");
+      for (var i = 0; i < opts.length; i++) {
+        var v = opts[i].value || opts[i].textContent || "";
+        if (!v) continue;
+        out.push({ value: v, label: opts[i].label || "" });
+      }
+      return out;
+    }
+    function hide() {
+      menu.hidden = true;
+      menu.textContent = "";
+      items = [];
+      active = -1;
+    }
+    function place() {
+      var r = input.getBoundingClientRect();
+      var below = window.innerHeight - r.bottom - 10;
+      menu.style.left = Math.max(6, r.left) + "px";
+      menu.style.width = r.width + "px";
+      if (below < 140 && r.top > below) {
+        menu.style.top = "auto";
+        menu.style.bottom = (window.innerHeight - r.top + 4) + "px";
+        menu.style.maxHeight = Math.max(90, Math.min(r.top - 12, 260)) + "px";
+      } else {
+        menu.style.bottom = "auto";
+        menu.style.top = (r.bottom + 4) + "px";
+        menu.style.maxHeight = Math.max(90, Math.min(below, 260)) + "px";
+      }
+    }
+    function show() {
+      var q = input.value.trim().toLowerCase();
+      var all = options();
+      items = [];
+      for (var i = 0; i < all.length && items.length < 80; i++) {
+        if (q && all[i].value.toLowerCase().indexOf(q) < 0 && all[i].label.toLowerCase().indexOf(q) < 0) continue;
+        items.push(all[i]);
+      }
+      if (!items.length) { hide(); return; }
+      menu.textContent = "";
+      items.forEach(function (o, idx) {
+        var row = document.createElement("div");
+        row.className = "suggest-item";
+        row.setAttribute("role", "option");
+        var main = document.createElement("span");
+        main.className = "suggest-value";
+        main.textContent = o.value;
+        row.appendChild(main);
+        if (o.label && o.label !== o.value) {
+          var sub = document.createElement("span");
+          sub.className = "suggest-label";
+          sub.textContent = o.label;
+          row.appendChild(sub);
+        }
+        row.addEventListener("pointerdown", function (e) {
+          e.preventDefault();
+          pick(idx);
+        });
+        menu.appendChild(row);
+      });
+      active = -1;
+      menu.hidden = false;
+      place();
+    }
+    function setActive(n) {
+      var rows = menu.children;
+      if (!rows.length) return;
+      if (n < 0) n = rows.length - 1;
+      if (n >= rows.length) n = 0;
+      if (active >= 0 && rows[active]) rows[active].classList.remove("active");
+      active = n;
+      rows[active].classList.add("active");
+      menu.scrollTop = Math.max(0, rows[active].offsetTop + rows[active].offsetHeight - menu.clientHeight);
+    }
+    function pick(idx) {
+      var o = items[idx];
+      if (!o) return;
+      input.value = o.value;
+      hide();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    input.addEventListener("focus", show);
+    input.addEventListener("click", function () { if (menu.hidden) show(); });
+    input.addEventListener("input", show);
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (menu.hidden) { show(); return; }
+        e.preventDefault();
+        setActive(active + (e.key === "ArrowDown" ? 1 : -1));
+        return;
+      }
+      if (e.key === "Enter" && !menu.hidden && active >= 0) {
+        e.preventDefault();
+        pick(active);
+        return;
+      }
+      if (e.key === "Escape" && !menu.hidden) {
+        e.stopPropagation();
+        hide();
+        return;
+      }
+      if (e.key === "Tab") hide();
+    });
+    input.addEventListener("blur", hide);
+    function reposition() {
+      if (menu.hidden) return;
+      if (document.activeElement !== input) { hide(); return; }
+      place();
+    }
+    window.addEventListener("resize", reposition);
+    document.addEventListener("scroll", reposition, true);
+  }
+
   function openAgentDialog() {
     if (!connected || !currentWorkspaceID) return;
     selectedDefinitionID = "";
@@ -14738,6 +14870,8 @@
   window.addEventListener("pagehide", persistWindowGeometry);
 
   placeComposerControls();
+
+  Array.prototype.forEach.call(document.querySelectorAll("input[list]"), enhanceSuggestions);
 
   (function boot() {
     var qSecret = "";
