@@ -70,25 +70,36 @@
 - **Priority:** shall
 - **Status:** confirmed
 
-## REQ-CF-8 An image is interpreted aside from the main conversation
+## REQ-CF-8 An image is interpreted in the chat when the chat model can see it
 
 - **Bin:** explicit requirement
-- **Statement:** The main conversation shall keep a reference to an attached image and shall not keep the image bytes. A question about that image shall be answered by a separate request that receives the question and the image and returns only text. The same reference shall be enough to ask again.
-- **Origin:** User, 2026-11-07 (quote: "das Bild weiterhin, also eine Referenz auf das Bild weiterhin in unserem Kontext bleibt, damit wir auch eine zweite Anfrage an das gleiche Bild stellen können … aber dass der eigentlichen Bilddaten aus dem Kontext bleiben" and "der Vision-Teil, also das Interpretieren des Bildes immer … durch einen Delegate … sodass quasi unser Hauptmodell eine Anfrage definiert, was möchte ich aus diesem Bild erfahren").
-- **Rationale:** Image bytes are large and would be sent again on every later turn. A later question still needs to name the same image.
-- **Fit criterion:** After a message attaches an image and seeing is on, the main model input contains the path and does not contain the image bytes. One delegate call with that path sends the bytes on that call only and the text answer is what the main conversation keeps. A later main model input still contains the path and still does not contain the bytes, so a second delegate call can use the same path. With seeing off, a delegate call with an image sends no bytes.
+- **Statement:** The main conversation shall keep a reference to an attached image. When the chat model can see images, the newest attached picture shall also be sent with that message as picture input, so the model answers from the picture itself. An older picture shall not be sent again: it keeps its reference, and a question about it is answered by a separate request that receives the question and the image and returns only text.
+- **Origin:** User, 2026-11-07 (quote: "das Bild weiterhin, also eine Referenz auf das Bild weiterhin in unserem Kontext bleibt, damit wir auch eine zweite Anfrage an das gleiche Bild stellen können … aber dass der eigentlichen Bilddaten aus dem Kontext bleiben"). User, 2026-12-12 (quote: "wenn unser Model, das wir im Chat haben, sowieso schon Bilder verarbeiten kann, dann ist das ja eigentlich ein Umweg … viel sinnvoller, die Bilder direkt multimodal bearbeiten zu lassen").
+- **Rationale:** A model that sees does not need a second request to answer about a picture, and the detour loses its tools and its conversation. Image bytes are large, so only the newest one travels; sending every attached picture on every later turn would make the conversation expensive.
+- **Fit criterion:** After a message attaches an image and seeing is on, that request contains the image as picture input and the model answer refers to the picture. A later request contains the older picture's path and not its bytes, and a delegate call with that path can answer a question about it. With seeing off, no request contains the bytes. The journal keeps the path trailer either way.
 - **Priority:** shall
 - **Status:** confirmed
 
-## REQ-CF-9 Image interpretation uses delegate
+## REQ-CF-9 Image interpretation uses delegate when the chat model cannot see
 
 - **Bin:** explicit constraint
-- **Statement:** Interpreting an attached image shall go through the existing delegate, extended so that call can carry the image.
-- **Origin:** User, 2026-11-07 (quote: "ok, dann bitte delegate entsprechend erweitern und auf verarbeitung über delegate umstellen").
+- **Statement:** When the chat model cannot see images, or the user chose the delegate setting, interpreting an attached image shall go through the existing delegate, extended so that call can carry the image.
+- **Origin:** User, 2026-11-07 (quote: "ok, dann bitte delegate entsprechend erweitern und auf verarbeitung über delegate umstellen"). User, 2026-12-12 (quote: "dieses Delegate an einen Sub-Agent, der Vision Capabilities hat, hat seinen Platz. Das ist immer dann sinnvoll, wenn das Haupt-Chat-Modell keine Vision Capabilities hat").
 - **Rationale:** The separate look should be the delegate the product already has, not a second kind of side request.
 - **Fit criterion:** The call that receives the image bytes is a delegate call. Its arguments name the path and the question. The tool result contains the text answer and does not contain the image bytes.
 - **Priority:** shall
 - **Status:** confirmed
+
+## REQ-CF-11 The user chooses where an attached picture is interpreted
+
+- **Bin:** explicit requirement
+- **Statement:** The user shall be able to choose, as a saved setting beside the image-analysis model, whether an attached picture goes into the chat itself or always through delegate.
+- **Origin:** User, 2026-12-12 (quote: "das ist vielleicht eine Einstellungssache. Das könnte man ja vielleicht irgendwo da beim Zweck des Vision-Modells irgendwie mit angeben, ob das präferiert genutzt werden soll bei Bildeingabe als normales Chat-Modell oder ob es über einen Sub-Agent nur genutzt werden soll").
+- **Rationale:** A model that sees makes the detour pointless, but a user who wants one cheap look per picture may still prefer the delegate.
+- **Fit criterion:** The setting offers "Into the chat" (default) and "Through delegate", survives a restart, and applies to the next message. With "Into the chat" and a seeing chat model, the picture is in the chat request. With "Through delegate", the chat request keeps the path and the delegate hint, whichever models can see. With a chat model that cannot see, both choices keep the path.
+- **Priority:** shall
+- **Status:** confirmed
+
 
 ## REQ-CF-10 The user's question is the question that is answered
 
@@ -97,5 +108,25 @@
 - **Origin:** User, 2026-11-07 (quote: "die Anfrage über delegate verfälscht die Abfrage" and "Was siehst Du auf dem Bild?" became "Describe everything visible in this image in detail…". "es ist wichtig, dass die Anfrage des Users auch richtig an Delegate mit allem relevanten Kontext übergeben wird", example: "Meine Lieblingsfarbe ist blau" and then "Wieviele Sachen in meiner Lieblingsfarbe siehst Du?").
 - **Rationale:** A rewritten question produces a different answer. A short question expects that level of answer, and a later question can depend on something said earlier.
 - **Fit criterion:** When the user asks "Was siehst Du auf dem Bild?" the delegate request carries that question and does not carry a replacement request to describe every detail. When an earlier user message states a fact the new question depends on, that fact is in the same delegate request.
+- **Priority:** shall
+- **Status:** confirmed
+
+## REQ-CF-12 A picture can be pasted into the composer
+
+- **Bin:** explicit requirement
+- **Statement:** The user shall be able to paste a picture into the chat input, and it shall become an attachment of that message like a dropped or chosen file.
+- **Origin:** User, 2026-12-12 (quote: "wenn ich einfach in der Chat-Eingabebox bin, dass ich einfach einfügen kann und dass er Bilddaten dann auch quasi direkt verarbeitet").
+- **Rationale:** A screenshot is already on the clipboard. Choosing a file first is a detour.
+- **Fit criterion:** A picture on the clipboard pasted into the composer appears as an attachment chip and travels with the message as a picture. Pasted text still lands in the input as text.
+- **Priority:** shall
+- **Status:** confirmed
+
+## REQ-CF-13 The picture quality is one setting
+
+- **Bin:** explicit requirement
+- **Statement:** Shared screens, camera frames, and pasted pictures shall use one JPEG quality that the user can set, instead of a separate hard-coded quality per purpose.
+- **Origin:** User, 2026-12-12 (quote: "ich finde das ein bisschen komisch, dass das so für die verschiedenen Zwecke unterschiedlich behandelt wird … würde ich aber auch als Einstellung in den Settings irgendwo einbauen, dass man im Zweifelsfall auch sagen kann: Nein, ich möchte keine Qualitätsreduzierung haben").
+- **Rationale:** Detail that is lost while encoding never reaches the model. How much a picture may cost is the user's call.
+- **Fit criterion:** The setting is a percentage between 50 and 100 with 90 as the default, survives a restart, and applies to the next captured or pasted picture on every purpose. A higher value produces a larger picture with finer detail in the same scene.
 - **Priority:** shall
 - **Status:** confirmed

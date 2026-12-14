@@ -24,6 +24,13 @@ type Config struct {
 	AuxiliaryModel string
 	// VisionModel looks at images when a delegate carries one. Empty uses the chat model.
 	VisionModel, VisionProviderID string
+	// ImageInput is "delegate" to send pictures through delegate even when the
+	// chat model can see them. Empty sends the newest picture straight into the
+	// chat request.
+	ImageInput string
+	// PictureQuality is the JPEG quality for shared and pasted pictures, 50..100.
+	// Zero means the default of 90.
+	PictureQuality int
 	// SpeechModel is the speech-synthesis purpose. Playback is not built yet.
 	SpeechModel, SpeechProviderID string
 	// IdleSound and IdleNotify fire when a run returns to idle and the window is not focused.
@@ -141,6 +148,8 @@ type fileConfig struct {
 	VoiceProviderID       string                     `json:"voice_provider_id,omitempty"`
 	VisionModel           string                     `json:"vision_model,omitempty"`
 	VisionProviderID      string                     `json:"vision_provider_id,omitempty"`
+	ImageInput            string                     `json:"image_input,omitempty"`
+	PictureQuality        int                        `json:"picture_quality,omitempty"`
 	SpeechModel           string                     `json:"speech_model,omitempty"`
 	SpeechProviderID      string                     `json:"speech_provider_id,omitempty"`
 	RealtimeModel         string                     `json:"realtime_model,omitempty"`
@@ -653,6 +662,9 @@ func main() {
 	a.Cfg.AuxiliaryModel = strings.TrimSpace(*auxiliaryModel)
 	a.Cfg.VisionModel = strings.TrimSpace(fc.VisionModel)
 	a.Cfg.VisionProviderID = strings.TrimSpace(fc.VisionProviderID)
+	a.Cfg.ImageInput = strings.TrimSpace(fc.ImageInput)
+	a.Cfg.PictureQuality = fc.PictureQuality
+	setPictureQuality(fc.PictureQuality)
 	a.Cfg.SpeechModel = strings.TrimSpace(fc.SpeechModel)
 	a.Cfg.SpeechProviderID = strings.TrimSpace(fc.SpeechProviderID)
 	a.Cfg.IdleSound = fc.Features.IdleSound

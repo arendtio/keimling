@@ -251,6 +251,13 @@
           </select>
         </label>
         <p class="hint">Only models that can see images. Empty uses the chat model.</p>
+        <label>Picture attachments
+          <select id="set-image-input">
+            <option value="direct">Into the chat</option>
+            <option value="delegate">Through delegate</option>
+          </select>
+        </label>
+        <p class="hint">Into the chat sends the newest picture with the message when the chat model can see. Through delegate always sends it to the image analysis model, and the chat keeps the path.</p>
         <label>Side task
           <select id="set-auxiliary-model">
             <option value="">Use the chat model</option>
@@ -371,6 +378,10 @@
         <p class="hint">When on, a side model condenses long command output and every exec call must name what to keep. Off means raw output reaches the model.</p>
         <label class="check"><input id="set-devcontainer" type="checkbox" checked> Run commands in the project's devcontainer</label>
         <p class="hint">When on and the workspace has <code>.devcontainer/devcontainer.json</code>, exec runs inside that container. Off keeps every command on the host.</p>
+        <label>Picture quality <span id="set-picture-quality-value">90</span>%
+          <input id="set-picture-quality" type="range" min="50" max="100" step="5" value="90">
+        </label>
+        <p class="hint">JPEG quality for shared screens, camera frames, and pasted pictures. A higher value keeps small text readable and sends bigger pictures.</p>
         <label>Max steps
           <input id="set-max-steps" type="number" min="1" step="1">
         </label>

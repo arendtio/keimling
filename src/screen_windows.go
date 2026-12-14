@@ -274,7 +274,7 @@ func captureWindows(kind string, id uintptr, b screenBounds) ([]byte, error) {
 		img.Pix[i+3] = 255
 	}
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 70}); err != nil {
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: jpegQuality()}); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
