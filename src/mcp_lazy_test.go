@@ -97,6 +97,21 @@ func TestMCPSchemasStayOutUntilLoaded(t *testing.T) {
 	}
 }
 
+func TestMCPCatalogLivesInSystemPrompt(t *testing.T) {
+	m := testMCPServer("docs", "Documentation.", mcpToolsNamed("lookup"))
+	a := &Agent{MCP: m}
+	sys := a.modelInstructions()
+	if !strings.Contains(sys, "docs: Documentation.") || !strings.Contains(sys, "find_tools") {
+		t.Fatalf("system prompt missing MCP catalog: %q", sys)
+	}
+	if strings.Contains(sys, "not loaded. Call find_tools") {
+		t.Fatalf("system prompt still says tools are not loaded: %q", sys)
+	}
+	if vol := a.volatileInstructions(); strings.Contains(vol, "docs: Documentation.") {
+		t.Fatalf("volatile prompt still carries MCP catalog: %q", vol)
+	}
+}
+
 func TestMCPToolsFollowTheServerGrant(t *testing.T) {
 	if !toolNameGranted([]string{"exec"}, "find_tools") {
 		t.Fatal("tool search was blocked")

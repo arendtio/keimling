@@ -65,6 +65,10 @@ func TestLowContextKeepsBuiltinSchemasOutUntilLoaded(t *testing.T) {
 	if len(defs) != 1 || defs[0]["name"] != "mcp__mail__list" {
 		t.Fatalf("mcp schema was not loaded: %+v", defs)
 	}
+	again := a.findTools("mail")
+	if !strings.Contains(again, "Already loaded") || !strings.Contains(again, "mcp__mail__list") || strings.Contains(again, "Found") {
+		t.Fatalf("repeat search: %s", again)
+	}
 	a.Cfg.ThreadID = "other"
 	if len(a.mcpToolDefs()) != 0 {
 		t.Fatal("another chat inherited the schema")
