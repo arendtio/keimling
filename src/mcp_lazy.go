@@ -73,7 +73,7 @@ func (m *MCPManager) serverCatalog() string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("Connected MCP servers. Their tool definitions are not loaded. Call find_tools with a short query or an exact name. Then call a returned tool by its exact name. Loaded tools stay until the context is compacted.\n")
+	b.WriteString("Connected MCP servers. Call find_tools only when a needed tool is missing from the tool list. Loaded tools stay until the context is compacted.\n")
 	for _, name := range names {
 		s := m.sessions[name]
 		tools := make([]mcpToolName, 0, len(s.tools))

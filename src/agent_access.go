@@ -477,15 +477,25 @@ func (a *Agent) modelInstructions() string {
 		if cat := strings.TrimSpace(a.skillsCatalogBlock()); cat != "" {
 			base += "\n\n" + cat
 		}
-		return a.withModelNote(a.withBuiltinList(base))
+		return a.withModelNote(a.withMCPCatalog(a.withBuiltinList(base)))
 	}
-	return a.withModelNote(a.withBuiltinList(a.agentInstanceInstructions()))
+	return a.withModelNote(a.withMCPCatalog(a.withBuiltinList(a.agentInstanceInstructions())))
 }
 
-// volatileInstructions are the prompt blocks that change while a session runs:
-// an unlocked vault, a newly connected MCP server. The main call sends them at
-// the end of the input, so a change costs one short prefill instead of the whole
-// cached prefix.
+func (a *Agent) withMCPCatalog(base string) string {
+	if a == nil || a.MCP == nil {
+		return base
+	}
+	cat := strings.TrimSpace(a.MCP.serverCatalog())
+	if cat == "" {
+		return base
+	}
+	return strings.TrimSpace(base) + "\n\n" + cat
+}
+
+// volatileInstructions are the prompt blocks that change during a session,
+// such as vault state. The MCP server catalog is stable and lives in
+// modelInstructions.
 func (a *Agent) volatileInstructions() string {
 	if a == nil {
 		return ""
@@ -493,11 +503,6 @@ func (a *Agent) volatileInstructions() string {
 	var parts []string
 	if cred := strings.TrimSpace(credentialStatusPrompt(a.Credentials)); cred != "" {
 		parts = append(parts, cred)
-	}
-	if a.MCP != nil {
-		if cat := strings.TrimSpace(a.MCP.serverCatalog()); cat != "" {
-			parts = append(parts, cat)
-		}
 	}
 	return strings.Join(parts, "\n\n")
 }
