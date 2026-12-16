@@ -60,6 +60,11 @@ func TestThreadWatchPromptMatchesTheTools(t *testing.T) {
 	if !strings.Contains(text, "create_watch wakes this chat") {
 		t.Fatalf("chat prompt does not name its watch:\n%s", text)
 	}
+	for _, want := range []string{"condition-filtered watches", "Keep very few watches", "every wake interrupts thinking"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("chat prompt missing watch guidance %q:\n%s", want, text)
+		}
+	}
 	// A process without a wake loop keeps the tools off; the prompt is the same
 	// because the split is about the running process, not about the chat.
 	off := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: th.ID}}

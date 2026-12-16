@@ -5006,59 +5006,34 @@
     return name;
   }
 
-  function capVisible(names, states) {
-    return (names || []).some(function (name) {
-      var st = states[name];
-      return st && st.allowed !== false;
-    });
-  }
-
-  function toolCapCell(names, granted, states, lock) {
-    var td = document.createElement("td");
-    var usable = [];
-    var labels = [];
-    var onNames = [];
-    (names || []).forEach(function (name) {
-      var st = states ? states[name] : null;
-      if (states && (!st || st.allowed === false)) return;
-      usable.push(name);
-      labels.push((st && st.label) || toolLabel(name));
-      var on = states ? !!(st && st.granted) : (granted == null || !!granted[name]);
-      if (on) onNames.push(name);
-    });
-    if (!usable.length) {
-      td.className = "agent-cap-empty";
-      td.textContent = "—";
-      return td;
+  function toolPatternMatch(pattern, tool) {
+    pattern = String(pattern || "").trim();
+    tool = String(tool || "").trim();
+    if (!pattern || !tool) return false;
+    if (pattern === "mcp") return tool.indexOf("mcp__") === 0;
+    if (pattern.indexOf("*") < 0 && pattern.indexOf("?") < 0) {
+      if (pattern === tool) return true;
+      return tool.indexOf(pattern + "__") === 0;
     }
-    var label = document.createElement("label");
-    label.className = "agent-cap";
-    var box = document.createElement("input");
-    box.type = "checkbox";
-    box.dataset.toolNames = usable.join(",");
-    var all = onNames.length === usable.length;
-    box.checked = all;
-    box.indeterminate = !all && onNames.length > 0;
-    if (box.indeterminate) box.dataset.partialNames = onNames.join(",");
-    if (lock) box.disabled = true;
-    box.addEventListener("change", function () {
-      box.indeterminate = false;
-      box.removeAttribute("data-partial-names");
-      markAgentAccessUnsaved();
-    });
-    var text = document.createElement("span");
-    var mixed = onNames.length > 0 && onNames.length < usable.length;
-    usable.forEach(function (name, i) {
-      if (i) text.appendChild(document.createTextNode(", "));
-      var bit = document.createElement("span");
-      bit.textContent = labels[i];
-      if (mixed && onNames.indexOf(name) < 0) bit.className = "agent-cap-off";
-      text.appendChild(bit);
-    });
-    label.appendChild(box);
-    label.appendChild(text);
-    td.appendChild(label);
-    return td;
+    var p = 0, i = 0, star = -1, mark = 0;
+    while (i < tool.length) {
+      if (p < pattern.length && (pattern[p] === "?" || pattern[p] === tool[i])) {
+        p++;
+        i++;
+      } else if (p < pattern.length && pattern[p] === "*") {
+        star = p;
+        mark = i;
+        p++;
+      } else if (star >= 0) {
+        p = star + 1;
+        mark++;
+        i = mark;
+      } else {
+        return false;
+      }
+    }
+    while (p < pattern.length && pattern[p] === "*") p++;
+    return p === pattern.length;
   }
 
   function renderToolMatrix(el, opts) {
@@ -5076,11 +5051,23 @@
       granted = {};
       opts.granted.forEach(function (name) { granted[name] = true; });
     }
+    function toolAllowed(name) {
+      if (!opts.states) return true;
+      var st = opts.states[name];
+      return !!(st && st.allowed !== false);
+    }
+    function toolGranted(name) {
+      if (opts.states) {
+        var st = opts.states[name];
+        return !!(st && st.allowed !== false && st.granted);
+      }
+      return opts.granted == null || !!granted[name];
+    }
     var table = document.createElement("table");
     table.className = "agent-tool-table";
     var head = document.createElement("thead");
     var hr = document.createElement("tr");
-    ["Topic", "Read", "Write"].forEach(function (title) {
+    ["Topic", "Read", "Write", "Tools"].forEach(function (title) {
       var th = document.createElement("th");
       th.scope = "col";
       th.textContent = title;
@@ -5088,16 +5075,137 @@
     });
     head.appendChild(hr);
     var body = document.createElement("tbody");
-    groups.forEach(function (g) {
-      if (opts.states && !capVisible(g.read, opts.states) && !capVisible(g.write, opts.states)) return;
+    groups.forEach(function (g, groupIndex) {
+      var readNames = (g.read || []).filter(toolAllowed);
+      var writeNames = (g.write || []).filter(toolAllowed);
+      if (opts.states && !readNames.length && !writeNames.length) return;
+      var detailBoxes = { read: [], write: [] };
+      var summaryBoxes = {};
+      function summaryCell(side, names) {
+        var td = document.createElement("td");
+        if (!names.length) {
+          td.className = "agent-cap-empty";
+          td.textContent = "—";
+          return td;
+        }
+        var label = document.createElement("label");
+        label.className = "agent-cap";
+        var box = document.createElement("input");
+        box.type = "checkbox";
+        box.dataset.toolNames = names.join(",");
+        box.dataset.toolSummary = "1";
+        var onNames = names.filter(toolGranted);
+        var allOn = onNames.length === names.length;
+        var someOn = onNames.length > 0;
+        box.checked = allOn;
+        box.indeterminate = !allOn && someOn;
+        if (opts.lock) box.disabled = true;
+        summaryBoxes[side] = box;
+        box.addEventListener("change", function () {
+          box.indeterminate = false;
+          box.removeAttribute("data-partial-names");
+          detailBoxes[side].forEach(function (sub) { sub.checked = box.checked; });
+          markAgentAccessUnsaved();
+        });
+        var text = document.createElement("span");
+        names.forEach(function (name, i) {
+          if (i) text.appendChild(document.createTextNode(", "));
+          var bit = document.createElement("span");
+          bit.textContent = toolLabel(name);
+          if (someOn && !allOn && onNames.indexOf(name) < 0) bit.className = "agent-cap-off";
+          text.appendChild(bit);
+        });
+        label.appendChild(box);
+        label.appendChild(text);
+        td.appendChild(label);
+        return td;
+      }
       var tr = document.createElement("tr");
       var topic = document.createElement("th");
       topic.scope = "row";
       topic.textContent = g.label || g.id;
       tr.appendChild(topic);
-      tr.appendChild(toolCapCell(g.read, granted, opts.states, opts.lock));
-      tr.appendChild(toolCapCell(g.write, granted, opts.states, opts.lock));
+      tr.appendChild(summaryCell("read", readNames));
+      tr.appendChild(summaryCell("write", writeNames));
+      var detailTr = document.createElement("tr");
+      detailTr.className = "agent-tool-detail";
+      var detailID = (el.id || "agent-tools") + "-" + g.id + "-" + groupIndex;
+      detailTr.id = detailID;
+      var expandTd = document.createElement("td");
+      expandTd.className = "agent-tool-actions";
+      var expand = document.createElement("button");
+      expand.type = "button";
+      expand.className = "ghost agent-tool-expand";
+      var expanded = (summaryBoxes.read && summaryBoxes.read.indeterminate) || (summaryBoxes.write && summaryBoxes.write.indeterminate);
+      detailTr.hidden = !expanded;
+      expand.setAttribute("aria-expanded", expanded ? "true" : "false");
+      expand.setAttribute("aria-controls", detailID);
+      expand.title = expanded ? "Hide tools" : "Show tools";
+      expand.setAttribute("aria-label", expand.title + " in " + (g.label || g.id));
+      expand.textContent = expanded ? "▾" : "▸";
+      expand.addEventListener("click", function () {
+        var open = detailTr.hidden;
+        detailTr.hidden = !open;
+        expand.setAttribute("aria-expanded", open ? "true" : "false");
+        expand.title = open ? "Hide tools" : "Show tools";
+        expand.setAttribute("aria-label", expand.title + " in " + (g.label || g.id));
+        expand.textContent = open ? "▾" : "▸";
+      });
+      expandTd.appendChild(expand);
+      tr.appendChild(expandTd);
+      var detailTd = document.createElement("td");
+      detailTd.colSpan = 4;
+      var detailGrid = document.createElement("div");
+      detailGrid.className = "agent-tool-detail-grid";
+      [["read", "Read", readNames], ["write", "Write", writeNames]].forEach(function (part) {
+        var side = part[0], sideLabel = part[1], names = part[2];
+        var col = document.createElement("div");
+        col.className = "agent-tool-detail-col";
+        var heading = document.createElement("span");
+        heading.className = "agent-tool-detail-label";
+        heading.textContent = sideLabel;
+        col.appendChild(heading);
+        if (!names.length) {
+          var none = document.createElement("span");
+          none.className = "hint";
+          none.textContent = "—";
+          col.appendChild(none);
+        }
+        names.forEach(function (name) {
+          var label = document.createElement("label");
+          label.className = "agent-cap agent-tool-sub";
+          var sub = document.createElement("input");
+          sub.type = "checkbox";
+          sub.dataset.toolNames = name;
+          sub.dataset.toolDetail = "1";
+          sub.checked = toolGranted(name);
+          if (opts.lock) sub.disabled = true;
+          sub.addEventListener("change", function () {
+            markAgentAccessUnsaved();
+            var summaryBox = summaryBoxes[side];
+            if (!summaryBox) return;
+            var boxes = detailBoxes[side];
+            var on = boxes.filter(function (box) { return box.checked; }).length;
+            summaryBox.checked = boxes.length > 0 && on === boxes.length;
+            summaryBox.indeterminate = on > 0 && on < boxes.length;
+            summaryBox.removeAttribute("data-partial-names");
+          });
+          label.appendChild(sub);
+          var text = document.createElement("span");
+          text.textContent = toolLabel(name);
+          var small = document.createElement("small");
+          small.textContent = name;
+          text.appendChild(small);
+          label.appendChild(text);
+          col.appendChild(label);
+          detailBoxes[side].push(sub);
+        });
+        detailGrid.appendChild(col);
+      });
+      detailTd.appendChild(detailGrid);
+      detailTr.appendChild(detailTd);
       body.appendChild(tr);
+      body.appendChild(detailTr);
     });
     table.appendChild(head);
     table.appendChild(body);
@@ -5123,6 +5231,7 @@
     var known = {};
     (agentToolCatalog || []).forEach(function (t) { if (t && t.name) known[t.name] = true; });
     (mcpServersCache || []).forEach(function (s) {
+      if (s && s.grant) known[s.grant] = true;
       (s.tools || []).forEach(function (t) { known[t] = true; });
     });
     return known;
@@ -5159,7 +5268,8 @@
   }
 
   // renderToolPicker draws internal tools, every MCP server (whole server, single
-  // tools) and the pattern field. opts.selected is what is currently granted.
+  // tools, collapsible details) and the pattern field. opts.selected is what is
+  // currently granted.
   function renderToolPicker(el, opts) {
     if (!el) return;
     opts = opts || {};
@@ -5168,6 +5278,33 @@
     selected.forEach(function (n) { if (n) on[n] = true; });
     var all = opts.all === true;
     var concrete = toolPickerConcrete();
+    var mcpInfo = opts.mcp || null;
+    var mcpAllowedAll = !mcpInfo || mcpInfo.allowed_all === true;
+    var mcpAllowedServers = {};
+    var mcpAllowedPatterns = [];
+    if (mcpInfo) {
+      (mcpInfo.allowed || []).forEach(function (n) { if (n) mcpAllowedServers[n] = true; });
+      mcpAllowedPatterns = mcpInfo.allowed_tools || [];
+    }
+    function serverAllowed(grant, tools) {
+      if (mcpAllowedAll || mcpAllowedServers[grant]) return true;
+      if (!mcpAllowedPatterns.length) return false;
+      for (var i = 0; i < mcpAllowedPatterns.length; i++) {
+        var p = mcpAllowedPatterns[i];
+        if (toolPatternMatch(p, grant) || p.indexOf(grant + "__") === 0) return true;
+        for (var j = 0; j < (tools || []).length; j++) {
+          if (toolPatternMatch(p, tools[j])) return true;
+        }
+      }
+      return false;
+    }
+    function serverToolAllowed(grant, tool) {
+      if (mcpAllowedAll || mcpAllowedServers[grant]) return true;
+      for (var i = 0; i < mcpAllowedPatterns.length; i++) {
+        if (toolPatternMatch(mcpAllowedPatterns[i], tool)) return true;
+      }
+      return false;
+    }
     el.innerHTML = "";
 
     if (opts.internal !== false) {
@@ -5187,34 +5324,82 @@
     (mcpServersCache || []).forEach(function (s) {
       var grant = s.grant || "";
       if (!grant) return;
-      if (opts.mcp && opts.mcp.allowed && opts.mcp.allowed_all !== true && opts.mcp.allowed.indexOf(grant) < 0) return;
-      var block = toolPickerSection(s.name || grant);
       var tools = s.tools || [];
-      var partial = all ? [] : tools.filter(function (t) { return on[t]; });
-      var whole = all || !!on[grant] || (tools.length > 0 && partial.length === tools.length);
-      block.appendChild(toolPickerRow("whole server", grant, whole, !!opts.lock, partial.length && partial.length < tools.length ? partial : null));
-      if (opts.perTool === false) {
-        var listed = document.createElement("p");
-        listed.className = "hint";
-        listed.textContent = tools.length
-          ? tools.map(function (t) { return mcpShortTool(t, grant); }).join(", ")
-          : (s.error ? "Not connected" : "No tools yet");
-        block.appendChild(listed);
-        el.appendChild(block);
-        return;
-      }
-      var grid = document.createElement("div");
-      grid.className = "tool-picker-grid";
-      tools.forEach(function (t) {
-        grid.appendChild(toolPickerRow(mcpShortTool(t, grant), t, all || !!on[t], !!opts.lock));
+      if (!serverAllowed(grant, tools)) return;
+      var block = document.createElement("section");
+      block.className = "agent-mcp-block";
+      var head = document.createElement("div");
+      head.className = "agent-mcp-head";
+      var title = document.createElement("h3");
+      title.className = "settings-section-title";
+      title.textContent = s.name || grant;
+      head.appendChild(title);
+      block.appendChild(head);
+
+      var allowWhole = mcpAllowedAll || !!mcpAllowedServers[grant];
+      var summaryDisabled = !!opts.lock || (mcpInfo && !allowWhole);
+      var detailBoxes = [];
+      var serverOn = all || !!on[grant];
+      var visibleTools = tools.filter(function (t) { return serverToolAllowed(grant, t); });
+      var checkedTools = visibleTools.filter(function (t) { return serverOn || !!on[t]; });
+      var whole = all || !!on[grant] || (visibleTools.length > 0 && checkedTools.length === visibleTools.length);
+      var partial = (!whole && checkedTools.length) ? checkedTools : null;
+      var summaryRow = toolPickerRow("Whole server", grant, whole, summaryDisabled, partial);
+      var summaryBox = summaryRow.querySelector("input");
+      summaryBox.dataset.mcpServer = grant;
+      summaryBox.addEventListener("change", function () {
+        summaryBox.indeterminate = false;
+        summaryBox.removeAttribute("data-partial-names");
+        detailBoxes.forEach(function (box) { box.checked = summaryBox.checked; });
+        markAgentAccessUnsaved();
       });
-      if (!tools.length) {
+      block.appendChild(summaryRow);
+
+      if (visibleTools.length) {
+        var detailWrap = document.createElement("div");
+        detailWrap.className = "tool-picker-grid mcp-picker-tools";
+        var detailID = (el.id || "tool-picker") + "-" + grant + "-tools";
+        detailWrap.id = detailID;
+        visibleTools.forEach(function (t) {
+          var row = toolPickerRow(mcpShortTool(t, grant), t, serverOn || !!on[t], !!opts.lock);
+          var box = row.querySelector("input");
+          box.dataset.mcpParent = grant;
+          box.addEventListener("change", function () {
+            markAgentAccessUnsaved();
+            var onCount = detailBoxes.filter(function (b) { return b.checked; }).length;
+            summaryBox.checked = detailBoxes.length > 0 && onCount === detailBoxes.length;
+            summaryBox.indeterminate = onCount > 0 && onCount < detailBoxes.length;
+            summaryBox.removeAttribute("data-partial-names");
+          });
+          detailBoxes.push(box);
+          detailWrap.appendChild(row);
+        });
+        if (opts.collapsible) {
+          var expanded = !!partial;
+          detailWrap.hidden = !expanded;
+          var toggle = document.createElement("button");
+          toggle.type = "button";
+          toggle.className = "ghost agent-tool-expand";
+          toggle.setAttribute("aria-controls", detailID);
+          toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+          toggle.textContent = (expanded ? "▾ " : "▸ ") + visibleTools.length + (visibleTools.length === 1 ? " tool" : " tools");
+          toggle.title = expanded ? "Hide server tools" : "Show server tools";
+          toggle.addEventListener("click", function () {
+            var open = detailWrap.hidden;
+            detailWrap.hidden = !open;
+            toggle.setAttribute("aria-expanded", open ? "true" : "false");
+            toggle.textContent = (open ? "▾ " : "▸ ") + visibleTools.length + (visibleTools.length === 1 ? " tool" : " tools");
+            toggle.title = open ? "Hide server tools" : "Show server tools";
+          });
+          head.appendChild(toggle);
+        }
+        block.appendChild(detailWrap);
+      } else {
         var none = document.createElement("p");
         none.className = "hint";
         none.textContent = s.error ? "Not connected" : "No tools yet";
         block.appendChild(none);
       }
-      block.appendChild(grid);
       el.appendChild(block);
     });
 
@@ -5242,7 +5427,7 @@
     var block = toolPickerSection("MCP servers");
     var hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "A server is on or off as a whole, or tick single tools. Patterns work too.";
+    hint.textContent = "Enable a whole server or expand it to allow single tools. Partial server selections are saved as single tools.";
     block.appendChild(hint);
     var body = document.createElement("div");
     block.appendChild(body);
@@ -5251,19 +5436,19 @@
     var all = true;
     if (opts.mcp) {
       all = !!opts.mcp.granted_all;
-      selected = opts.mcp.granted || [];
+      selected = (opts.mcp.granted || []).concat(opts.mcp.granted_tools || []);
     } else if (Array.isArray(opts.granted)) {
       all = false;
       selected = opts.granted;
     }
     renderToolPicker(body, {
       internal: false,
-      perTool: false,
       selected: selected,
       all: all,
       states: opts.states,
       lock: opts.lock,
       mcp: opts.mcp,
+      collapsible: true,
     });
   }
 
@@ -5276,8 +5461,16 @@
       names.push(name);
     }
     if (!el) return names;
+    var wholeServers = {};
+    el.querySelectorAll("input[type=checkbox][data-mcp-server]").forEach(function (box) {
+      if (!box.disabled && box.checked && !box.indeterminate) wholeServers[box.dataset.mcpServer] = true;
+    });
+    Object.keys(wholeServers).forEach(add);
     el.querySelectorAll("input[type=checkbox][data-tool-names]").forEach(function (box) {
       if (box.disabled) return;
+      if (box.dataset.toolSummary === "1") return;
+      if (box.dataset.mcpServer) return;
+      if (box.dataset.mcpParent && wholeServers[box.dataset.mcpParent]) return;
       if (box.indeterminate) {
         (box.dataset.partialNames || "").split(",").forEach(add);
         return;

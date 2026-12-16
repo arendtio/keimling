@@ -29,7 +29,7 @@ func defineAgentTools() []map[string]any {
 	}
 	tools := map[string]any{
 		"type":        []any{"array", "null"},
-		"description": "Always send this field. Tool names this definition may use (catalog names such as exec, read_file, write_file, message_agent; mcp for every MCP server). Required on create; an empty array grants no tools. On update, null keeps the saved choice.",
+		"description": "Always send this field. Tool names this definition may use (catalog names such as exec, read_file, write_file, message_agent; MCP server grants such as mcp__server, or individual MCP tools such as mcp__server__tool and patterns). Required on create; an empty array grants no tools. On update, null keeps the saved choice.",
 		"items":       map[string]any{"type": "string"},
 	}
 	peers := map[string]any{
