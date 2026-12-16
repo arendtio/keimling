@@ -10,6 +10,25 @@ import (
 	"time"
 )
 
+func TestWatchDescriptionsEncourageFilteredMinimalWatches(t *testing.T) {
+	desc := map[string]string{}
+	for _, d := range watchToolDefs() {
+		name, _ := d["name"].(string)
+		desc[name], _ = d["description"].(string)
+	}
+	for _, want := range []string{"condition-filtered", "run the check in steps", "Keep very few watches", "every wake interrupts thinking", "list_watches", "cancel_watch"} {
+		if !strings.Contains(desc["create_watch"], want) {
+			t.Fatalf("create_watch description missing %q: %q", want, desc["create_watch"])
+		}
+	}
+	if !strings.Contains(desc["list_watches"], "before creating") {
+		t.Fatalf("list_watches does not point at cleanup: %q", desc["list_watches"])
+	}
+	if !strings.Contains(desc["cancel_watch"], "clean up") {
+		t.Fatalf("cancel_watch does not point at cleanup: %q", desc["cancel_watch"])
+	}
+}
+
 func TestWatchDecideKeepsEqualsAndSkipsTheFirstChange(t *testing.T) {
 	eq := AgentWatch{Condition: "equals", Value: "ok"}
 	match, _, _ := watchDecide(eq, "ok")

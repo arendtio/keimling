@@ -250,7 +250,7 @@ func TestAgentPromptNamesItself(t *testing.T) {
 		rawItem(map[string]any{"role": "user", "content": "[From thread_id=thread-1 via message_agent] Are you awake?"}),
 	}}
 	block := a.modelInstructions()
-	for _, want := range []string{"You are an agent instance", ada.Name, ada.ID, "Your task:\nWatch the alarm.", "not the workspace assistant", "message_agent", "own context", "create_watch wakes only you", "[Watch]", "via message_agent", "It is not the human.", "text is a joke you invent", "text is not the request sentence.", "call list_agents"} {
+	for _, want := range []string{"You are an agent instance", ada.Name, ada.ID, "Your task:\nWatch the alarm.", "not the workspace assistant", "message_agent", "own context", "create_watch wakes only you", "condition-filtered watches", "every wake interrupts thinking", "[Watch]", "via message_agent", "It is not the human.", "text is a joke you invent", "text is not the request sentence.", "call list_agents"} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("prompt missing %q\n%s", want, block)
 		}
@@ -364,7 +364,7 @@ func TestMessageAgentRepliesIntoThread(t *testing.T) {
 
 func TestAgentToolGroupsCoverCatalogOnce(t *testing.T) {
 	seen := map[string]int{}
-	var filesWrite, alarmRead, alarmWrite []string
+	var filesWrite, alarmRead, alarmWrite, skillsRead, skillsWrite []string
 	for _, g := range agentToolGroups() {
 		if g.ID == "files" {
 			filesWrite = append([]string(nil), g.Write...)
@@ -372,6 +372,10 @@ func TestAgentToolGroupsCoverCatalogOnce(t *testing.T) {
 		if g.ID == "watches" {
 			alarmRead = append([]string(nil), g.Read...)
 			alarmWrite = append([]string(nil), g.Write...)
+		}
+		if g.ID == "skills" {
+			skillsRead = append([]string(nil), g.Read...)
+			skillsWrite = append([]string(nil), g.Write...)
 		}
 		for _, name := range append(append([]string{}, g.Read...), g.Write...) {
 			seen[name]++
@@ -382,6 +386,9 @@ func TestAgentToolGroupsCoverCatalogOnce(t *testing.T) {
 	}
 	if strings.Join(alarmRead, ",") != "list_watches" || strings.Join(alarmWrite, ",") != "create_watch,cancel_watch" {
 		t.Fatalf("alarms read %v write %v", alarmRead, alarmWrite)
+	}
+	if strings.Join(skillsRead, ",") != "read_skill_file,activate_skill,search_skills,preview_skill" || strings.Join(skillsWrite, ",") != "install_skill" {
+		t.Fatalf("skills read %v write %v", skillsRead, skillsWrite)
 	}
 	for _, tool := range agentToolCatalog() {
 		if seen[tool.Name] != 1 {
@@ -409,8 +416,15 @@ func TestMCPServerGrantIsOneServer(t *testing.T) {
 	if !toolNameGranted([]string{"mcp"}, "mcp__beta__echo") {
 		t.Fatal("the legacy mcp choice still allows every server")
 	}
-	if _, err := cleanToolNames([]string{"mcp__alpha__echo"}); err == nil {
-		t.Fatal("an individual mcp tool is not a server choice")
+	if names, err := cleanToolNames([]string{"mcp__alpha__echo"}); err != nil || len(names) != 1 {
+		t.Fatalf("an individual mcp tool grant should be accepted: %v %v", names, err)
+	}
+	if !toolNameGranted([]string{"mcp__alpha__echo"}, "mcp__alpha__echo") ||
+		toolNameGranted([]string{"mcp__alpha__echo"}, "mcp__alpha__other") {
+		t.Fatal("an individual mcp tool choice allows only that tool")
+	}
+	if names, err := cleanToolNames([]string{"mcp__alpha__read_*"}); err != nil || len(names) != 1 {
+		t.Fatalf("an mcp pattern grant should be accepted: %v %v", names, err)
 	}
 	withTempAgentHomes(t)
 	ws, err := ensureWorkspaceForRoot(t.TempDir())
@@ -442,6 +456,55 @@ func TestMCPServerGrantIsOneServer(t *testing.T) {
 	}
 	if a.instanceToolGranted("mcp__alpha__echo") {
 		t.Fatal("narrowed instance should not keep the server")
+	}
+}
+
+func TestMCPPerToolGrantNarrowsWithoutWidening(t *testing.T) {
+	withTempAgentHomes(t)
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := createAgentRecipe("Wiki", "Read wiki pages.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, []string{"read_file", "mcp__wiki__read_page"}); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := createAgentInstance(recipe, ws.ID, "Wiki-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{Cfg: Config{AgentInstanceID: inst.ID}}
+	if !a.instanceToolGranted("mcp__wiki__read_page") || a.instanceToolGranted("mcp__wiki__write_page") {
+		t.Fatal("instance should follow the definition's single MCP tool")
+	}
+	if _, err := setAgentInstanceAccess(inst.ID, []string{ws.ID}, &[]string{"mcp__wiki__write_page"}); err == nil {
+		t.Fatal("instance added a tool the definition does not grant")
+	}
+	if _, err := setAgentInstanceAccess(inst.ID, []string{ws.ID}, &[]string{"mcp__wiki"}); err == nil {
+		t.Fatal("instance widened a single-tool definition to the whole server")
+	}
+	if _, err := setAgentInstanceAccess(inst.ID, []string{ws.ID}, &[]string{"mcp__wiki__read_page"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scopeFor("").setRecipeTools(recipe.ID, []string{"mcp__wiki"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setAgentInstanceAccess(inst.ID, []string{ws.ID}, &[]string{"mcp__wiki__read_page"}); err != nil {
+		t.Fatal(err)
+	}
+	if !a.instanceToolGranted("mcp__wiki__read_page") || a.instanceToolGranted("mcp__wiki__write_page") {
+		t.Fatal("narrowed instance should keep only the chosen tool")
+	}
+	all, servers, other := effectiveMCPGrants(&[]string{"mcp__wiki"}, &[]string{"mcp__wiki__read_page"}, false)
+	if all || len(servers) != 0 || len(other) != 1 || other[0] != "mcp__wiki__read_page" {
+		t.Fatalf("effective mcp grants: all=%v servers=%v other=%v", all, servers, other)
+	}
+	all, servers, other = effectiveMCPGrants(&[]string{"mcp__wiki__read_page"}, &[]string{"mcp__wiki"}, false)
+	if all || len(servers) != 0 || len(other) != 1 || other[0] != "mcp__wiki__read_page" {
+		t.Fatalf("narrowed whole-server grants: all=%v servers=%v other=%v", all, servers, other)
 	}
 }
 
