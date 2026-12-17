@@ -17,7 +17,7 @@ previous tool outputs. Use this instead of Python/shell
 for data processing.
 
 INPUT
-input_ref: a tool result ref, a file path, a history section id from search_history (task-1 or episode-1), or a chat in any workspace as chat:workspace/thread. A chat reference is read-only and is the journal's records: one event per element, so count(input), filter(.), and map(.item.role) work on it. Empty string when every value is named in inputs.
+input_ref: a tool result ref, a file path, a history section id from search_history (task-1 or episode-1), or a chat as chat:workspace/thread or agent:<instance-id>. A chat reference is read-only and is the journal's records: one event per element, so count(input), filter(.), and map(.item.role) work on it. Empty string when every value is named in inputs.
 The harness reads a path or a section before the program runs. The program cannot open a file or the journal.
 inputs: [{name, ref}, ...] further results. Each name becomes a variable. Use [] when only input_ref is needed.
 code: DataLang program
@@ -220,7 +220,7 @@ func dataLangTools() []map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return []map[string]any{
 		toolDef("data_processing", dataRunDescription, map[string]any{
-			"input_ref": str("A tool result ref, a file path, a history section id from search_history, or chat:workspace/thread. A chat reference is read-only and is a list of the journal's records (one event per element). Empty string when every value is named in inputs."),
+			"input_ref": str("A tool result ref, a file path, a history section id from search_history, or chat:workspace/thread or agent:<instance-id>. A chat reference is read-only and is a list of the journal's records (one event per element). Empty string when every value is named in inputs."),
 			"inputs": map[string]any{
 				"type":        "array",
 				"description": "Named extra references. Use an empty array when only input_ref is needed. Each name becomes a variable.",
@@ -228,7 +228,7 @@ func dataLangTools() []map[string]any {
 					"type": "object",
 					"properties": map[string]any{
 						"name": str("Variable name"),
-						"ref":  str("A tool result ref, a file path, a history section id, or chat:workspace/thread"),
+						"ref":  str("A tool result ref, a file path, a history section id, or chat:workspace/thread or agent:<instance-id>"),
 					},
 					"required":             []string{"name", "ref"},
 					"additionalProperties": false,
