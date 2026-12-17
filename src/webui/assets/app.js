@@ -4179,7 +4179,8 @@
   }
 
   function chatRefAddress() {
-    if (currentAgentInstanceID || !currentWorkspaceID || !currentThreadID || currentThreadID === "main") return "";
+    if (currentAgentInstanceID) return "agent:" + currentAgentInstanceID;
+    if (!currentWorkspaceID || !currentThreadID || currentThreadID === "main") return "";
     return "chat:" + currentWorkspaceID + "/" + currentThreadID;
   }
 
@@ -4197,14 +4198,24 @@
         break;
       }
     }
-    var threadName = "This chat";
-    for (var t = 0; t < threadsCache.length; t++) {
-      if (threadsCache[t].id === currentThreadID) {
-        threadName = threadsCache[t].title || threadsCache[t].name || threadName;
-        break;
+    var shownName = "This chat";
+    if (currentAgentInstanceID) {
+      shownName = currentAgentInstanceID;
+      for (var a = 0; a < agentsCache.length; a++) {
+        if (agentsCache[a].id === currentAgentInstanceID) {
+          shownName = agentsCache[a].name || agentsCache[a].recipe_name || shownName;
+          break;
+        }
+      }
+    } else {
+      for (var t = 0; t < threadsCache.length; t++) {
+        if (threadsCache[t].id === currentThreadID) {
+          shownName = threadsCache[t].title || threadsCache[t].name || shownName;
+          break;
+        }
       }
     }
-    label.textContent = wsName + " / " + threadName;
+    label.textContent = (wsName ? wsName + " / " : "") + shownName;
     label.title = addr;
   }
 
@@ -4595,6 +4606,7 @@
             currentAgentInstanceID = "";
           }
           syncChatDraft();
+          renderSideChatRef();
           var sig = agentsPollSig();
           if (opts.poll && sig === agentsPollDrawn) return;
           agentsPollDrawn = sig;

@@ -174,6 +174,42 @@ func TestTraceLogResolvesAChatReference(t *testing.T) {
 	}
 }
 
+func TestTraceLogResolvesAnAgentReference(t *testing.T) {
+	withTempAgentHomes(t)
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := createAgentRecipe("Worker", "Do work.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, err := createAgentInstance(recipe, ws.ID, "Worker-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "trace")
+	a := &Agent{Cfg: Config{Trace: traceConfig{Enabled: true, Dir: dir}}}
+	path := tracePath(a.Cfg.Trace, traceKey("", "", inst.ID))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line, _ := json.Marshal(traceRecord{Time: "now", Agent: inst.ID, Bytes: 3, Request: json.RawMessage(`{"a":1}`)})
+	if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ref := "agent:" + inst.ID
+	if got, err := a.tracePathForChat(ref); err != nil || got != path {
+		t.Fatalf("resolved %q, %v; want %q", got, err, path)
+	}
+	if msg := a.traceLogTool(`{"chat":"` + ref + `","entry":1}`); !strings.Contains(msg, `"a": 1`) {
+		t.Fatalf("entry: %s", msg)
+	}
+	if msg := a.traceLogTool(`{"chat":"agent:"}`); !strings.Contains(msg, "agent reference needs an instance id") {
+		t.Fatalf("bad agent ref: %s", msg)
+	}
+}
+
 func TestTracingToolRejectsABadExpression(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	a := &Agent{Cfg: Config{ConfigPath: cfgPath}}

@@ -7,14 +7,40 @@ import (
 	"strings"
 )
 
-// chatRef is a read-only name for a chat in any workspace: chat:<workspace>/<thread>.
-// The workspace is its name or id. The thread is its title or id. A title may contain slashes.
+// chatRef is a read-only name for a chat: chat:<workspace>/<thread> for a
+// workspace thread, or agent:<instance-id> for an agent instance.
 func chatRef(ref string) bool {
-	return strings.HasPrefix(strings.TrimSpace(ref), "chat:")
+	ref = strings.TrimSpace(ref)
+	return strings.HasPrefix(ref, "chat:") || strings.HasPrefix(ref, "agent:")
+}
+
+func agentRefID(ref string) (string, bool) {
+	ref = strings.TrimSpace(ref)
+	if !strings.HasPrefix(ref, "agent:") {
+		return "", false
+	}
+	id := strings.TrimSpace(strings.TrimPrefix(ref, "agent:"))
+	return id, id != ""
 }
 
 func resolveChatJournal(ref string) (string, error) {
-	body := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ref), "chat:"))
+	ref = strings.TrimSpace(ref)
+	if strings.HasPrefix(ref, "agent:") {
+		id, ok := agentRefID(ref)
+		if !ok {
+			return "", fmt.Errorf("agent reference needs an instance id, like agent:<id>")
+		}
+		inst, err := readAgentInstanceMeta(id)
+		if err != nil {
+			return "", err
+		}
+		path := agentInstanceSessionPath(inst.ID)
+		if _, err := os.Stat(path); err != nil {
+			return "", fmt.Errorf("agent %s has no journal", inst.ID)
+		}
+		return path, nil
+	}
+	body := strings.TrimSpace(strings.TrimPrefix(ref, "chat:"))
 	wsName, threadName, ok := strings.Cut(body, "/")
 	wsName, threadName = strings.TrimSpace(wsName), strings.TrimSpace(threadName)
 	if !ok || wsName == "" || threadName == "" {
