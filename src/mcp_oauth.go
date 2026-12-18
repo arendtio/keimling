@@ -537,6 +537,7 @@ type mcpTokenSet struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int    `json:"expires_in"`
+	Scope        string `json:"scope"`
 	Error        string `json:"error"`
 	ErrorDesc    string `json:"error_description"`
 }
@@ -554,19 +555,32 @@ func mcpExchangeCode(ctx context.Context, client *http.Client, tokenURL, clientI
 	return mcpTokenPOST(ctx, client, tokenURL, form)
 }
 
-func mcpRefreshAccess(ctx context.Context, client *http.Client, tokenURL, clientID, refresh, resource, scope string) (mcpTokenSet, error) {
+func mcpRefreshAccess(ctx context.Context, client *http.Client, tokenURL, clientID, refresh, scope string) (mcpTokenSet, error) {
 	form := url.Values{}
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", refresh)
 	form.Set("client_id", clientID)
-	if resource != "" {
-		form.Set("resource", resource)
-	}
-	// Entra's v2 token endpoint rejects a refresh that omits scope.
+	// No resource on refresh: the refresh token already belongs to the original
+	// resource, and Microsoft Entra v2 rejects the RFC 8707 resource parameter.
 	if scope != "" {
 		form.Set("scope", scope)
 	}
-	return mcpTokenPOST(ctx, client, tokenURL, form)
+	set, err := mcpTokenPOST(ctx, client, tokenURL, form)
+	if err != nil && scope != "" && mcpRefreshScopeRejected(err) {
+		// A stored scope can be stale or differ from the granted scope. RFC 6749
+		// allows omitting it, which asks for the original grant's scopes.
+		delete(form, "scope")
+		return mcpTokenPOST(ctx, client, tokenURL, form)
+	}
+	return set, err
+}
+
+func mcpRefreshScopeRejected(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "invalid_scope") || strings.Contains(msg, "not provided by refresh token")
 }
 
 func mcpTokenPOST(ctx context.Context, client *http.Client, tokenURL string, form url.Values) (mcpTokenSet, error) {
@@ -600,6 +614,9 @@ func applyTokenSet(oauth *MCPOAuth, set mcpTokenSet, now time.Time) {
 	oauth.AccessToken = set.AccessToken
 	if set.RefreshToken != "" {
 		oauth.RefreshToken = set.RefreshToken
+	}
+	if s := strings.TrimSpace(set.Scope); s != "" {
+		oauth.Scope = s
 	}
 	// No lifetime in the answer means unknown: use the token until a call is
 	// rejected instead of keeping an expiry that is already past and would make
@@ -658,7 +675,7 @@ func prepareMCPConnectionMode(ctx context.Context, name string, cfg MCPServerCon
 	}
 	now := time.Now()
 	if (force || oauthAccessDue(cfg.OAuth, now)) && oauthCanRefresh(cfg.OAuth) {
-		set, err := mcpRefreshAccess(ctx, http.DefaultClient, cfg.OAuth.TokenURL, cfg.OAuth.ClientID, cfg.OAuth.RefreshToken, cfg.OAuth.Resource, cfg.OAuth.Scope)
+		set, err := mcpRefreshAccess(ctx, http.DefaultClient, cfg.OAuth.TokenURL, cfg.OAuth.ClientID, cfg.OAuth.RefreshToken, cfg.OAuth.Scope)
 		if err != nil {
 			return cfg, fmt.Errorf("sign-in expired: %w", err)
 		}

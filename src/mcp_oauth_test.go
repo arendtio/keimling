@@ -624,3 +624,105 @@ func TestTokenSetWithoutLifetimeClearsTheOldExpiry(t *testing.T) {
 		t.Fatal("a token of unknown lifetime is not due")
 	}
 }
+
+func TestTokenSetStoresGrantedScope(t *testing.T) {
+	oauth := &MCPOAuth{Scope: "requested", AccessToken: "old", ExpiresAt: time.Now().Add(-time.Hour)}
+	applyTokenSet(oauth, mcpTokenSet{AccessToken: "new", Scope: "granted:read"}, time.Now())
+	if oauth.Scope != "granted:read" {
+		t.Fatalf("scope %q", oauth.Scope)
+	}
+	applyTokenSet(oauth, mcpTokenSet{AccessToken: "newer"}, time.Now())
+	if oauth.Scope != "granted:read" {
+		t.Fatalf("scope after omission %q", oauth.Scope)
+	}
+}
+
+func TestRefreshRetriesWithoutScopeWhenRejected(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+
+	var calls atomic.Int32
+	var scopes, resources []string
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		scopes = append(scopes, r.Form.Get("scope"))
+		resources = append(resources, r.Form.Get("resource"))
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(mcpTokenSet{
+				Error:     "invalid_scope",
+				ErrorDesc: "AADSTS70011: cannot request scope https://graph.microsoft.com/default not provided by refresh token",
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(mcpTokenSet{
+			AccessToken:  "fresh",
+			RefreshToken: "rotated",
+			ExpiresIn:    3600,
+			Scope:        "granted:read",
+		})
+	}))
+	defer tokenSrv.Close()
+
+	cfg := MCPServerConfig{
+		URL: "https://mcp.example/mcp",
+		OAuth: &MCPOAuth{
+			ClientID:     "entra-client",
+			TokenURL:     tokenSrv.URL,
+			RefreshToken: "old-refresh",
+			AccessToken:  "stale",
+			Resource:     "https://mcp.example/mcp",
+			Scope:        "https://graph.microsoft.com/default",
+			ExpiresAt:    time.Now().Add(-time.Hour),
+		},
+	}
+	if err := UpsertUserMCPServer("demo", cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := prepareMCPConnectionMode(context.Background(), "demo", cfg, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("token requests %d", calls.Load())
+	}
+	if scopes[0] != "https://graph.microsoft.com/default" || scopes[1] != "" {
+		t.Fatalf("scopes %v", scopes)
+	}
+	if resources[0] != "" || resources[1] != "" {
+		t.Fatalf("resource parameter sent on refresh: %v", resources)
+	}
+	if got.Headers["Authorization"] != "Bearer fresh" {
+		t.Fatalf("dial header %v", got.Headers)
+	}
+	saved := LoadMCPServerConfigs("")["demo"]
+	if saved.OAuth == nil || saved.OAuth.AccessToken != "fresh" || saved.OAuth.RefreshToken != "rotated" || saved.OAuth.Scope != "granted:read" {
+		t.Fatalf("saved %#v", saved.OAuth)
+	}
+}
+
+func TestOAuthCallbackPageClosesAfterCountdown(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeOAuthCallbackPage(rec, "Signed in to <demo>", false)
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("content type %q", ct)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"<!DOCTYPE html>",
+		"Keimling sign-in",
+		"Closing this window in 5 seconds",
+		"window.close()",
+		"Signed in to &lt;demo&gt;",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in %s", want, body)
+		}
+	}
+	failed := httptest.NewRecorder()
+	writeOAuthCallbackPage(failed, "Sign-in failed: bad", true)
+	if !strings.Contains(failed.Body.String(), "Keimling sign-in failed") {
+		t.Fatalf("failure page %s", failed.Body.String())
+	}
+}
