@@ -1872,19 +1872,55 @@ func (s *appServer) handleMCPSignIn(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"authorize_url": authURL, "opened": opened})
 }
 
+func writeOAuthCallbackPage(w http.ResponseWriter, message string, failed bool) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	title := "Keimling sign-in"
+	if failed {
+		title = "Keimling sign-in failed"
+	}
+	fmt.Fprintf(w, `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%s</title>
+<style>body{font-family:system-ui,sans-serif;margin:3rem auto;max-width:36rem;padding:0 1rem;line-height:1.5}</style>
+</head>
+<body>
+<p>%s</p>
+<p id="closing">Closing this window in 5 seconds…</p>
+<script>
+(function () {
+  var left = 5;
+  var el = document.getElementById("closing");
+  var timer = setInterval(function () {
+    left--;
+    if (left > 0) {
+      el.textContent = "Closing this window in " + left + " seconds…";
+      return;
+    }
+    clearInterval(timer);
+    window.close();
+    el.textContent = "You can close this window now.";
+  }, 1000);
+})();
+</script>
+</body>
+</html>`, htmlEscape(title), htmlEscape(message))
+}
+
 func (s *appServer) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	state := r.URL.Query().Get("state")
 	flowName := mcpFlowName(state)
 	if msg := r.URL.Query().Get("error"); msg != "" {
 		if s.agent != nil && flowName != "" {
 			s.agent.ensureMCP().logLine(flowName, "sign-in failed: "+msg)
 		}
-		fmt.Fprintf(w, "<p>Sign-in failed: %s</p>", htmlEscape(msg))
+		writeOAuthCallbackPage(w, "Sign-in failed: "+msg, true)
 		return
 	}
 	configPath := ""
@@ -1896,14 +1932,14 @@ func (s *appServer) handleOAuthCallback(w http.ResponseWriter, r *http.Request) 
 		if s.agent != nil && name != "" {
 			s.agent.ensureMCP().logLine(name, "sign-in failed: "+err.Error())
 		}
-		fmt.Fprintf(w, "<p>Sign-in failed: %s</p>", htmlEscape(err.Error()))
+		writeOAuthCallbackPage(w, "Sign-in failed: "+err.Error(), true)
 		return
 	}
 	if s.agent != nil {
 		s.agent.ensureMCP().logLine(name, "signed in")
 		s.agent.reconnectMCP(r.Context(), name)
 	}
-	fmt.Fprintf(w, "<p>Signed in to %s. You can close this tab.</p>", htmlEscape(name))
+	writeOAuthCallbackPage(w, "Signed in to "+name+". You can close this window.", false)
 }
 
 func (s *appServer) handleOAuthClientMetadata(w http.ResponseWriter, r *http.Request) {
