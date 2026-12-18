@@ -13522,6 +13522,7 @@
   var rtLastAck = "";
   var rtLastError = "";
   var rtLastCalibClick = "";
+  var rtLastCallSetup = null;
 
   function rtShort(v, n) {
     var s = String(v == null ? "" : v).replace(/\s+/g, " ").trim();
@@ -13578,6 +13579,12 @@
     lines.push("call_max_message_bytes_memorized: " + (callMaxMessageBytes || 0));
     lines.push("call_live: " + (callLive ? "yes" : "no"));
     lines.push("realtime_ready: " + (realtimeReady ? "yes" : "no"));
+    var setup = rtLastCallSetup || {};
+    lines.push("realtime_model: " + (setup.model || "-"));
+    lines.push("realtime_voice: " + (setup.voice || "-"));
+    lines.push("realtime_transcription_model: " + (setup.transcription_model || "-"));
+    lines.push("realtime_tools: " + ((setup.tools || []).length));
+    lines.push("realtime_history_items: " + ((setup.history || []).length));
     lines.push("viewport: " + window.innerWidth + "x" + window.innerHeight + " dpr=" + (window.devicePixelRatio || 1));
     lines.push("last_shot: " + (rtLastShotInfo || "-"));
     lines.push("last_provider_ack: " + (rtLastAck || "-"));
@@ -13714,12 +13721,33 @@
         .then(function (setup) {
           if (gen !== callGen) return;
           callSetup = setup;
+          rtLastCallSetup = setup;
           if (socketMode) return openCallSocket(setup, gen);
-          return openCallPeer(setup, gen);
+          return openCallPeer(setup, gen).catch(function (err) {
+            if (gen !== callGen) return;
+            var msg = String((err && err.message) || err || "WebRTC failed");
+            rtLog("WebRTC setup failed: " + msg + " — trying WebSocket");
+            if (typeof WebSocket !== "function") throw err;
+            if (callPC) { try { callPC.close(); } catch (e) {} callPC = null; }
+            if (callAudio) { try { callAudio.srcObject = null; } catch (e) {} callAudio = null; }
+            callDC = null;
+            callDCOpen = false;
+            callSessionReady = false;
+            callConfigured = false;
+            callSeeded = false;
+            callTransport = "";
+            if (!callSpeakEl) primeCallSpeaker();
+            return openCallSocket(setup, gen).catch(function (err2) {
+              var msg2 = String((err2 && err2.message) || err2 || "WebSocket failed");
+              throw new Error("WebRTC: " + msg + "; WebSocket: " + msg2);
+            });
+          });
         });
     }).catch(function (err) {
       if (gen !== callGen) return;
-      hangUpCall(String((err && err.message) || err || "Call failed"));
+      var msg = String((err && err.message) || err || "Call failed");
+      rtLog("call setup failed: " + msg);
+      hangUpCall(msg);
     });
   }
 
@@ -13734,14 +13762,23 @@
   function openCallSocket(setup, gen) {
     callTransport = "ws";
     rtLog("transport=ws websocket");
-    var ws = new WebSocket(callSocketURL());
+    var ws;
+    try {
+      ws = new WebSocket(callSocketURL());
+    } catch (e) {
+      rtLog("websocket create failed: " + ((e && e.message) || e));
+      return Promise.reject(e);
+    }
     var ch = {
       readyState: "connecting",
       send: function (s) { if (ws.readyState === 1) ws.send(s); },
       close: function () { try { ws.close(); } catch (e) {} },
     };
     callDC = ch;
+    var opened = false;
+    return new Promise(function (resolve, reject) {
     ws.onopen = function () {
+      opened = true;
       if (gen !== callGen) { try { ws.close(); } catch (e) {} return; }
       ch.readyState = "open";
       callDCOpen = true;
@@ -13758,17 +13795,21 @@
       callLimitTimer = setTimeout(function () {
         if (callLive) hangUpCall("The call ended after 60 minutes. The transcript stays in the chat.");
       }, 59 * 60 * 1000);
+      resolve();
     };
     ws.onmessage = function (e) { onCallEvent(typeof e.data === "string" ? e.data : "", gen); };
     ws.onerror = function () {
       if (gen !== callGen) return;
       setVoiceStatus("The call could not connect.");
+      rtLog("websocket error before open=" + (!opened));
+      if (!opened) reject(new Error("WebSocket connection failed"));
     };
     ws.onclose = function () {
       if (gen !== callGen) return;
+      if (!opened) { reject(new Error("WebSocket connection failed")); return; }
       hangUpCall("The call disconnected.");
     };
-    return Promise.resolve();
+    });
   }
 
   function resampleTo24k(input, rate) {
@@ -14653,24 +14694,33 @@
       ctx.fillStyle = "#aefcff";
       ctx.fillText(text, x, y);
     }
-    for (var i = 0; i <= 10; i++) {
-      var v = i / 10;
+    var majorW = Math.max(2, Math.round(font / 18));
+    for (var i = 0; i <= 20; i++) {
+      var v = i / 20;
       if (v < full.x - 1e-6 || v > full.x + full.w + 1e-6) continue;
+      var major = i % 2 === 0;
+      ctx.lineWidth = major ? majorW : Math.max(1, Math.round(majorW / 2));
+      ctx.strokeStyle = major ? "rgba(0, 230, 255, 0.55)" : "rgba(0, 230, 255, 0.28)";
       var px = Math.round((v - full.x) / full.w * (cw - 1)) + 0.5;
       ctx.beginPath();
       ctx.moveTo(px, 0);
       ctx.lineTo(px, ch);
       ctx.stroke();
     }
-    for (var i = 0; i <= 10; i++) {
-      var v = i / 10;
+    for (var i = 0; i <= 20; i++) {
+      var v = i / 20;
       if (v < full.y - 1e-6 || v > full.y + full.h + 1e-6) continue;
+      var major = i % 2 === 0;
+      ctx.lineWidth = major ? majorW : Math.max(1, Math.round(majorW / 2));
+      ctx.strokeStyle = major ? "rgba(0, 230, 255, 0.55)" : "rgba(0, 230, 255, 0.28)";
       var py = Math.round((v - full.y) / full.h * (ch - 1)) + 0.5;
       ctx.beginPath();
       ctx.moveTo(0, py);
       ctx.lineTo(cw, py);
       ctx.stroke();
     }
+    ctx.strokeStyle = "rgba(0, 230, 255, 0.55)";
+    ctx.lineWidth = majorW;
     for (var i = 0; i <= 10; i++) {
       var v = i / 10;
       if (v < full.x - 1e-6 || v > full.x + full.w + 1e-6) continue;
@@ -14809,24 +14859,19 @@
   var screenInput = false;
 
   function screenShareNote(width, height, seq, nativeW, nativeH, crop) {
-    var note = "Live screen share" + (seq ? " frame #" + seq : "") + ". This is the current frame and it replaces the previous one.";
+    var note = "Live screen frame #" + (seq || 0) + " replaces the previous frame.";
     if (width && height) {
-      note += " The picture is " + width + " x " + height + " pixels";
-      if (nativeW && nativeH && (nativeW !== width || nativeH !== height)) {
-        note += " (source " + nativeW + " x " + nativeH + ")";
-      }
+      note += " Sent " + width + "x" + height + "px";
+      if (nativeW && nativeH && (nativeW !== width || nativeH !== height)) note += " (source " + nativeW + "x" + nativeH + ")";
       note += ".";
     }
     if (crop) {
-      note += " This image is a crop of the full shared frame covering full-frame x=" + crop.x.toFixed(3) + " to " + (crop.x + crop.w).toFixed(3) + ", y=" + crop.y.toFixed(3) + " to " + (crop.y + crop.h).toFixed(3) + ".";
-      note += " To convert local crop fractions to full-frame fractions use full_x = " + crop.x.toFixed(3) + " + local_x * " + crop.w.toFixed(3) + " and full_y = " + crop.y.toFixed(3) + " + local_y * " + crop.h.toFixed(3) + ". screen_click and screen_scroll always expect FULL-FRAME fractions, not crop-local fractions.";
+      note += " Crop of full frame x=" + crop.x.toFixed(3) + ".." + (crop.x + crop.w).toFixed(3) + ", y=" + crop.y.toFixed(3) + ".." + (crop.y + crop.h).toFixed(3) + "; full_x=" + crop.x.toFixed(3) + "+local_x*" + crop.w.toFixed(3) + ", full_y=" + crop.y.toFixed(3) + "+local_y*" + crop.h.toFixed(3) + ". Click uses full-frame fractions.";
     } else {
-      note += " This is the full shared frame.";
+      note += " Full shared frame.";
     }
-    note += " The cyan grid labels on the image show FULL-FRAME fractions, not crop-local fractions.";
-    note += " Source: " + (callTransport === "ws" ? "WebSocket transport" : "WebRTC data channel") + ".";
-    note += " Coordinates are fractions of the whole shared picture, using the TOP-LEFT corner as origin: x=0 is the left edge, x=1 is the right edge, y=0 is the TOP edge, y=1 is the BOTTOM edge; y increases downward. Never use a bottom-left origin and never invert y.";
-    if (screenInput) note += " Keyboard and mouse are shared. screen_click, screen_scroll, screen_key, and screen_type act on this picture. Use screen_frame crop to zoom into a region when UI details are unclear; this produces a cropped image with full-frame grid labels.";
+    note += " Grid: labeled lines every 0.10, minor lines every 0.05; use two decimals and interpolate (between 0.40 and 0.50 = 0.45).";
+    if (screenInput) note += " Keyboard and mouse shared.";
     return note;
   }
 
