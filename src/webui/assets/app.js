@@ -6729,6 +6729,7 @@
     if (!inputBody) inputBody = "—";
     var wrap = document.createElement("details");
     wrap.className = "tool-line";
+    wrap.dataset.toolName = name;
     if (m.pending) wrap.className += " pending";
     var filtered = !!m.filtered && !!(m.raw && m.raw !== m.result);
     var fullBody = filtered ? (m.raw || "") : (m.raw || m.result || "");
@@ -6791,8 +6792,20 @@
     return wrap.innerHTML;
   }
 
-  function renderAssistantHTML(text) {
+  function renderAssistantHTML(text, fresh) {
     var raw = text || "";
+    var cache = renderAssistantHTML.cache;
+    if (!cache) {
+      cache = renderAssistantHTML.cache = new Map();
+      renderAssistantHTML.cacheSize = 0;
+    }
+    if (!fresh && cache.has(raw)) {
+      var hit = cache.get(raw);
+      cache.delete(raw);
+      cache.set(raw, hit);
+      return hit;
+    }
+    var out = null;
     try {
       if (typeof marked !== "undefined" && marked.parse) {
         var options = { async: false, gfm: true, breaks: true };
@@ -6814,10 +6827,22 @@
             FORBID_ATTR: ["style"],
           });
         }
-        return wrapChatTables(highlightFences(html));
+        out = wrapChatTables(highlightFences(html));
       }
     } catch (e) {}
-    return window.ansiToHtml(raw);
+    if (out == null) out = window.ansiToHtml(raw);
+    if (!fresh && typeof out === "string") {
+      cache.set(raw, out);
+      renderAssistantHTML.cacheSize += raw.length + out.length;
+      var limit = 8 << 20;
+      while (renderAssistantHTML.cacheSize > limit && cache.size > 1) {
+        var oldest = cache.keys().next().value;
+        var old = cache.get(oldest);
+        cache.delete(oldest);
+        renderAssistantHTML.cacheSize -= oldest.length + (old ? old.length : 0);
+      }
+    }
+    return out;
   }
 
   function wrapChatTables(html) {
@@ -6930,7 +6955,7 @@
       sum.textContent = "Thinking";
       var body = document.createElement("div");
       body.className = "thinking-body md-body";
-      body.innerHTML = renderAssistantHTML(m.text || "");
+      body.innerHTML = renderAssistantHTML(m.text || "", !!m.streaming);
       fold.appendChild(sum);
       fold.appendChild(body);
       thought.appendChild(fold);
@@ -7002,7 +7027,7 @@
         }).join("") + "</ul>";
       }
     } else {
-      body = role === "assistant" ? renderAssistantHTML(m.text) : esc(m.text || "");
+      body = role === "assistant" ? renderAssistantHTML(m.text, !!m.streaming) : esc(m.text || "");
     }
     if (continuation) {
       el.innerHTML = '<div class="' + bodyClass + '">' + body + "</div>";
@@ -7438,20 +7463,42 @@
     heldOpen = prevHeld;
   }
 
+  // Reuse existing nodes when only the live tail changed. Chapter changes and
+  // session swaps still take the off-screen rebuild below.
+  function syncTranscriptInPlace() {
+    if (typeof activeChapter === "undefined" || activeChapter) return false;
+    if (typeof chapters === "undefined" || !thread || !thread.querySelector) return false;
+    if (thread.dataset && thread.dataset.rebuild === "1") return false;
+    if (typeof syncMessageList !== "function" || typeof ensureDomKey !== "function" || typeof messageSig !== "function" || typeof sameMessageShape !== "function") return false;
+    if (chapters.length) {
+      var block = thread.querySelector(":scope > .chapter-block");
+      var tail = thread.querySelector(":scope > .thread-tail");
+      if (!block || !tail || block.dataset.sig !== chapterBlockSig()) return false;
+      return syncMessageList(tail, messagesOutsideChapters());
+    }
+    if (thread.querySelector(".chapter-block, .thread-tail")) return false;
+    return syncMessageList(thread, messages);
+  }
+
   // The one place that paints the transcript. Nothing else may touch its
   // nodes: emptying them makes the browser clamp the page to the top, which is
-  // what a reader saw as "the chat jumps to the start". Every paint builds
-  // off-screen, swaps once, and puts the reader back where they were.
+  // what a reader saw as "the chat jumps to the start". Incremental paints
+  // patch the live nodes in place; a full rebuild builds off-screen, swaps
+  // once, and puts the reader back where they were.
   function renderThread() {
     var follow = followWanted();
     var el = document.scrollingElement || document.documentElement;
     var top = el.scrollTop;
     heldOpen = openMapFrom(thread);
-    var replacement = document.createElement("div");
-    renderThreadContents(replacement);
-    var fragment = document.createDocumentFragment();
-    while (replacement.firstChild) fragment.appendChild(replacement.firstChild);
-    thread.replaceChildren(fragment);
+    var synced = false;
+    if (typeof syncTranscriptInPlace === "function") synced = syncTranscriptInPlace();
+    if (!synced) {
+      var replacement = document.createElement("div");
+      renderThreadContents(replacement);
+      var fragment = document.createDocumentFragment();
+      while (replacement.firstChild) fragment.appendChild(replacement.firstChild);
+      thread.replaceChildren(fragment);
+    }
     delete thread.dataset.rebuild;
     var afterSwap = (document.scrollingElement || document.documentElement).scrollTop;
     requestAnimationFrame(function () {
@@ -7571,8 +7618,34 @@
     }
     // Same markdown as the settled message, so lists and checkboxes do not jump when the reply ends.
     var follow = followWanted();
-    body.innerHTML = renderAssistantHTML(last.text || "");
+    body.innerHTML = renderAssistantHTML(last.text || "", true);
     if (follow) scrollTranscript(true);
+  }
+
+  // Patch only the pending tool card's output while it runs; a full transcript
+  // rebuild per output chunk freezes the UI.
+  function patchToolOutput(live) {
+    if (!live) return;
+    if (typeof thread === "undefined" || !thread || !thread.querySelectorAll || typeof messageSig !== "function") {
+      paintTranscript();
+      return;
+    }
+    var name = live.name || "tool";
+    var cards = thread.querySelectorAll(".tool-line.pending");
+    var card = null;
+    for (var i = cards.length - 1; i >= 0; i--) {
+      if (cards[i].dataset.toolName === name) { card = cards[i]; break; }
+    }
+    var body = card && card.querySelector(".tool-box-raw .tool-body");
+    if (!body) {
+      paintTranscript();
+      return;
+    }
+    var pendingText = live.reviewing ? "Waiting for the approval review…" : live.waiting ? "Waiting for your approval…" : "Running…";
+    body.innerHTML = live.result ? window.ansiToHtml(live.result) : esc(pendingText);
+    card.dataset.sig = messageSig(live);
+    var follow = typeof followWanted === "function" ? followWanted() : false;
+    if (follow && typeof scrollTranscript === "function") scrollTranscript(true);
   }
 
   function patchThinking() {
@@ -7589,7 +7662,7 @@
       return;
     }
     var follow = followWanted();
-    body.innerHTML = renderAssistantHTML(last.text || "");
+    body.innerHTML = renderAssistantHTML(last.text || "", true);
     if (follow) scrollTranscript(true);
     if (followThinking && last.streaming && followDismissedKey !== ensureDomKey(last)) {
       var fold = el.querySelector(".thinking-fold");
@@ -7771,7 +7844,8 @@
       var live = pendingToolCard(payload.name);
       if (!live) return;
       live.result = payload.result || "";
-      paintTranscript();
+      if (typeof patchToolOutput === "function") patchToolOutput(live);
+      else paintTranscript();
       return;
     }
     if (payload.phase !== "result") return;
