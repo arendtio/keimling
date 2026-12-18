@@ -461,6 +461,7 @@
   var callPictureInFlight = false;
   var callLastFrameDigest = "";
   var callPictureCrop = null;
+  var callResponseActive = false;
   var callBgComment = "";
   var stopBtn = document.getElementById("stop");
   var composerMoreBtn = document.getElementById("composer-more");
@@ -13614,6 +13615,7 @@
     callPictureInFlight = false;
     callLastFrameDigest = "";
     callPictureCrop = null;
+    callResponseActive = false;
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
@@ -13980,6 +13982,7 @@
       return;
     }
     if (type === "response.created") {
+      callResponseActive = true;
       callRecovering = false;
       callRecoverCreate = false;
       callResponseSpeak = callSpeak;
@@ -14013,7 +14016,15 @@
       }
     }
     if (type === "response.cancelled") {
-      if (callPicturePending && callUserSpeaking) sendCallPicture();
+      callResponseActive = false;
+      if (callPicturePending) {
+        if (callUserSpeaking) {
+          sendCallPicture();
+        } else {
+          callPicturePending = false;
+          scheduleCallPicture(40);
+        }
+      }
       var create = callRecoverCreate && !callUserSpeaking;
       callRecoverCreate = false;
       if (!create) callRecovering = false;
@@ -14049,6 +14060,7 @@
       assistantLive = "";
     }
     if (type === "response.done") {
+      callResponseActive = false;
       var resp = ev.response || {};
       if (!assistantSaved) {
         var said = "";
@@ -14070,7 +14082,12 @@
       assistantLive = "";
       if (calls.length && callSpeak === callResponseSpeak) runCallTools(calls, gen);
       else flushCallBgComment();
-      if (callLive) noteScreenFrameForCall();
+      if (callPicturePending) {
+        callPicturePending = false;
+        scheduleCallPicture(40);
+      } else if (callLive) {
+        noteScreenFrameForCall();
+      }
     }
   }
 
@@ -14316,6 +14333,7 @@
     callPictureInFlight = false;
     callLastFrameDigest = "";
     callPictureCrop = null;
+    callResponseActive = false;
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
@@ -14540,17 +14558,22 @@
   }
 
   function drawRealtimeCoordinateGrid(ctx, cw, ch, full) {
-    var font = Math.max(9, Math.min(18, Math.round(Math.min(cw, ch) / 42)));
+    var font = Math.max(12, Math.min(72, Math.round(Math.min(cw, ch) / 30)));
     ctx.save();
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = "rgba(0, 220, 255, 0.4)";
+    ctx.lineWidth = Math.max(2, Math.round(font / 18));
+    ctx.strokeStyle = "rgba(0, 230, 255, 0.55)";
     ctx.font = "bold " + font + "px sans-serif";
     ctx.textBaseline = "top";
     function label(text, x, y) {
-      ctx.lineWidth = Math.max(2, Math.round(font / 5));
-      ctx.strokeStyle = "rgba(0, 0, 0, 0.78)";
-      ctx.strokeText(text, x, y);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+      var tw = 0;
+      try { tw = ctx.measureText(text).width || 0; } catch (e) {}
+      if (!tw) tw = font * 2.4;
+      x = Math.max(2, Math.min(cw - tw - 2, x));
+      y = Math.max(2, Math.min(ch - font - 2, y));
+      var pad = Math.max(2, Math.round(font * 0.16));
+      ctx.fillStyle = "rgba(0, 0, 0, 0.72)";
+      ctx.fillRect(x - pad, y - Math.round(pad * 0.4), tw + pad * 2, font + pad);
+      ctx.fillStyle = "#aefcff";
       ctx.fillText(text, x, y);
     }
     for (var i = 0; i <= 10; i++) {
@@ -14575,13 +14598,13 @@
       var v = i / 10;
       if (v < full.x - 1e-6 || v > full.x + full.w + 1e-6) continue;
       var px = Math.round((v - full.x) / full.w * (cw - 1));
-      label(v.toFixed(1), Math.min(Math.max(1, cw - font * 2.2), Math.max(1, px + 2)), 2);
+      label(v.toFixed(1), px + Math.round(font * 0.22), 2);
     }
     for (var i = 0; i <= 10; i++) {
       var v = i / 10;
       if (v < full.y - 1e-6 || v > full.y + full.h + 1e-6) continue;
       var py = Math.round((v - full.y) / full.h * (ch - 1));
-      label(v.toFixed(1), 2, Math.min(Math.max(1, ch - font - 2), Math.max(1, py + 1)));
+      label(v.toFixed(1), 2, py + Math.round(font * 0.22));
     }
     ctx.restore();
   }
@@ -14609,11 +14632,12 @@
       var actualCrop = (sx === 0 && sy === 0 && sw === bmp.width && sh === bmp.height) ? null : {
         x: sx / bmp.width, y: sy / bmp.height, w: sw / bmp.width, h: sh / bmp.height,
       };
+      var cropUpscale = actualCrop ? Math.min(4, 1600 / Math.max(1, Math.max(sw, sh))) : 1;
       var canvas = document.createElement("canvas");
       var ctx = canvas.getContext("2d");
       if (!ctx) return null;
       for (var si = 0; si < scales.length; si++) {
-        var scale = scales[si];
+        var scale = scales[si] * cropUpscale;
         var cw = Math.max(1, Math.round(sw * scale));
         var ch = Math.max(1, Math.round(sh * scale));
         canvas.width = cw;
@@ -14948,6 +14972,7 @@
 
   async function sendCallPicture(force) {
     if (!callLive || !callDC || callDC.readyState !== "open" || !callConfigured) return false;
+    if (callResponseActive) { callPicturePending = true; return false; }
     if (callPictureInFlight) return false;
     if (!screenLatest || !screenLatest.length) return false;
     var raw = screenLatest;
@@ -15037,7 +15062,7 @@
 
   function requestCallPicture() {
     if (!callLive || !screenSaw) return;
-    if (!callDC || callDC.readyState !== "open" || !callConfigured || callPictureInFlight) {
+    if (!callDC || callDC.readyState !== "open" || !callConfigured || callPictureInFlight || callResponseActive) {
       callPicturePending = true;
       return;
     }
@@ -15047,7 +15072,7 @@
 
   function pumpCallPicture() {
     if (!callLive || !screenSaw || !callDC || callDC.readyState !== "open" || !callConfigured) return;
-    if (callUserSpeaking || assistantLive || callRecovering || callPictureInFlight) return;
+    if (callResponseActive || callUserSpeaking || assistantLive || callRecovering || callPictureInFlight) return;
     var since = callPictureAt ? Date.now() - callPictureAt : 1000;
     if (!callPicturePending && since < 1000) {
       scheduleCallPicture(1000 - since);
