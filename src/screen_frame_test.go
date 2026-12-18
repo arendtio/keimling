@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -42,6 +43,9 @@ func TestConsumeJPEGsStopsWhenTheWriterStops(t *testing.T) {
 
 func TestScreenShareFrameReachesTheChatModel(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	prevAuto, prevKeep := screenAutoFrame.Load(), screenKeepFrames.Load()
+	defer setScreenFrameOptions(prevAuto, prevKeep)
+	setScreenFrameOptions(true, true)
 	endScreenShare(beginScreenShare())
 	if got := withScreenShare(nil); len(got) != 0 {
 		t.Fatalf("idle share attached %#v", got)
@@ -107,6 +111,45 @@ func TestOnlyTheLatestScreenFrameIsSentToTheModel(t *testing.T) {
 		t.Fatalf("latest frame: %s", out[1])
 	}
 }
+
+func TestEphemeralScreenFrameReachesModelWithoutFile(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	prevAuto, prevKeep := screenAutoFrame.Load(), screenKeepFrames.Load()
+	defer setScreenFrameOptions(prevAuto, prevKeep)
+	setScreenFrameOptions(true, false)
+	setPendingScreenFrame(nil, 0, 0)
+	gen := beginScreenShare()
+	defer endScreenShare(gen)
+	jpeg := []byte{0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x02, 0x00, 0x03, 0x00, 0xff, 0xd9}
+	noteScreenShare(gen, jpeg)
+	if got := withScreenShare(nil); len(got) != 0 {
+		t.Fatalf("ephemeral share saved files: %#v", got)
+	}
+	user, _ := jsonMarshalUser("what is on the screen?")
+	a := &Agent{}
+	out := a.attachEphemeralScreenFrame([]json.RawMessage{user}, chatTarget{SeeImages: true})
+	if len(out) != 2 || !bytes.Contains(out[1], []byte("input_image")) || !bytes.Contains(out[1], []byte("3 x 2 pixels")) {
+		t.Fatalf("ephemeral model input: %s", joinRaw(out))
+	}
+	if got := sessionMessages(out, 10); len(got) != 1 {
+		t.Fatalf("ephemeral frame entered transcript: %#v", got)
+	}
+	// Auto-frame off: only an explicit screen_frame request brings a picture.
+	setScreenFrameOptions(false, false)
+	out = a.attachEphemeralScreenFrame([]json.RawMessage{user}, chatTarget{SeeImages: true})
+	if len(out) != 1 {
+		t.Fatalf("auto-frame off still attached: %s", joinRaw(out))
+	}
+	if got := runScreenTool(context.Background(), "screen_frame", `{}`); !bytes.Contains(out[0], []byte("what is on the screen?")) || !contains(got, "3 x 2") {
+		t.Fatalf("screen_frame result: %s", got)
+	}
+	out = a.attachEphemeralScreenFrame([]json.RawMessage{user}, chatTarget{SeeImages: true})
+	if len(out) != 2 || !bytes.Contains(out[1], []byte("input_image")) {
+		t.Fatalf("explicit frame not attached: %s", joinRaw(out))
+	}
+}
+
+func contains(s, sub string) bool { return bytes.Contains([]byte(s), []byte(sub)) }
 
 func jsonMarshalUser(content string) (json.RawMessage, error) {
 	return json.Marshal(map[string]any{"role": "user", "content": content})

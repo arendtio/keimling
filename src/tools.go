@@ -344,8 +344,8 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 			return err.Error()
 		}
 		return msg
-	case "screen_click", "screen_scroll", "screen_key", "screen_type":
-		return runScreenTool(name, args)
+	case "screen_frame", "screen_annotate", "screen_click", "screen_scroll", "screen_key", "screen_type":
+		return runScreenTool(ctx, name, args)
 	case "camera_snapshot":
 		return runCameraSnapshotTool()
 	}

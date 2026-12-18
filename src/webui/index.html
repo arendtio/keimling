@@ -382,6 +382,14 @@
           <input id="set-picture-quality" type="range" min="50" max="100" step="5" value="90">
         </label>
         <p class="hint">JPEG quality for shared screens, camera frames, and pasted pictures. A higher value keeps small text readable and sends bigger pictures.</p>
+        <label class="check"><input id="set-screen-auto" type="checkbox" checked> Refresh the shared screen frame automatically</label>
+        <p class="hint">When on, the current screen frame follows active shares and screen actions into the next model request. Off refreshes only through the Screen frame tool.</p>
+        <label class="check"><input id="set-screen-keep" type="checkbox"> Keep screen frames in chat history</label>
+        <p class="hint">Off keeps screen frames ephemeral in memory. On saves frame files with chat messages.</p>
+        <label>Safety countdown <span id="set-safety-pause-value">2</span>s
+          <input id="set-safety-pause" type="range" min="0" max="5" step="1" value="2">
+        </label>
+        <p class="hint">Before risky actions such as sending a message or deleting data, show a short cancelable countdown. 0 turns it off.</p>
         <label>Max steps
           <input id="set-max-steps" type="number" min="1" step="1">
         </label>
@@ -1166,6 +1174,13 @@
             </div>
           </div>
 
+          <div id="safety-countdown" class="safety-countdown" hidden role="status">
+            <p id="safety-countdown-label" class="safety-countdown-label"></p>
+            <p class="safety-countdown-row"><strong id="safety-countdown-seconds"></strong>s
+              <button id="safety-countdown-cancel" type="button" class="ghost danger">Cancel</button>
+            </p>
+          </div>
+
           <datalist id="agent-model-suggestions"></datalist>
           <form id="composer" class="composer">
             <div class="composer-dots" role="tablist" aria-label="Composer" hidden>
@@ -1313,9 +1328,12 @@
             <p id="screen-status" class="hint"></p>
             <div id="screen-preview" class="screen-preview" hidden>
               <img id="screen-frame" alt="Live picture of the chosen screen or window">
+              <div id="screen-overlay" class="screen-overlay" aria-hidden="true"></div>
+              <div id="screen-agent-badge" class="screen-agent-badge" hidden>Agent steuert</div>
             </div>
             <div class="screen-actions">
               <button id="screen-input" type="button" class="ghost" aria-pressed="false" hidden title="Also share the keyboard and mouse">Keyboard and mouse</button>
+              <button id="screen-pause" type="button" class="ghost" hidden title="Pause the running agent">Pause</button>
               <button id="screen-dismiss" type="button" class="ghost">Stop</button>
             </div>
           </section>

@@ -221,8 +221,8 @@ func TestDelegateToolRequiresAnImageArgument(t *testing.T) {
 	if !found {
 		t.Fatal("delegate tool missing")
 	}
-	if !strings.Contains(sharedWorkInstructions(), "An image is not included as bytes") {
-		t.Fatal("work prompt still treats an image as inline content")
+	if !strings.Contains(sharedWorkInstructions(), "Each picture says whether its bytes are in this request") {
+		t.Fatal("work prompt does not state clearly whether picture bytes are in the request")
 	}
 }
 

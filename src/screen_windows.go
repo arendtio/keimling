@@ -314,6 +314,9 @@ func windowsMove(x, y int) error {
 }
 
 func windowsMouse(flags uint32, x, y int32, data uint32) error {
+	if err := screenOpProceed(); err != nil {
+		return err
+	}
 	var b [40]byte
 	binary.LittleEndian.PutUint32(b[8:12], uint32(x))
 	binary.LittleEndian.PutUint32(b[12:16], uint32(y))
@@ -405,6 +408,9 @@ func windowsUnicode(ch uint16) error {
 }
 
 func windowsKeyEvent(vk, scan uint16, flags uint32) error {
+	if err := screenOpProceed(); err != nil {
+		return err
+	}
 	var b [40]byte
 	binary.LittleEndian.PutUint32(b[0:4], 1)
 	binary.LittleEndian.PutUint16(b[8:10], vk)

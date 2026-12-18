@@ -268,6 +268,9 @@ func (a *Agent) handleFunctionCall(ctx context.Context, message string, reader *
 	}
 	raw := ""
 	if adm.Allowed {
+		if err := a.safetyCountdown(ctx, item); err != nil {
+			return a.recordToolResult(ctx, item, "INTERRUPTED: safety countdown cancelled", "", false)
+		}
 		pre := runPluginHooks("preToolUse", item.Name+"\n"+item.Arguments)
 		if item.Name == "exec" {
 			if shellNote := runPluginHooks("beforeShellExecution", item.Arguments); shellNote != "" {
@@ -576,6 +579,17 @@ func (a *Agent) recordToolResult(ctx context.Context, item Item, result, rawExec
 	}
 	if err := a.add(outItem); err != nil {
 		return err
+	}
+	if allowed && toolOK && screenTool(item.Name) {
+		if screenKeepFrames.Load() {
+			want := item.Name == "screen_frame" || (screenAutoFrame.Load() && screenActionTool(item.Name) && screenInputShared())
+			if want {
+				if err := a.addScreenFrameItem(); err != nil {
+					return err
+				}
+			}
+		}
+		a.emitScreenOverlay(item)
 	}
 	if allowed && !a.skipToolFindings {
 		a.retainToolFinding(ctx, item.Name, item.Arguments, result)

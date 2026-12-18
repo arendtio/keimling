@@ -57,6 +57,8 @@ func agentToolCatalog() []agentTool {
 		{Name: "spawn_agent", Label: "Start an agent"},
 		{Name: "save_team", Label: "Save a team"},
 		{Name: "spawn_team", Label: "Start a team"},
+		{Name: "screen_frame", Label: "See a fresh frame of the shared screen"},
+		{Name: "screen_annotate", Label: "Annotate the shared screen preview"},
 		{Name: "screen_click", Label: "Click the shared screen"},
 		{Name: "screen_scroll", Label: "Scroll the shared screen"},
 		{Name: "screen_key", Label: "Press a key on the shared screen"},
@@ -82,7 +84,7 @@ func agentToolGroups() []agentToolGroup {
 		{ID: "agents", Label: "Agents", Read: []string{"list_agents"}, Write: []string{"message_agent", "stop_agent", "delete_agent", "escalate"}},
 		{ID: "define", Label: "Define agents", Read: []string{"agent_instructions"}, Write: []string{"save_agent", "spawn_agent", "save_team", "spawn_team"}},
 		{ID: "models", Label: "Models", Read: []string{}, Write: []string{"delegate"}},
-		{ID: "desktop", Label: "Desktop", Read: []string{"camera_snapshot"}, Write: []string{"screen_click", "screen_scroll", "screen_key", "screen_type"}},
+		{ID: "desktop", Label: "Desktop", Read: []string{"camera_snapshot", "screen_frame", "screen_annotate"}, Write: []string{"screen_click", "screen_scroll", "screen_key", "screen_type"}},
 	}
 }
 

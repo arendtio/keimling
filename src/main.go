@@ -31,6 +31,12 @@ type Config struct {
 	// PictureQuality is the JPEG quality for shared and pasted pictures, 50..100.
 	// Zero means the default of 90.
 	PictureQuality int
+	// ScreenAutoFrame attaches a fresh screen frame after actions and while a share is active.
+	ScreenAutoFrame bool
+	// ScreenKeepFrames persists screen frames as chat uploads. Off keeps them ephemeral.
+	ScreenKeepFrames bool
+	// SafetyPauseSeconds is a visible cancelable pause before risky actions. Zero is off.
+	SafetyPauseSeconds int
 	// SpeechModel is the speech-synthesis purpose. Playback is not built yet.
 	SpeechModel, SpeechProviderID string
 	// IdleSound and IdleNotify fire when a run returns to idle and the window is not focused.
@@ -150,6 +156,9 @@ type fileConfig struct {
 	VisionProviderID      string                     `json:"vision_provider_id,omitempty"`
 	ImageInput            string                     `json:"image_input,omitempty"`
 	PictureQuality        int                        `json:"picture_quality,omitempty"`
+	ScreenAutoFrame       *bool                      `json:"screen_auto_frame,omitempty"`
+	ScreenKeepFrames      bool                       `json:"screen_keep_frames,omitempty"`
+	SafetyPauseSeconds    *int                       `json:"safety_pause_seconds,omitempty"`
 	SpeechModel           string                     `json:"speech_model,omitempty"`
 	SpeechProviderID      string                     `json:"speech_provider_id,omitempty"`
 	RealtimeModel         string                     `json:"realtime_model,omitempty"`
@@ -665,6 +674,19 @@ func main() {
 	a.Cfg.ImageInput = strings.TrimSpace(fc.ImageInput)
 	a.Cfg.PictureQuality = fc.PictureQuality
 	setPictureQuality(fc.PictureQuality)
+	a.Cfg.ScreenAutoFrame = fc.ScreenAutoFrame == nil || *fc.ScreenAutoFrame
+	a.Cfg.ScreenKeepFrames = fc.ScreenKeepFrames
+	a.Cfg.SafetyPauseSeconds = 2
+	if fc.SafetyPauseSeconds != nil {
+		a.Cfg.SafetyPauseSeconds = *fc.SafetyPauseSeconds
+	}
+	if a.Cfg.SafetyPauseSeconds < 0 {
+		a.Cfg.SafetyPauseSeconds = 0
+	}
+	if a.Cfg.SafetyPauseSeconds > 10 {
+		a.Cfg.SafetyPauseSeconds = 10
+	}
+	setScreenFrameOptions(a.Cfg.ScreenAutoFrame, a.Cfg.ScreenKeepFrames)
 	a.Cfg.SpeechModel = strings.TrimSpace(fc.SpeechModel)
 	a.Cfg.SpeechProviderID = strings.TrimSpace(fc.SpeechProviderID)
 	a.Cfg.IdleSound = fc.Features.IdleSound

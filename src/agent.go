@@ -227,6 +227,7 @@ func (a *Agent) noteAutopilot(action, reason, extra string) {
 func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (err error) {
 	defer func() { _ = a.updateHistoryIndex("") }()
 	defer a.finishRun(&err)
+	ctx = withTaskControl(ctx, a.Control)
 	// A run must never submit a dangling tool call, whatever woke it. This runs
 	// before the new user turn so the repair stays with the turn it belongs to.
 	if err := a.repairInterruptedCalls(); err != nil {
@@ -470,7 +471,7 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 		a.Client.StreamText = nil
 		a.Client.StreamThinking = nil
 		a.Client.StreamProgress = nil
-		if text := strings.TrimSpace(thought.String()); text != "" {
+		if text := strings.TrimSpace(thought.String()); text != "" && !responseHasReasoningText(resp.Output, text) {
 			_ = a.add(map[string]any{"type": "keimling_thinking", "text": text})
 		}
 		a.emitJSON("progress", map[string]any{"clear": true})

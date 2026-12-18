@@ -597,6 +597,7 @@ func (a *Agent) respondMain(ctx context.Context, input []json.RawMessage, extra 
 	var resp Response
 	var err error
 	input = expandChatFiles(input, t.SeeImages, t.HearAudio, a.pictureInChat())
+	input = a.attachEphemeralScreenFrame(input, t)
 	if a.lowContextOn() {
 		full := filterGrantedTools(definitions(a.Cfg.Web, a.Cfg.OutputFilter, extra), a.instanceToolGrant())
 		narrow := a.narrowBuiltinTools(full)

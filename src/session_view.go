@@ -61,6 +61,8 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 	}
 	var out []sessionMessage
 	consumed := map[int]bool{}
+	lastThinking := ""
+	lastThinkingFromKeimling := false
 	for i := 0; i < len(history); i++ {
 		if consumed[i] {
 			continue
@@ -82,6 +84,9 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 			continue
 		}
 		switch {
+		case item.Type == "keimling_frame":
+			// Hidden verification frame; not part of the visible transcript.
+			continue
 		case item.Role == "user":
 			if s, ok := item.Content.(string); ok {
 				if shown, watch := watchDisplayText(s); watch {
@@ -139,6 +144,18 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 			if text == "" {
 				continue
 			}
+			lastThinking, lastThinkingFromKeimling = text, true
+			out = append(out, sessionMessage{Role: "thinking", Text: text, Collapsed: true, Event: ev})
+		case item.Type == "reasoning":
+			var raw map[string]json.RawMessage
+			if json.Unmarshal(history[i], &raw) != nil {
+				continue
+			}
+			text := strings.TrimSpace(readableReasoning(raw))
+			if text == "" || (lastThinkingFromKeimling && text == lastThinking) {
+				continue
+			}
+			lastThinking, lastThinkingFromKeimling = text, false
 			out = append(out, sessionMessage{Role: "thinking", Text: text, Collapsed: true, Event: ev})
 		case item.Type == "keimling_notice":
 			text := strings.TrimSpace(item.Text)

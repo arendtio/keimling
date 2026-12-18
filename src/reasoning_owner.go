@@ -246,7 +246,40 @@ func encryptedBlob(item map[string]json.RawMessage) string {
 func readableReasoning(item map[string]json.RawMessage) string {
 	parts := textParts(item["content"])
 	parts = append(parts, textParts(item["summary"])...)
-	return strings.TrimSpace(strings.Join(parts, "\n"))
+	seen := map[string]bool{}
+	unique := parts[:0]
+	for _, part := range parts {
+		if part == "" || seen[part] {
+			continue
+		}
+		seen[part] = true
+		unique = append(unique, part)
+	}
+	return strings.TrimSpace(strings.Join(unique, "\n"))
+}
+
+// responseHasReasoningText reports whether the response already carries the
+// streamed thinking text in a reasoning item, so it must not be stored again as
+// a separate keimling_thinking item.
+func responseHasReasoningText(output []json.RawMessage, streamed string) bool {
+	streamed = strings.TrimSpace(streamed)
+	if streamed == "" {
+		return false
+	}
+	for _, raw := range output {
+		var item map[string]json.RawMessage
+		if json.Unmarshal(raw, &item) != nil || !isReasoningItem(item) {
+			continue
+		}
+		text := readableReasoning(item)
+		if text == "" {
+			continue
+		}
+		if text == streamed || strings.Contains(text, streamed) || strings.Contains(streamed, text) {
+			return true
+		}
+	}
+	return false
 }
 
 func textParts(raw json.RawMessage) []string {

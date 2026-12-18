@@ -1168,6 +1168,9 @@ func keysymBody(session string, sym int32, down bool) []byte {
 }
 
 func (d *dbusClient) notify(member, sig string, body []byte) error {
+	if err := screenOpProceed(); err != nil {
+		return err
+	}
 	_, _, fds, err := d.call(portalBusName, portalPath, portalRemote, member, sig, body)
 	closeFDs(fds)
 	return err

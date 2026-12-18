@@ -273,6 +273,10 @@
   var setMaxSteps = document.getElementById("set-max-steps");
   var setPictureQuality = document.getElementById("set-picture-quality");
   var setPictureQualityValue = document.getElementById("set-picture-quality-value");
+  var setScreenAuto = document.getElementById("set-screen-auto");
+  var setScreenKeep = document.getElementById("set-screen-keep");
+  var setSafetyPause = document.getElementById("set-safety-pause");
+  var setSafetyPauseValue = document.getElementById("set-safety-pause-value");
   // JPEG quality for shared and pasted pictures, refreshed from settings.
   var pictureQuality = 90;
   function applyPictureQuality(percent) {
@@ -285,6 +289,17 @@
   if (setPictureQuality) {
     setPictureQuality.addEventListener("input", function () {
       applyPictureQuality(setPictureQuality.value);
+    });
+  }
+  function applySafetyPause(seconds) {
+    var v = parseInt(seconds, 10);
+    if (!(v >= 0 && v <= 10)) v = 2;
+    if (setSafetyPause) setSafetyPause.value = String(Math.min(5, v));
+    if (setSafetyPauseValue) setSafetyPauseValue.textContent = String(v);
+  }
+  if (setSafetyPause) {
+    setSafetyPause.addEventListener("input", function () {
+      applySafetyPause(setSafetyPause.value);
     });
   }
   var setMCPParallel = document.getElementById("set-mcp-parallel");
@@ -440,6 +455,7 @@
   var callResponseSpeak = 0;
   var callPictureAt = 0;
   var callPicturePending = false;
+  var callPictureTimer = 0;
   var callBgComment = "";
   var stopBtn = document.getElementById("stop");
   var composerMoreBtn = document.getElementById("composer-more");
@@ -2536,6 +2552,9 @@
     if (setOverrideAgentMode) setOverrideAgentMode.checked = !!j.override_agent_mode;
     if (setAutopilotInstructionsUndo) setAutopilotInstructionsUndo.hidden = true;
     applyPictureQuality(j.picture_quality != null ? j.picture_quality : 90);
+    if (setScreenAuto) setScreenAuto.checked = j.screen_auto_frame !== false;
+    if (setScreenKeep) setScreenKeep.checked = !!j.screen_keep_frames;
+    applySafetyPause(j.safety_pause_seconds != null ? j.safety_pause_seconds : 2);
     setMaxSteps.value = j.max_steps != null ? j.max_steps : 200;
     if (setMCPParallel) setMCPParallel.value = j.mcp_parallel != null ? j.mcp_parallel : 10;
     if (setContextLimit) setContextLimit.value = j.context_limit != null ? j.context_limit : 128000;
@@ -2691,6 +2710,9 @@
       autopilot: setAutopilot.checked,
       max_steps: parseInt(setMaxSteps.value, 10),
       picture_quality: pictureQuality,
+      screen_auto_frame: !!(setScreenAuto && setScreenAuto.checked),
+      screen_keep_frames: !!(setScreenKeep && setScreenKeep.checked),
+      safety_pause_seconds: setSafetyPause ? parseInt(setSafetyPause.value, 10) || 0 : 2,
       mcp_parallel: setMCPParallel ? parseInt(setMCPParallel.value, 10) : 10,
       idle_sound: !!(setIdleSound && setIdleSound.checked),
       idle_notify: !!(setIdleNotify && setIdleNotify.checked),
@@ -3582,6 +3604,8 @@
     if (wasRun && agentState === "idle") {
       closeSideRun();
       collapseRunFolds();
+      screenPaused = false;
+      if (typeof hideSafetyCountdown === "function") hideSafetyCountdown();
       if (typeof noticeIdle === "function") noticeIdle();
     }
     stateEl.textContent = agentState;
@@ -3665,6 +3689,7 @@
         : "Record (Space/Enter on empty · F1). While recording: Space = draft, Enter = send");
     }
     placeComposerControls();
+    if (typeof paintScreenChrome === "function") paintScreenChrome();
     if (!waiting) hideApproval();
     if (currentAgentInstanceID && agentsCache.length) {
       var busyNow = agentState === "running" || agentState === "compacting";
@@ -8519,6 +8544,9 @@
               if (ev === "message") handleStructuredMessage(payload);
               if (ev === "thinking") handleThinking(payload);
               if (ev === "realtime_inject") speakText(payload && payload.text);
+              if (ev === "screen_overlay") handleScreenOverlay(payload);
+              if (ev === "control") handleControlEvent(payload);
+              if (ev === "safety_countdown") showSafetyCountdown(payload);
               if (ev === "tool") handleStructuredTool(payload);
               if (ev === "growth") handleGrowth(payload);
               if (ev === "timings") handleTimings(payload);
@@ -13415,6 +13443,8 @@
     callRecovering = false;
     callRecoverCreate = false;
     callPicturePending = false;
+    if (callPictureTimer) clearTimeout(callPictureTimer);
+    callPictureTimer = 0;
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
@@ -13686,6 +13716,7 @@
     var queued = callQueue;
     callQueue = [];
     queued.forEach(function (text) { sendCallText(text); });
+    if (screenSaw) noteScreenFrameForCall();
   }
 
   function speakText(text) {
@@ -13724,6 +13755,12 @@
         if (callPictureAt && Date.now() - callPictureAt < 1500) {
           callPictureAt = 0;
           callPicturePending = true;
+          setTimeout(function () {
+            if (callPicturePending && callLive) {
+              callPicturePending = false;
+              pumpCallPicture();
+            }
+          }, 1600);
           return;
         }
         if (callRecovering || !callDC || callDC.readyState !== "open") return;
@@ -13758,6 +13795,7 @@
     if (type === "input_audio_buffer.speech_stopped") {
       callUserSpeaking = false;
       flushCallBgComment();
+      if (callLive) noteScreenFrameForCall();
     }
     if (type === "response.cancelled") {
       if (callPicturePending && callUserSpeaking) sendCallPicture();
@@ -13816,6 +13854,7 @@
       });
       if (calls.length && callSpeak === callResponseSpeak) runCallTools(calls, gen);
       else flushCallBgComment();
+      if (callLive) noteScreenFrameForCall();
     }
   }
 
@@ -14029,6 +14068,8 @@
     callRecovering = false;
     callRecoverCreate = false;
     callPicturePending = false;
+    if (callPictureTimer) clearTimeout(callPictureTimer);
+    callPictureTimer = 0;
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
@@ -14122,14 +14163,23 @@
   var screenBtn = document.getElementById("screen-share");
   var screenPreview = document.getElementById("screen-preview");
   var screenFrame = document.getElementById("screen-frame");
+  var screenOverlay = document.getElementById("screen-overlay");
+  var screenAgentBadge = document.getElementById("screen-agent-badge");
+  var screenPauseBtn = document.getElementById("screen-pause");
   var screenDismiss = document.getElementById("screen-dismiss");
   var screenBusy = false;
   var screenAbort = null;
   var screenObjectURL = "";
   var screenSaw = false;
+  var screenPaused = false;
   var screenGen = 0;
   var screenLatest = null;
   var screenCallItem = "";
+  var screenOverlayCursor = null;
+  var screenOverlayCursorTimer = 0;
+  var screenOverlayX = 0.5;
+  var screenOverlayY = 0.5;
+  if (screenFrame) screenFrame.onload = function () { if (callLive) noteScreenFrameForCall(); };
 
   function concatBytes(a, b) {
     var out = new Uint8Array(a.length + b.length);
@@ -14164,14 +14214,190 @@
     return note;
   }
 
+  function paintScreenChrome() {
+    var running = agentState === "running" || agentState === "compacting" || agentState === "awaiting_approval";
+    if (screenAgentBadge) {
+      screenAgentBadge.hidden = !(screenSaw && (screenInput || running || screenPaused));
+      screenAgentBadge.textContent = screenPaused ? "Agent paused" : "Agent controlling";
+    }
+    if (screenPauseBtn) {
+      var show = screenSaw && (running || screenPaused);
+      screenPauseBtn.hidden = !show;
+      screenPauseBtn.textContent = screenPaused ? "Resume" : "Pause";
+      screenPauseBtn.title = screenPaused ? "Resume the running agent" : "Pause the running agent";
+    }
+  }
+
   function paintScreenInput() {
     var btn = document.getElementById("screen-input");
-    if (!btn) return;
-    btn.hidden = !screenSaw;
-    btn.setAttribute("aria-pressed", screenInput ? "true" : "false");
-    btn.textContent = screenInput ? "Stop keyboard and mouse" : "Keyboard and mouse";
-    btn.title = screenInput ? "Stop sharing the keyboard and mouse. The picture stays." : "Also share the keyboard and mouse";
+    if (btn) {
+      btn.hidden = !screenSaw;
+      btn.setAttribute("aria-pressed", screenInput ? "true" : "false");
+      btn.textContent = screenInput ? "Stop keyboard and mouse" : "Keyboard and mouse";
+      btn.title = screenInput ? "Stop sharing the keyboard and mouse. The picture stays." : "Also share the keyboard and mouse";
+    }
+    paintScreenChrome();
   }
+
+  function setScreenPaused(paused) {
+    var next = !!paused;
+    var prev = screenPaused;
+    screenPaused = next;
+    paintScreenChrome();
+    fetch(apiURL("/api/pause"), {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ paused: next, thread: currentThreadID || "" }),
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var j = {};
+        try { j = JSON.parse(t); } catch (e) {}
+        if (!r.ok) throw new Error((j && j.message) || t || ("HTTP " + r.status));
+        if (j && typeof j.paused !== "undefined") screenPaused = !!j.paused;
+        paintScreenChrome();
+      });
+    }).catch(function (err) {
+      screenPaused = prev;
+      paintScreenChrome();
+      setScreenStatus("Pause: " + ((err && err.message) || err || "failed"));
+    });
+  }
+
+  function clearScreenOverlay() {
+    if (screenOverlay) while (screenOverlay.firstChild) screenOverlay.removeChild(screenOverlay.firstChild);
+    screenOverlayCursor = null;
+    if (screenOverlayCursorTimer) clearTimeout(screenOverlayCursorTimer);
+    screenOverlayCursorTimer = 0;
+  }
+
+  function overlayPct(v) {
+    v = Number(v);
+    if (!isFinite(v)) v = 0;
+    v = Math.max(0, Math.min(1, v));
+    return (v * 100).toFixed(3) + "%";
+  }
+
+  function overlayCursorAt(x, y) {
+    if (!screenOverlay) return;
+    if (!screenOverlayCursor) {
+      screenOverlayCursor = document.createElement("div");
+      screenOverlayCursor.className = "screen-cursor";
+      screenOverlay.appendChild(screenOverlayCursor);
+    }
+    screenOverlayX = Math.max(0, Math.min(1, Number(x) || 0));
+    screenOverlayY = Math.max(0, Math.min(1, Number(y) || 0));
+    screenOverlayCursor.style.left = overlayPct(screenOverlayX);
+    screenOverlayCursor.style.top = overlayPct(screenOverlayY);
+    if (screenOverlayCursorTimer) clearTimeout(screenOverlayCursorTimer);
+    screenOverlayCursorTimer = setTimeout(function () {
+      if (screenOverlayCursor) screenOverlayCursor.remove();
+      screenOverlayCursor = null;
+      screenOverlayCursorTimer = 0;
+    }, 6000);
+  }
+
+  function overlayRipple(x, y) {
+    if (!screenOverlay) return;
+    var el = document.createElement("div");
+    el.className = "screen-ripple";
+    el.style.left = overlayPct(x);
+    el.style.top = overlayPct(y);
+    screenOverlay.appendChild(el);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 850);
+  }
+
+  function overlayActionBadge(x, y, text) {
+    if (!screenOverlay || !text) return;
+    var el = document.createElement("div");
+    el.className = "screen-action-badge";
+    el.style.left = overlayPct(x);
+    el.style.top = overlayPct(y);
+    el.textContent = text;
+    screenOverlay.appendChild(el);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 1800);
+  }
+
+  function handleScreenOverlay(p) {
+    p = p || {};
+    if (!screenOverlay) return;
+    if (p.thread_id && currentThreadID && p.thread_id !== currentThreadID) return;
+    if (!screenSaw && !screenInput) return;
+    var x = p.x != null ? p.x : 0.5;
+    var y = p.y != null ? p.y : 0.5;
+    switch (p.tool) {
+    case "screen_click":
+      overlayCursorAt(x, y);
+      overlayRipple(x, y);
+      overlayActionBadge(x, y, p.button === "right" ? "right click" : p.button === "middle" ? "middle click" : "click");
+      break;
+    case "screen_scroll":
+      overlayCursorAt(x, y);
+      overlayActionBadge(x, y, (p.dy || 0) >= 0 ? "scroll ↓" : "scroll ↑");
+      break;
+    case "screen_key":
+      if (p.x != null && p.y != null) overlayCursorAt(x, y);
+      overlayActionBadge(screenOverlayX, screenOverlayY, "key: " + (p.key || ""));
+      break;
+    case "screen_type":
+      if (p.x != null && p.y != null) overlayCursorAt(x, y);
+      overlayActionBadge(screenOverlayX, screenOverlayY, "type: " + (p.text || ""));
+      break;
+    case "screen_annotate":
+      if (p.clear) {
+        var boxes = screenOverlay.querySelectorAll(".screen-annotation");
+        for (var i = 0; i < boxes.length; i++) boxes[i].remove();
+        break;
+      }
+      var box = document.createElement("div");
+      box.className = "screen-annotation";
+      box.style.left = overlayPct(p.x);
+      box.style.top = overlayPct(p.y);
+      box.style.width = overlayPct(p.w);
+      box.style.height = overlayPct(p.h);
+      if (p.label) {
+        var lab = document.createElement("span");
+        lab.className = "screen-annotation-label";
+        lab.textContent = p.label;
+        box.appendChild(lab);
+      }
+      screenOverlay.appendChild(box);
+      break;
+    }
+  }
+
+  function handleControlEvent(p) {
+    p = p || {};
+    if (p.thread_id && currentThreadID && p.thread_id !== currentThreadID) return;
+    if (typeof p.paused !== "undefined") screenPaused = !!p.paused;
+    paintScreenChrome();
+  }
+
+  var safetyCountdown = document.getElementById("safety-countdown");
+  var safetyCountdownLabel = document.getElementById("safety-countdown-label");
+  var safetyCountdownSeconds = document.getElementById("safety-countdown-seconds");
+  var safetyCountdownCancel = document.getElementById("safety-countdown-cancel");
+
+  function hideSafetyCountdown() {
+    if (safetyCountdown) safetyCountdown.hidden = true;
+  }
+
+  function showSafetyCountdown(p) {
+    if (!safetyCountdown) return;
+    p = p || {};
+    if (p.thread_id && currentThreadID && p.thread_id !== currentThreadID) return;
+    if (p.clear || p.done) {
+      hideSafetyCountdown();
+      return;
+    }
+    if (safetyCountdownLabel) safetyCountdownLabel.textContent = p.label || "Risky action";
+    if (safetyCountdownSeconds) safetyCountdownSeconds.textContent = String(p.seconds != null ? p.seconds : "");
+    safetyCountdown.hidden = false;
+  }
+
+  if (safetyCountdownCancel) safetyCountdownCancel.addEventListener("click", function () {
+    hideSafetyCountdown();
+    stopCurrentRun();
+  });
 
   function setScreenStatus(text) {
     var el = document.getElementById("screen-status");
@@ -14235,6 +14461,42 @@
     return true;
   }
 
+  // pumpCallPicture keeps the live call's current screen frame fresh while a
+  // share runs, throttled to about one frame per second and only when changed.
+  function noteScreenFrameForCall() {
+    if (!callLive || !screenSaw) return;
+    if (callPictureTimer) return;
+    callPictureTimer = setTimeout(function () {
+      callPictureTimer = 0;
+      pumpCallPicture();
+    }, 80);
+  }
+
+  function pumpCallPicture() {
+    if (!callLive || !screenSaw || !callDC || callDC.readyState !== "open" || !callConfigured || callUserSpeaking) return;
+    if (callPicturePending) return;
+    var since = callPictureAt ? Date.now() - callPictureAt : 1000;
+    if (since < 1000) {
+      if (callPictureTimer) clearTimeout(callPictureTimer);
+      callPictureTimer = setTimeout(function () {
+        callPictureTimer = 0;
+        pumpCallPicture();
+      }, 1000 - since);
+      return;
+    }
+    if (!sendCallPicture()) {
+      callPicturePending = true;
+      if (callPictureTimer) clearTimeout(callPictureTimer);
+      callPictureTimer = setTimeout(function () {
+        callPictureTimer = 0;
+        if (callPicturePending && callLive) {
+          callPicturePending = false;
+          pumpCallPicture();
+        }
+      }, 250);
+    }
+  }
+
   function showScreenJpeg(jpeg) {
     screenLatest = jpeg;
     var url = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
@@ -14247,6 +14509,7 @@
       setScreenStatus(screenInput ? "Sharing keyboard and mouse." : "Sharing.");
     }
     paintScreenInput();
+    if (callLive) noteScreenFrameForCall();
   }
 
   function readScreenFrames(reader) {
@@ -14279,16 +14542,18 @@
 
   function stopScreenShare() {
     forgetCallPicture();
+    if (screenPaused) setScreenPaused(false);
+    clearScreenOverlay();
     screenGen++;
     if (screenAbort) screenAbort.abort();
     screenAbort = null;
     screenBusy = false;
     screenInput = false;
+    screenSaw = false;
+    screenLatest = null;
     paintScreenInput();
     if (screenObjectURL) URL.revokeObjectURL(screenObjectURL);
     screenObjectURL = "";
-    screenSaw = false;
-    screenLatest = null;
     if (screenFrame) screenFrame.removeAttribute("src");
     if (screenPreview) screenPreview.hidden = true;
     var shareBlock = document.getElementById("side-share");
@@ -14423,7 +14688,31 @@
   if (screenInputBtn) screenInputBtn.addEventListener("click", function () {
     shareScreen({ input: !screenInput, target: screenTarget, picked: true });
   });
+  if (screenPauseBtn) screenPauseBtn.addEventListener("click", function () {
+    setScreenPaused(!screenPaused);
+  });
   if (screenDismiss) screenDismiss.addEventListener("click", stopScreenShare);
+
+  var lastEscPressAt = 0;
+  document.addEventListener("keydown", function (e) {
+    if (!e || e.key !== "Escape" || e.defaultPrevented || e.repeat) return;
+    if (document.querySelector && document.querySelector("dialog[open]")) return;
+    var now = Date.now();
+    if (now - lastEscPressAt <= 900) {
+      lastEscPressAt = 0;
+      var busy = agentState === "running" || agentState === "compacting" || agentState === "awaiting_approval";
+      if (busy || backgroundBusy) {
+        e.preventDefault();
+        stopCurrentRun();
+      }
+      if (callLive) {
+        e.preventDefault();
+        cancelCallSpeech();
+      }
+      return;
+    }
+    lastEscPressAt = now;
+  });
 
   // The camera share is its own browser stream. It keeps running beside a
   // screen share, and the newest frame goes with the next chat turn.

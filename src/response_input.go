@@ -116,6 +116,11 @@ func normalizeResponseItemUncached(raw json.RawMessage) (json.RawMessage, error)
 			// Readable reasoning is for the transcript. Replaying it would put
 			// the model's private notes back into the next request.
 			return nil, nil
+		case "keimling_frame":
+			// A hidden frame refresh acts like a user message with the current
+			// screen frame attached after expandChatFiles has turned it into
+			// image input.
+			item = keepInputFields(item, "role", "content")
 		case "keimling_notice":
 			var text string
 			_ = json.Unmarshal(item["text"], &text)
