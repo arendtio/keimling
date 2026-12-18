@@ -457,7 +457,9 @@
   var callPicturePending = false;
   var callPictureTimer = 0;
   var callMaxMessageBytes = 0;
-  var callPictureCharCap = 0;
+  var callPictureSeq = 0;
+  var callPictureInFlight = false;
+  var callLastFrameDigest = "";
   var callBgComment = "";
   var stopBtn = document.getElementById("stop");
   var composerMoreBtn = document.getElementById("composer-more");
@@ -13448,7 +13450,9 @@
     if (callPictureTimer) clearTimeout(callPictureTimer);
     callPictureTimer = 0;
     callMaxMessageBytes = 0;
-    callPictureCharCap = 0;
+    callPictureSeq = 0;
+    callPictureInFlight = false;
+    callLastFrameDigest = "";
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
@@ -13631,12 +13635,24 @@
     var dc = pc.createDataChannel("oai-events");
     callDC = dc;
     function noteCallMaxMessage() {
-      if (pc && pc.sctp && pc.sctp.maxMessageSize) callMaxMessageBytes = pc.sctp.maxMessageSize;
+      var live = pc && pc.sctp && pc.sctp.maxMessageSize;
+      if (live && isFinite(live) && live > 0) {
+        live = Number(live);
+        if (live !== callMaxMessageBytes) {
+          callMaxMessageBytes = live;
+          console.log("[realtime] sctp.maxMessageSize", live, "bytes");
+        }
+      }
     }
     if (pc.addEventListener) {
       pc.addEventListener("connectionstatechange", noteCallMaxMessage);
       pc.addEventListener("iceconnectionstatechange", noteCallMaxMessage);
     }
+    var maxPoll = setInterval(function () {
+      if (!callLive || callPC !== pc) { clearInterval(maxPoll); return; }
+      noteCallMaxMessage();
+      if (callMaxMessageBytes > 0) clearInterval(maxPoll);
+    }, 500);
     dc.onopen = function () {
       noteCallMaxMessage();
       callDCOpen = true;
@@ -13664,6 +13680,8 @@
       return pc.setRemoteDescription({ type: "answer", sdp: j.sdp });
     }).then(function () {
       if (gen !== callGen) return;
+      noteCallMaxMessage();
+      setTimeout(noteCallMaxMessage, 400);
       setVoiceStatus("Live");
       setState(agentState);
       if (callLimitTimer) clearTimeout(callLimitTimer);
@@ -13743,12 +13761,14 @@
 
   function sendCallText(text) {
     if (!callDC || callDC.readyState !== "open") return;
-    requestCallPicture();
-    callDC.send(JSON.stringify({
-      type: "conversation.item.create",
-      item: { type: "message", role: "user", content: [{ type: "input_text", text: text }] },
-    }));
-    callDC.send(JSON.stringify({ type: "response.create" }));
+    Promise.resolve(sendCallPicture()).then(function () {
+      if (!callLive || !callDC || callDC.readyState !== "open") return;
+      callDC.send(JSON.stringify({
+        type: "conversation.item.create",
+        item: { type: "message", role: "user", content: [{ type: "input_text", text: text }] },
+      }));
+      callDC.send(JSON.stringify({ type: "response.create" }));
+    }).catch(function () {});
   }
 
   function onCallEvent(raw, gen) {
@@ -13871,6 +13891,7 @@
       (resp.output || []).forEach(function (item) {
         if (item && item.type === "function_call" && item.call_id && !callSeen[item.call_id]) calls.push(item);
       });
+      assistantLive = "";
       if (calls.length && callSpeak === callResponseSpeak) runCallTools(calls, gen);
       else flushCallBgComment();
       if (callLive) noteScreenFrameForCall();
@@ -14091,7 +14112,9 @@
     if (callPictureTimer) clearTimeout(callPictureTimer);
     callPictureTimer = 0;
     callMaxMessageBytes = 0;
-    callPictureCharCap = 0;
+    callPictureSeq = 0;
+    callPictureInFlight = false;
+    callLastFrameDigest = "";
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
@@ -14210,33 +14233,207 @@
     return out;
   }
 
-  function scaledScreenDataURL(edge, quality) {
-    var img = screenFrame;
-    if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight) return null;
-    var scale = Math.min(1, edge / Math.max(img.naturalWidth, img.naturalHeight));
-    var canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    var ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  var realtimeTextEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+
+  function utf8ByteLength(text) {
+    if (realtimeTextEncoder) return realtimeTextEncoder.encode(text).byteLength;
+    return unescape(encodeURIComponent(text)).length;
+  }
+
+  function canvasToBlob(canvas, quality) {
+    return new Promise(function (resolve) {
+      if (!canvas || typeof canvas.toBlob !== "function") { resolve(null); return; }
+      try {
+        canvas.toBlob(function (blob) { resolve(blob || null); }, "image/jpeg", quality);
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  }
+
+  function blobToDataURL(blob) {
+    return new Promise(function (resolve) {
+      try {
+        var fr = new FileReader();
+        fr.onload = function () { resolve(typeof fr.result === "string" ? fr.result : ""); };
+        fr.onerror = function () { resolve(""); };
+        fr.readAsDataURL(blob);
+      } catch (e) {
+        resolve("");
+      }
+    });
+  }
+
+  function frameDigest(bytes) {
+    if (!bytes || !bytes.length) return "";
+    var h = 2166136261 >>> 0;
+    var step = Math.max(1, Math.floor(bytes.length / 2048));
+    for (var i = 0; i < bytes.length; i += step) {
+      h ^= bytes[i];
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h.toString(16) + ":" + bytes.length;
+  }
+
+  function getRealtimeSctpMaxMessageBytes() {
+    var live = callPC && callPC.sctp && callPC.sctp.maxMessageSize;
+    if (live && isFinite(live) && live > 0) {
+      live = Number(live);
+      if (live !== callMaxMessageBytes) {
+        callMaxMessageBytes = live;
+        console.log("[realtime] sctp.maxMessageSize", live, "bytes");
+      }
+      return live;
+    }
+    if (callMaxMessageBytes > 0) return callMaxMessageBytes;
+    return 65536;
+  }
+
+  // WebSocket transport does not use SCTP. The server proxy rejects frames
+  // over 8 MiB (realtime_ws.go readWSFrame), so use that as its ceiling.
+  function getRealtimeEventMaxBytes() {
+    if (callTransport === "ws") return 8 * 1024 * 1024;
+    return getRealtimeSctpMaxMessageBytes();
+  }
+
+  function getRealtimeInputImageEventBudgetBytes() {
+    var max = getRealtimeEventMaxBytes();
+    return Math.max(4096, Math.floor(max * 0.85) - 1200);
+  }
+
+  function realtimeInputImageEvent(eventId, inputText, dataUrl) {
+    return {
+      type: "conversation.item.create",
+      item: {
+        id: eventId,
+        type: "message",
+        role: "user",
+        content: [
+          { type: "input_text", text: inputText },
+          { type: "input_image", image_url: dataUrl, detail: "high" },
+        ],
+      },
+    };
+  }
+
+  // Encode a frame as a conversation.item.create event that fits the transport
+  // byte budget. Prefer resolution over JPEG quality: hold the scale while the
+  // quality ladder descends, then move to the next smaller scale.
+  async function encodeBlobForRealtimeInputImage(blob, eventId, labelFor) {
+    var bmp;
     try {
-      var url = canvas.toDataURL("image/jpeg", quality);
-      if (!url) return null;
-      return { url: url, width: canvas.width, height: canvas.height };
+      bmp = await createImageBitmap(blob);
     } catch (e) {
       return null;
     }
+    if (!bmp || !bmp.width || !bmp.height) return null;
+    try {
+      var max = getRealtimeEventMaxBytes();
+      var budget = getRealtimeInputImageEventBudgetBytes();
+      var scales = [1, 0.75, 0.5, 0.38, 0.28, 0.2];
+      var quals = [0.85, 0.72, 0.58, 0.45, 0.32, 0.24];
+      var canvas = document.createElement("canvas");
+      var ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      for (var si = 0; si < scales.length; si++) {
+        var scale = scales[si];
+        var cw = Math.max(1, Math.round(bmp.width * scale));
+        var ch = Math.max(1, Math.round(bmp.height * scale));
+        canvas.width = cw;
+        canvas.height = ch;
+        try { ctx.drawImage(bmp, 0, 0, cw, ch); } catch (e) { continue; }
+        for (var qi = 0; qi < quals.length; qi++) {
+          var jpg = await canvasToBlob(canvas, quals[qi]);
+          if (!jpg) continue;
+          var dataUrl = await blobToDataURL(jpg);
+          if (!dataUrl || dataUrl.indexOf("data:image/jpeg;base64,") !== 0) continue;
+          var inputText = labelFor(cw, ch);
+          var json = JSON.stringify(realtimeInputImageEvent(eventId, inputText, dataUrl));
+          var bytes = utf8ByteLength(json);
+          if (bytes <= budget && bytes <= max) {
+            return {
+              json: json, bytes: bytes, url: dataUrl,
+              width: cw, height: ch,
+              sourceWidth: bmp.width, sourceHeight: bmp.height,
+            };
+          }
+        }
+      }
+      return null;
+    } finally {
+      if (bmp && typeof bmp.close === "function") { try { bmp.close(); } catch (e) {} }
+    }
+  }
+
+  function sendRealtimeDataChannelJson(json) {
+    return new Promise(function (resolve) {
+      if (!callDC || callDC.readyState !== "open") { resolve(false); return; }
+      var bytes = utf8ByteLength(json);
+      var max = getRealtimeEventMaxBytes();
+      if (bytes > max) {
+        console.warn("[realtime] event dropped: exceeds max message bytes", { bytes: bytes, max: max });
+        resolve(false);
+        return;
+      }
+      var threshold = Math.max(8192, Math.floor(max / 4));
+      try {
+        if ("bufferedAmountLowThreshold" in callDC) callDC.bufferedAmountLowThreshold = threshold;
+      } catch (e) {}
+      var done = false;
+      var timer = null;
+      function cleanup() {
+        if (timer) { clearTimeout(timer); timer = null; }
+        try {
+          if (callDC && callDC.removeEventListener) callDC.removeEventListener("bufferedamountlow", onLow);
+        } catch (e) {}
+      }
+      function finish(ok) {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(ok);
+      }
+      function doSend() {
+        if (!callDC || callDC.readyState !== "open") { finish(false); return; }
+        try {
+          callDC.send(json);
+          finish(true);
+        } catch (err) {
+          console.warn("[realtime] data channel send failed", err);
+          setVoiceStatus("Frame could not be sent – try a lower frame rate");
+          finish(false);
+        }
+      }
+      function onLow() {
+        if (!callDC) { finish(false); return; }
+        var buffered = typeof callDC.bufferedAmount === "number" ? callDC.bufferedAmount : 0;
+        if (buffered <= threshold) doSend();
+      }
+      var buffered = typeof callDC.bufferedAmount === "number" ? callDC.bufferedAmount : 0;
+      if (buffered <= threshold) { doSend(); return; }
+      if (!callDC.addEventListener) { finish(false); return; }
+      try { callDC.addEventListener("bufferedamountlow", onLow); } catch (e) { finish(false); return; }
+      timer = setTimeout(function () {
+        console.warn("[realtime] data channel drain timed out");
+        setVoiceStatus("Frame could not be sent – try a lower frame rate");
+        finish(false);
+      }, 8000);
+    });
   }
 
   var screenTarget = "";
   var screenInput = false;
 
-  function screenShareNote(width, height) {
-    var note = "Live screen share. This is the current frame and it replaces the previous one.";
+  function screenShareNote(width, height, seq, nativeW, nativeH) {
+    var note = "Live screen share" + (seq ? " frame #" + seq : "") + ". This is the current frame and it replaces the previous one.";
     if (width && height) {
-      note += " The picture is " + width + " x " + height + " pixels and shows the complete shared desktop.";
+      note += " The picture is " + width + " x " + height + " pixels";
+      if (nativeW && nativeH && (nativeW !== width || nativeH !== height)) {
+        note += " (native " + nativeW + " x " + nativeH + ")";
+      }
+      note += " and shows the complete shared desktop.";
     }
+    note += " Source: " + (callTransport === "ws" ? "WebSocket transport" : "WebRTC data channel") + ".";
     note += " Coordinates are fractions of the whole picture, using the TOP-LEFT corner as origin: x=0 is the left edge, x=1 is the right edge, y=0 is the TOP edge, y=1 is the BOTTOM edge; y increases downward. Never use a bottom-left origin and never invert y.";
     if (screenInput) note += " Keyboard and mouse are shared. screen_click, screen_scroll, screen_key, and screen_type act on this picture.";
     return note;
@@ -14439,36 +14636,6 @@
     selectSidebar("now");
   }
 
-  // callScreenUrlLimit respects the WebRTC data channel's negotiated max
-  // message size. RTCDataChannel.send() throws for messages above it, so a
-  // large base64 image would otherwise never reach the realtime model.
-  function callScreenUrlLimit() {
-    var base = screenInput ? 500000 : 300000;
-    if (callPictureCharCap > 0 && callPictureCharCap < base) base = callPictureCharCap;
-    if (callTransport === "webrtc") {
-      var max = callMaxMessageBytes > 0 ? callMaxMessageBytes - 2048 : 200000;
-      if (max < base) base = max;
-    }
-    return Math.max(12000, base);
-  }
-
-  function screenImageShot() {
-    if (!screenLatest || !screenLatest.length) return null;
-    // shortcut: fixed edge and quality, raise them if small text stays unreadable
-    var edge = screenInput ? 1920 : 1280;
-    var quality = pictureQuality / 100;
-    var limit = callScreenUrlLimit();
-    var shot = null;
-    for (var attempt = 0; attempt < 8; attempt++) {
-      shot = scaledScreenDataURL(edge, quality);
-      if (shot && shot.url.length <= limit) return shot;
-      edge = Math.max(160, Math.round(edge * 0.72));
-      quality = Math.max(0.35, quality - 0.1);
-    }
-    if (shot && callTransport !== "webrtc" && shot.url.length <= 600000) return shot;
-    return null;
-  }
-
   function forgetCallPicture() {
     if (!screenCallItem || !callDC || callDC.readyState !== "open") {
       screenCallItem = "";
@@ -14476,100 +14643,120 @@
     }
     var id = screenCallItem;
     screenCallItem = "";
-    callDC.send(JSON.stringify({ type: "conversation.item.delete", item_id: id }));
-  }
-
-  function sendCallPicture() {
-    if (!callLive || !callDC || callDC.readyState !== "open") return false;
-    var shot = screenImageShot();
-    if (!shot || !shot.url) return false;
-    var previous = screenCallItem;
-    var next = "screen_" + Date.now();
-    var payload = JSON.stringify({
-      type: "conversation.item.create",
-      item: {
-        id: next,
-        type: "message",
-        role: "user",
-        content: [
-          { type: "input_text", text: screenShareNote(shot.width, shot.height) },
-          { type: "input_image", image_url: shot.url, detail: "high" },
-        ],
-      },
-    });
-    if (callTransport === "webrtc" && callMaxMessageBytes > 0 && payload.length > callMaxMessageBytes - 1024) {
-      callPicturePending = true;
-      return false;
-    }
     try {
-      callDC.send(payload);
-    } catch (err) {
-      var nextCap = Math.max(12000, Math.floor(payload.length * 0.6));
-      callPictureCharCap = callPictureCharCap > 0 ? Math.min(callPictureCharCap, nextCap) : nextCap;
-      callPicturePending = true;
-      setVoiceStatus("Screen frame could not be sent: " + ((err && err.message) || err));
-      return false;
-    }
-    if (previous && previous !== next) {
-      callDC.send(JSON.stringify({ type: "conversation.item.delete", item_id: previous }));
-    }
-    screenCallItem = next;
-    callPicturePending = false;
-    callPictureAt = Date.now();
-    return true;
+      callDC.send(JSON.stringify({ type: "conversation.item.delete", item_id: id }));
+    } catch (e) {}
   }
 
-  // pumpCallPicture keeps the live call's current screen frame fresh while a
-  // share runs, throttled to about one frame per second. A pending frame is
-  // always sent as soon as the image is loaded; no pending flag may block it.
-  function noteScreenFrameForCall() {
-    if (!callLive || !screenSaw) return;
-    if (callPictureTimer) return;
+  function scheduleCallPicture(delay) {
+    if (!callLive || callPictureTimer) return;
     callPictureTimer = setTimeout(function () {
       callPictureTimer = 0;
       pumpCallPicture();
-    }, 40);
+    }, delay);
   }
 
-  function requestCallPicture() {
-    if (!callLive) return;
-    if (!sendCallPicture()) {
-      callPicturePending = true;
-      if (!callPictureTimer) {
-        callPictureTimer = setTimeout(function () {
-          callPictureTimer = 0;
-          if (callLive && callPicturePending) {
-            callPicturePending = false;
-            pumpCallPicture();
-          }
-        }, 120);
+  async function sendCallPicture() {
+    if (!callLive || !callDC || callDC.readyState !== "open" || !callConfigured) return false;
+    if (callPictureInFlight) return false;
+    if (!screenLatest || !screenLatest.length) return false;
+    var raw = screenLatest;
+    var digest = frameDigest(raw);
+    if (digest === callLastFrameDigest) {
+      callPicturePending = false;
+      callPictureAt = Date.now();
+      return true;
+    }
+    callPictureInFlight = true;
+    callPictureAt = Date.now();
+    var seq = ++callPictureSeq;
+    var eventId = "screen_" + Date.now() + "_" + seq;
+    var nativeW = screenFrame && screenFrame.naturalWidth ? screenFrame.naturalWidth : 0;
+    var nativeH = screenFrame && screenFrame.naturalHeight ? screenFrame.naturalHeight : 0;
+    var previous = screenCallItem;
+    try {
+      var shot = await encodeBlobForRealtimeInputImage(
+        new Blob([raw], { type: "image/jpeg" }),
+        eventId,
+        function (w, h) { return screenShareNote(w, h, seq, nativeW, nativeH); }
+      );
+      if (!shot) {
+        console.warn("[realtime] screen frame dropped: no JPEG variant fits", {
+          native: [nativeW, nativeH],
+          max: getRealtimeEventMaxBytes(),
+          budget: getRealtimeInputImageEventBudgetBytes(),
+          transport: callTransport,
+        });
+        callPicturePending = false;
+        return false;
+      }
+      if (!callLive || !callDC || callDC.readyState !== "open") { callPicturePending = false; return false; }
+      var ok = await sendRealtimeDataChannelJson(shot.json);
+      if (!ok) { callPicturePending = false; return false; }
+      screenCallItem = eventId;
+      callLastFrameDigest = digest;
+      callPicturePending = false;
+      callPictureAt = Date.now();
+      try {
+        var preview = document.getElementById("screen-preview");
+        if (preview) {
+          preview.title = "Sent " + shot.width + "x" + shot.height + " (" + (shot.bytes / 1024).toFixed(1) + " KB), native " + shot.sourceWidth + "x" + shot.sourceHeight;
+        }
+      } catch (e) {}
+      console.log("[realtime] screen frame sent", {
+        seq: seq,
+        sent: [shot.width, shot.height],
+        native: [shot.sourceWidth, shot.sourceHeight],
+        bytes: shot.bytes,
+        kb: Number((shot.bytes / 1024).toFixed(1)),
+        max: getRealtimeEventMaxBytes(),
+        transport: callTransport,
+      });
+      if (previous && previous !== eventId) {
+        try {
+          await sendRealtimeDataChannelJson(JSON.stringify({ type: "conversation.item.delete", item_id: previous }));
+        } catch (e) {}
+      }
+      return true;
+    } catch (err) {
+      console.warn("[realtime] screen frame send failed", err);
+      callPicturePending = false;
+      setVoiceStatus("Frame could not be sent – try a lower frame rate");
+      return false;
+    } finally {
+      callPictureInFlight = false;
+      if (callLive && callPicturePending) {
+        callPicturePending = false;
+        scheduleCallPicture(60);
       }
     }
   }
 
-  function pumpCallPicture() {
-    if (!callLive || !screenSaw || !callDC || callDC.readyState !== "open" || !callConfigured) return;
-    if (callUserSpeaking || assistantLive || callRecovering) return;
-    var since = callPictureAt ? Date.now() - callPictureAt : 1000;
-    if (!callPicturePending && since < 1000) {
-      if (callPictureTimer) clearTimeout(callPictureTimer);
-      callPictureTimer = setTimeout(function () {
-        callPictureTimer = 0;
-        pumpCallPicture();
-      }, 1000 - since);
+  function noteScreenFrameForCall() {
+    if (!callLive || !screenSaw) return;
+    scheduleCallPicture(40);
+  }
+
+  function requestCallPicture() {
+    if (!callLive || !screenSaw) return;
+    if (!callDC || callDC.readyState !== "open" || !callConfigured || callPictureInFlight) {
+      callPicturePending = true;
       return;
     }
-    if (!sendCallPicture()) {
-      callPicturePending = true;
-      if (callPictureTimer) clearTimeout(callPictureTimer);
-      callPictureTimer = setTimeout(function () {
-        callPictureTimer = 0;
-        if (callLive && callPicturePending) {
-          callPicturePending = false;
-          pumpCallPicture();
-        }
-      }, 150);
+    callPicturePending = false;
+    sendCallPicture().catch(function () {});
+  }
+
+  function pumpCallPicture() {
+    if (!callLive || !screenSaw || !callDC || callDC.readyState !== "open" || !callConfigured) return;
+    if (callUserSpeaking || assistantLive || callRecovering || callPictureInFlight) return;
+    var since = callPictureAt ? Date.now() - callPictureAt : 1000;
+    if (!callPicturePending && since < 1000) {
+      scheduleCallPicture(1000 - since);
+      return;
     }
+    callPicturePending = false;
+    sendCallPicture().catch(function () {});
   }
 
   function showScreenJpeg(jpeg) {
