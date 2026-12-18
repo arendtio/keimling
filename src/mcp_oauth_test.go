@@ -137,6 +137,24 @@ func TestMCPDiscoverAndRegister(t *testing.T) {
 	}
 }
 
+func TestMCPMetadataHTTPErrorIncludesContext(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<!DOCTYPE html><html><body>Login</body></html>")
+	}))
+	defer srv.Close()
+	_, err := mcpGetJSON[mcpAuthServer](context.Background(), srv.Client(), srv.URL+"/.well-known/oauth-authorization-server")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	msg := err.Error()
+	for _, want := range []string{"text/html", "not JSON", "<!DOCTYPE html>"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("missing %q in %q", want, msg)
+		}
+	}
+}
+
 func TestMCPRefreshPersistsTokenNotHeader(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
