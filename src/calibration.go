@@ -19,7 +19,7 @@ const calibrationHTML = `<!doctype html>
   #stage { position: fixed; inset: 0; }
   .marker {
     position: absolute; transform: translate(-50%, -50%);
-    width: 15vmin; height: 15vmin; min-width: 80px; min-height: 80px;
+    width: 18vmin; height: 18vmin; min-width: 96px; min-height: 96px;
     display: flex; align-items: center; justify-content: center;
     border-radius: 2.2vmin; border: 0.75vmin solid #fff;
     box-shadow: 0 0 0 0.35vmin rgba(0,0,0,0.9), 0 0 4vmin rgba(0,0,0,0.5);
@@ -28,8 +28,9 @@ const calibrationHTML = `<!doctype html>
     padding: 0; cursor: pointer;
   }
   #readout {
-    position: fixed; left: 0; right: 0; top: 44%; text-align: center;
-    font-size: 6.5vmin; font-weight: 900; letter-spacing: 0.04em;
+    position: fixed; left: 0; right: 0; top: 3%; text-align: center;
+    white-space: pre-line; line-height: 1.15;
+    font-size: 4.6vmin; font-weight: 900; letter-spacing: 0.03em;
     color: #ffe66d; text-shadow: 0 0 1.2vmin rgba(0,0,0,0.9); pointer-events: none;
   }
   #clock {
@@ -69,18 +70,39 @@ const calibrationHTML = `<!doctype html>
   tick();
   setInterval(tick, 100);
   var seq = 0;
+  var fullW = 0, fullH = 0;
+  function refreshState() {
+    try {
+      fetch("/api/calibration/state", { cache: "no-store" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (p) {
+          if (p && p.screen_w > 0) fullW = Number(p.screen_w);
+          if (p && p.screen_h > 0) fullH = Number(p.screen_h);
+        }).catch(function () {});
+    } catch (e) {}
+  }
+  refreshState();
+  setInterval(refreshState, 1500);
   function postClick(clientX, clientY, label, markerX, markerY, source) {
     var w = window.innerWidth || 1;
     var h = window.innerHeight || 1;
     var xPct = Math.max(0, Math.min(100, clientX / w * 100));
     var yPct = Math.max(0, Math.min(100, clientY / h * 100));
     seq += 1;
+    var fullX = null, fullY = null, fullLine = "";
+    if (fullW > 0 && fullH > 0) {
+      fullX = Math.max(0, Math.min(1, clientX / fullW));
+      fullY = Math.max(0, Math.min(1, clientY / fullH));
+      fullLine = "\nFULL FRAME x=" + fullX.toFixed(3) + " y=" + fullY.toFixed(3);
+    }
     document.getElementById("readout").textContent =
-      "LAST CLICK #" + seq + ": X=" + xPct.toFixed(1) + "%  Y=" + yPct.toFixed(1) + "%" +
-      (label ? "  ·  MARKER " + label : "");
+      "LAST CLICK #" + seq + " · PAGE X=" + xPct.toFixed(1) + "% Y=" + yPct.toFixed(1) + "%" +
+      fullLine + (label ? " · MARKER " + label : "");
     var payload = {
       x_pct: Number(xPct.toFixed(2)),
       y_pct: Number(yPct.toFixed(2)),
+      full_x: fullX == null ? null : Number(fullX.toFixed(4)),
+      full_y: fullY == null ? null : Number(fullY.toFixed(4)),
       label: label || "",
       marker_x_pct: markerX == null ? null : Number(markerX.toFixed(2)),
       marker_y_pct: markerY == null ? null : Number(markerY.toFixed(2)),
@@ -138,6 +160,8 @@ func (s *appServer) handleCalibrationClick(w http.ResponseWriter, r *http.Reques
 	var body struct {
 		XPct       float64  `json:"x_pct"`
 		YPct       float64  `json:"y_pct"`
+		FullX      *float64 `json:"full_x"`
+		FullY      *float64 `json:"full_y"`
 		Label      string   `json:"label"`
 		MarkerXPct *float64 `json:"marker_x_pct"`
 		MarkerYPct *float64 `json:"marker_y_pct"`
@@ -158,6 +182,7 @@ func (s *appServer) handleCalibrationClick(w http.ResponseWriter, r *http.Reques
 	}
 	payload := map[string]any{
 		"x_pct": body.XPct, "y_pct": body.YPct,
+		"full_x": body.FullX, "full_y": body.FullY,
 		"label":        body.Label,
 		"marker_x_pct": body.MarkerXPct, "marker_y_pct": body.MarkerYPct,
 		"viewport_w": body.ViewportW, "viewport_h": body.ViewportH,
@@ -182,6 +207,10 @@ func (s *appServer) handleCalibrationState(w http.ResponseWriter, r *http.Reques
 	s.calibMu.Unlock()
 	if last == nil {
 		last = map[string]any{}
+	}
+	if w, h := screenFrameSize(); w > 0 && h > 0 {
+		last["screen_w"] = w
+		last["screen_h"] = h
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

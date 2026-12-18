@@ -13554,8 +13554,11 @@
 
   function handleCalibrationClick(p) {
     if (!p || p.x_pct == null) return;
-    var s = "x=" + Number(p.x_pct).toFixed(1) + "% y=" + Number(p.y_pct).toFixed(1) + "%" +
-      (p.label ? " marker=" + p.label : "") +
+    var s = "page_x=" + Number(p.x_pct).toFixed(1) + "% page_y=" + Number(p.y_pct).toFixed(1) + "%";
+    if (p.full_x != null && p.full_y != null) {
+      s += " full_x=" + Number(p.full_x).toFixed(3) + " full_y=" + Number(p.full_y).toFixed(3);
+    }
+    s += (p.label ? " marker=" + p.label : "") +
       " viewport=" + (p.viewport_w || "?") + "x" + (p.viewport_h || "?");
     rtLastCalibClick = s;
     rtLog("CALIBRATION CLICK " + s + (p.seq ? " seq=" + p.seq : ""));
