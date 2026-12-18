@@ -456,6 +456,8 @@
   var callPictureAt = 0;
   var callPicturePending = false;
   var callPictureTimer = 0;
+  var callMaxMessageBytes = 0;
+  var callPictureCharCap = 0;
   var callBgComment = "";
   var stopBtn = document.getElementById("stop");
   var composerMoreBtn = document.getElementById("composer-more");
@@ -13445,6 +13447,8 @@
     callPicturePending = false;
     if (callPictureTimer) clearTimeout(callPictureTimer);
     callPictureTimer = 0;
+    callMaxMessageBytes = 0;
+    callPictureCharCap = 0;
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
@@ -13626,7 +13630,15 @@
     callMic.getTracks().forEach(function (t) { pc.addTrack(t, callMic); });
     var dc = pc.createDataChannel("oai-events");
     callDC = dc;
+    function noteCallMaxMessage() {
+      if (pc && pc.sctp && pc.sctp.maxMessageSize) callMaxMessageBytes = pc.sctp.maxMessageSize;
+    }
+    if (pc.addEventListener) {
+      pc.addEventListener("connectionstatechange", noteCallMaxMessage);
+      pc.addEventListener("iceconnectionstatechange", noteCallMaxMessage);
+    }
     dc.onopen = function () {
+      noteCallMaxMessage();
       callDCOpen = true;
       maybeConfigureCall(gen);
       setTimeout(function () {
@@ -14078,6 +14090,8 @@
     callPicturePending = false;
     if (callPictureTimer) clearTimeout(callPictureTimer);
     callPictureTimer = 0;
+    callMaxMessageBytes = 0;
+    callPictureCharCap = 0;
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
@@ -14425,20 +14439,33 @@
     selectSidebar("now");
   }
 
+  // callScreenUrlLimit respects the WebRTC data channel's negotiated max
+  // message size. RTCDataChannel.send() throws for messages above it, so a
+  // large base64 image would otherwise never reach the realtime model.
+  function callScreenUrlLimit() {
+    var base = screenInput ? 500000 : 300000;
+    if (callPictureCharCap > 0 && callPictureCharCap < base) base = callPictureCharCap;
+    if (callTransport === "webrtc") {
+      var max = callMaxMessageBytes > 0 ? callMaxMessageBytes - 2048 : 200000;
+      if (max < base) base = max;
+    }
+    return Math.max(12000, base);
+  }
+
   function screenImageShot() {
     if (!screenLatest || !screenLatest.length) return null;
     // shortcut: fixed edge and quality, raise them if small text stays unreadable
     var edge = screenInput ? 1920 : 1280;
     var quality = pictureQuality / 100;
-    var limit = screenInput ? 500000 : 300000;
+    var limit = callScreenUrlLimit();
     var shot = null;
-    for (var attempt = 0; attempt < 3; attempt++) {
+    for (var attempt = 0; attempt < 8; attempt++) {
       shot = scaledScreenDataURL(edge, quality);
       if (shot && shot.url.length <= limit) return shot;
-      edge = Math.round(edge * 0.7);
-      quality = Math.max(0.5, quality - 0.15);
+      edge = Math.max(160, Math.round(edge * 0.72));
+      quality = Math.max(0.35, quality - 0.1);
     }
-    if (shot && shot.url.length <= 600000) return shot;
+    if (shot && callTransport !== "webrtc" && shot.url.length <= 600000) return shot;
     return null;
   }
 
@@ -14456,22 +14483,39 @@
     if (!callLive || !callDC || callDC.readyState !== "open") return false;
     var shot = screenImageShot();
     if (!shot || !shot.url) return false;
-    forgetCallPicture();
-    callPicturePending = false;
-    callPictureAt = Date.now();
-    screenCallItem = "screen_" + Date.now();
-    callDC.send(JSON.stringify({
+    var previous = screenCallItem;
+    var next = "screen_" + Date.now();
+    var payload = JSON.stringify({
       type: "conversation.item.create",
       item: {
-        id: screenCallItem,
+        id: next,
         type: "message",
         role: "user",
         content: [
           { type: "input_text", text: screenShareNote(shot.width, shot.height) },
-          { type: "input_image", image_url: shot.url },
+          { type: "input_image", image_url: shot.url, detail: "high" },
         ],
       },
-    }));
+    });
+    if (callTransport === "webrtc" && callMaxMessageBytes > 0 && payload.length > callMaxMessageBytes - 1024) {
+      callPicturePending = true;
+      return false;
+    }
+    try {
+      callDC.send(payload);
+    } catch (err) {
+      var nextCap = Math.max(12000, Math.floor(payload.length * 0.6));
+      callPictureCharCap = callPictureCharCap > 0 ? Math.min(callPictureCharCap, nextCap) : nextCap;
+      callPicturePending = true;
+      setVoiceStatus("Screen frame could not be sent: " + ((err && err.message) || err));
+      return false;
+    }
+    if (previous && previous !== next) {
+      callDC.send(JSON.stringify({ type: "conversation.item.delete", item_id: previous }));
+    }
+    screenCallItem = next;
+    callPicturePending = false;
+    callPictureAt = Date.now();
     return true;
   }
 
