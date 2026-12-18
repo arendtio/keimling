@@ -2735,6 +2735,37 @@ button.wide { width: 100%; max-width: 100%; }
   flex-wrap: wrap;
   gap: 0.35rem;
 }
+.rt-debug > summary {
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.rt-debug[open] > summary { margin-bottom: 0.45rem; }
+.rt-debug code {
+  user-select: all;
+  word-break: break-all;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.rt-debug-log {
+  margin: 0.45rem 0 0;
+  padding: 0.5rem 0.6rem;
+  max-height: 15rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 #screen-input[aria-pressed="true"] {
   color: var(--accent);
   border-color: var(--accent);

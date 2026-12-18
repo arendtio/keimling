@@ -80,6 +80,9 @@ type appServer struct {
 	// approvals is the question currently waiting on each thread of this worker.
 	// The sidebar reads it so a chat switch does not hide the question.
 	approvals map[string]map[string]any
+	// calibLast is the newest click reported by the realtime calibration page.
+	calibMu   sync.Mutex
+	calibLast map[string]any
 }
 
 // pendingPeer is one peer message that arrived during a run of the attached
@@ -216,6 +219,9 @@ func newAppServer(opts appServerOpts) *appServer {
 		}
 		writeWebUIPage(w, "index.html")
 	})))
+	s.mux.HandleFunc("/calibration", s.handleCalibration)
+	s.mux.HandleFunc("/api/calibration/click", s.handleCalibrationClick)
+	s.mux.HandleFunc("/api/calibration/state", s.handleCalibrationState)
 	s.mux.Handle("/api/health", s.requireSecret(http.HandlerFunc(s.handleHealth)))
 	s.mux.Handle("/api/session", s.requireSecret(http.HandlerFunc(s.handleSession)))
 	s.mux.Handle("/api/workspaces", s.requireSecret(http.HandlerFunc(s.handleWorkspaces)))

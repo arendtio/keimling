@@ -1347,6 +1347,21 @@
               <button id="camera-dismiss" type="button" class="ghost">Stop</button>
             </div>
           </section>
+          <details id="side-realtime-debug" class="side-block rt-debug">
+            <summary>Realtime debug</summary>
+            <p id="rt-debug-status" class="hint"></p>
+            <p class="hint">Calibration URL: <code id="rt-calib-url"></code></p>
+            <div class="screen-actions">
+              <button id="rt-calib-open" type="button" class="ghost">Open calibration</button>
+              <button id="rt-calib-copy" type="button" class="ghost">Copy URL</button>
+              <button id="rt-debug-copy" type="button" class="ghost">Copy report</button>
+            </div>
+            <p id="rt-debug-note" class="hint"></p>
+            <div id="rt-model-view-wrap" class="screen-preview" hidden>
+              <img id="rt-model-view" alt="Last frame sent to the realtime model">
+            </div>
+            <pre id="rt-debug-log" class="rt-debug-log"></pre>
+          </details>
           <section class="side-block" aria-label="Context budget">
             <h2>Context <span class="scope-hint">this chat</span></h2>
             <div class="budget-bar-wrap">

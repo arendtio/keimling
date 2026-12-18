@@ -8552,6 +8552,7 @@
               if (ev === "screen_overlay") handleScreenOverlay(payload);
               if (ev === "control") handleControlEvent(payload);
               if (ev === "safety_countdown") showSafetyCountdown(payload);
+              if (ev === "calibration_click") handleCalibrationClick(payload);
               if (ev === "tool") handleStructuredTool(payload);
               if (ev === "growth") handleGrowth(payload);
               if (ev === "timings") handleTimings(payload);
@@ -13429,6 +13430,161 @@
   var callRespAt = 0;
   var callUserItem = "";
 
+  var rtDebugDetails = document.getElementById("side-realtime-debug");
+  var rtDebugStatus = document.getElementById("rt-debug-status");
+  var rtDebugNote = document.getElementById("rt-debug-note");
+  var rtDebugLogEl = document.getElementById("rt-debug-log");
+  var rtCalibUrlEl = document.getElementById("rt-calib-url");
+  var rtCalibOpenBtn = document.getElementById("rt-calib-open");
+  var rtCalibCopyBtn = document.getElementById("rt-calib-copy");
+  var rtDebugCopyBtn = document.getElementById("rt-debug-copy");
+  var rtModelViewWrap = document.getElementById("rt-model-view-wrap");
+  var rtModelView = document.getElementById("rt-model-view");
+  var rtCalibURL = new URL("/calibration", window.location.href).toString();
+  if (rtCalibUrlEl) rtCalibUrlEl.textContent = rtCalibURL;
+  var rtLogLines = [];
+  var rtLastShotInfo = "";
+  var rtLastAck = "";
+  var rtLastError = "";
+  var rtLastCalibClick = "";
+
+  function rtShort(v, n) {
+    var s = String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+    return s.length > n ? s.slice(0, n) + "…" : s;
+  }
+
+  function rtSetDebugNote(text) {
+    if (rtDebugNote) rtDebugNote.textContent = text || "";
+  }
+
+  function rtUpdateDebugStatus() {
+    if (!rtDebugStatus) return;
+    var bits = ["transport=" + (callTransport || "-")];
+    if (callLive) {
+      try {
+        bits.push("max=" + getRealtimeEventMaxBytes() + "B");
+        bits.push("budget=" + getRealtimeInputImageEventBudgetBytes() + "B");
+      } catch (e) {}
+    }
+    if (callMaxMessageBytes > 0) bits.push("sctp=" + callMaxMessageBytes + "B");
+    if (rtLastShotInfo) bits.push(rtLastShotInfo);
+    if (rtLastAck) bits.push("ack=" + rtLastAck);
+    if (rtLastError) bits.push("error=" + rtShort(rtLastError, 70));
+    if (rtLastCalibClick) bits.push("calib_click=" + rtLastCalibClick);
+    rtDebugStatus.textContent = bits.join(" · ");
+  }
+
+  function rtLog(line) {
+    var now = new Date();
+    function pad(n) { return n < 10 ? "0" + n : String(n); }
+    var stamp = pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds()) + "." + String(Math.floor(now.getMilliseconds() / 10)).padStart(2, "0");
+    rtLogLines.push(stamp + " " + String(line == null ? "" : line));
+    if (rtLogLines.length > 250) rtLogLines = rtLogLines.slice(-250);
+    if (rtDebugLogEl) {
+      rtDebugLogEl.textContent = rtLogLines.join("\n");
+      rtDebugLogEl.scrollTop = rtDebugLogEl.scrollHeight;
+    }
+    rtUpdateDebugStatus();
+  }
+
+  function rtReportText() {
+    var lines = [];
+    lines.push("Keimling realtime diagnostic report");
+    lines.push("time_local: " + new Date().toString());
+    lines.push("calibration_url: " + rtCalibURL);
+    lines.push("page_url: " + window.location.href);
+    lines.push("transport: " + (callTransport || "-"));
+    if (callLive) {
+      try {
+        lines.push("max_message_bytes: " + getRealtimeEventMaxBytes());
+        lines.push("image_event_budget_bytes: " + getRealtimeInputImageEventBudgetBytes());
+      } catch (e) {}
+    }
+    lines.push("call_max_message_bytes_memorized: " + (callMaxMessageBytes || 0));
+    lines.push("call_live: " + (callLive ? "yes" : "no"));
+    lines.push("realtime_ready: " + (realtimeReady ? "yes" : "no"));
+    lines.push("viewport: " + window.innerWidth + "x" + window.innerHeight + " dpr=" + (window.devicePixelRatio || 1));
+    lines.push("last_shot: " + (rtLastShotInfo || "-"));
+    lines.push("last_provider_ack: " + (rtLastAck || "-"));
+    lines.push("last_provider_error: " + (rtLastError || "-"));
+    lines.push("last_calibration_click: " + (rtLastCalibClick || "-"));
+    lines.push("user_agent: " + (navigator.userAgent || ""));
+    lines.push("--- log ---");
+    return lines.concat(rtLogLines).join("\n");
+  }
+
+  function rtCopyText(text, okText) {
+    function done(ok) {
+      rtSetDebugNote(ok ? okText : "Copy failed — select the text in the report/log box and copy it manually.");
+    }
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text || "";
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      ta.style.top = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(ta);
+      done(ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text || "").then(function () { done(true); }).catch(fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function setRealtimeModelView(shot) {
+    var crop = shot.crop ? " crop=[" + [shot.crop.x, shot.crop.y, shot.crop.w, shot.crop.h].map(function (v) { return Number(v).toFixed(3); }).join(",") + "]" : " full";
+    rtLastShotInfo = "sent=" + shot.width + "x" + shot.height + " (" + (shot.bytes / 1024).toFixed(1) + "KB) source=" + shot.sourceWidth + "x" + shot.sourceHeight + crop;
+    if (rtModelView && shot.url) rtModelView.src = shot.url;
+    if (rtModelViewWrap && shot.url) rtModelViewWrap.hidden = false;
+    rtUpdateDebugStatus();
+  }
+
+  function showProviderError(msg) {
+    rtLastError = String(msg || "");
+    rtLog("PROVIDER ERROR: " + rtLastError);
+  }
+
+  function handleCalibrationClick(p) {
+    if (!p || p.x_pct == null) return;
+    var s = "x=" + Number(p.x_pct).toFixed(1) + "% y=" + Number(p.y_pct).toFixed(1) + "%" +
+      (p.label ? " marker=" + p.label : "") +
+      " viewport=" + (p.viewport_w || "?") + "x" + (p.viewport_h || "?");
+    rtLastCalibClick = s;
+    rtLog("CALIBRATION CLICK " + s + (p.seq ? " seq=" + p.seq : ""));
+  }
+
+  function loadCalibrationState() {
+    fetch(apiURL("/api/calibration/state"))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (p) { if (p && p.x_pct != null) handleCalibrationClick(p); })
+      .catch(function () {});
+  }
+
+  if (rtCalibOpenBtn) rtCalibOpenBtn.addEventListener("click", function () {
+    var w = null;
+    try { w = window.open(rtCalibURL, "_blank"); } catch (e) {}
+    if (!w) rtSetDebugNote("Copy the calibration URL and open it in a browser on the upper screen.");
+    else rtSetDebugNote("Calibration opened — press F11 for fullscreen.");
+  });
+  if (rtCalibCopyBtn) rtCalibCopyBtn.addEventListener("click", function () {
+    rtCopyText(rtCalibURL, "Calibration URL copied");
+  });
+  if (rtDebugCopyBtn) rtDebugCopyBtn.addEventListener("click", function () {
+    rtCopyText(rtReportText(), "Report copied — paste it into the chat");
+  });
+  if (rtDebugDetails) rtDebugDetails.addEventListener("toggle", function () {
+    if (rtDebugDetails.open) loadCalibrationState();
+  });
+  rtUpdateDebugStatus();
+
+
   function startCall() {
     if (callLive || !realtimeReady) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -13440,6 +13596,9 @@
       setVoiceStatus("This window cannot open a call. WebSocket is unavailable.");
       return;
     }
+    if (rtDebugDetails) rtDebugDetails.open = true;
+    rtLog("call start requested socketMode=" + socketMode);
+    loadCalibrationState();
     if (socketMode) primeCallSpeaker();
     callLive = true;
     callMuted = false;
@@ -13495,6 +13654,7 @@
 
   function openCallSocket(setup, gen) {
     callTransport = "ws";
+    rtLog("transport=ws websocket");
     var ws = new WebSocket(callSocketURL());
     var ch = {
       readyState: "connecting",
@@ -13628,6 +13788,7 @@
 
   function openCallPeer(setup, gen) {
     callTransport = "webrtc";
+    rtLog("transport=webrtc data channel");
     var pc = new RTCPeerConnection();
     callPC = pc;
     callAudio = document.createElement("audio");
@@ -13713,6 +13874,7 @@
   function maybeConfigureCall(gen) {
     if (gen !== callGen || !callSessionReady || !callDC || callDC.readyState !== "open" || !callSetup) return;
     var setup = callSetup;
+    if (!callConfigured) rtLog("call setup model=" + (setup.model || "?") + " voice=" + (setup.voice || "?") + " transcription=" + (setup.transcription_model || "?") + " tools=" + ((setup.tools || []).length) + " history=" + ((setup.history || []).length));
     var audioIn = {
       transcription: { model: setup.transcription_model || "gpt-4o-mini-transcribe" },
       turn_detection: { type: "semantic_vad", eagerness: "medium", interrupt_response: true, create_response: true },
@@ -13778,12 +13940,23 @@
     var ev = {};
     try { ev = JSON.parse(raw); } catch (e) { return; }
     var type = ev.type || "";
+    if (type === "session.created" || type === "session.started" || type === "session.updated") {
+      rtLog("provider " + type);
+    }
+    if (type === "conversation.item.added" || type === "conversation.item.created" || type === "conversation.item.done") {
+      var ackID = ev.item && ev.item.id ? String(ev.item.id) : "";
+      if (ackID && (ackID === screenCallItem || ackID.indexOf("screen_") === 0)) {
+        rtLastAck = type + " " + ackID;
+        rtLog("provider ACK " + type + " id=" + ackID);
+      }
+    }
     if (type === "session.created" || type === "session.started") {
       callSessionReady = true;
       maybeConfigureCall(gen);
     }
     if (type === "error") {
       var msg = String((ev.error && (ev.error.message || ev.error.code)) || "Call error");
+      showProviderError(msg);
       if (isEmptyAudioError(msg) || isNoResponseError(msg)) return;
       if (isActiveResponseError(msg)) {
         if (callPictureAt && Date.now() - callPictureAt < 1500) {
@@ -13993,10 +14166,14 @@
   }
 
   function applyRealtimeScreenFrameTool(item, output) {
-    if (!/^Fresh screen frame/.test(output || "")) return Promise.resolve();
+    if (!/^Fresh screen frame/.test(output || "")) {
+      rtLog("screen_frame failed: " + rtShort(output, 160));
+      return Promise.resolve();
+    }
     var args = {};
     try { args = JSON.parse(item.arguments || "{}"); } catch (e) { args = {}; }
     callPictureCrop = normalizeCallCrop(args.x, args.y, args.w, args.h);
+    rtLog("screen_frame crop=" + callCropKey(callPictureCrop));
     if (!callLive || !screenSaw || !callDC || callDC.readyState !== "open" || !callConfigured) return Promise.resolve();
     callPicturePending = false;
     return sendCallPicture(true).catch(function () {});
@@ -14049,6 +14226,7 @@
       flushCallBgComment();
     }
     jobs.forEach(function (job) {
+      rtLog("tool " + job.item.name + " " + rtShort(job.item.arguments || "{}", 220));
       fetch(apiURL("/api/realtime/tool"), {
         method: "POST",
         headers: headers(),
@@ -14056,6 +14234,7 @@
       }).then(readJSONResponse).then(function (j) {
         job.done = true;
         job.output = (j && j.output) || "";
+        rtLog("tool result " + job.item.name + ": " + rtShort(job.output, 220));
         var frameDone = Promise.resolve();
         if (job.item.name === "screen_frame") {
           frameDone = applyRealtimeScreenFrameTool(job.item, job.output);
@@ -14069,6 +14248,7 @@
       }).catch(function (err) {
         job.done = true;
         job.output = "INTERRUPTED: " + String((err && err.message) || err);
+        rtLog("tool failed " + job.item.name + ": " + rtShort(job.output, 220));
         if (job.released) noteLater(job);
         else release();
       });
@@ -14161,6 +14341,8 @@
     callAudio = null;
     fetch(apiURL("/api/realtime/end"), { method: "POST", headers: headers() }).catch(function () {});
     setVoiceStatus(note || "");
+    rtLog("call ended" + (note ? ": " + note : ""));
+    rtUpdateDebugStatus();
     setState(agentState);
   }
 
@@ -14470,6 +14652,7 @@
       var max = getRealtimeEventMaxBytes();
       if (bytes > max) {
         console.warn("[realtime] event dropped: exceeds max message bytes", { bytes: bytes, max: max });
+        rtLog("EVENT TOO LARGE bytes=" + bytes + " max=" + max);
         resolve(false);
         return;
       }
@@ -14498,6 +14681,7 @@
           finish(true);
         } catch (err) {
           console.warn("[realtime] data channel send failed", err);
+          rtLog("SEND ERROR: " + ((err && err.message) || err));
           setVoiceStatus("Frame could not be sent – try a lower frame rate");
           finish(false);
         }
@@ -14513,6 +14697,7 @@
       try { callDC.addEventListener("bufferedamountlow", onLow); } catch (e) { finish(false); return; }
       timer = setTimeout(function () {
         console.warn("[realtime] data channel drain timed out");
+        rtLog("SEND TIMEOUT: data channel drain waited 8000ms");
         setVoiceStatus("Frame could not be sent – try a lower frame rate");
         finish(false);
       }, 8000);
@@ -14794,6 +14979,7 @@
           budget: getRealtimeInputImageEventBudgetBytes(),
           transport: callTransport,
         });
+        rtLog("FRAME DROPPED: no JPEG variant fits native=" + nativeW + "x" + nativeH + " max=" + getRealtimeEventMaxBytes() + " budget=" + getRealtimeInputImageEventBudgetBytes());
         callPicturePending = false;
         return false;
       }
@@ -14821,6 +15007,8 @@
         max: getRealtimeEventMaxBytes(),
         transport: callTransport,
       });
+      setRealtimeModelView(shot);
+      rtLog("FRAME SENT " + rtLastShotInfo + " bytes=" + shot.bytes + " max=" + getRealtimeEventMaxBytes() + " transport=" + callTransport);
       if (previous && previous !== eventId) {
         try {
           await sendRealtimeDataChannelJson(JSON.stringify({ type: "conversation.item.delete", item_id: previous }));
@@ -14829,6 +15017,7 @@
       return true;
     } catch (err) {
       console.warn("[realtime] screen frame send failed", err);
+      rtLog("FRAME SEND FAILED: " + ((err && err.message) || err));
       callPicturePending = false;
       setVoiceStatus("Frame could not be sent – try a lower frame rate");
       return false;
