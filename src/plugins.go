@@ -308,7 +308,7 @@ func syncPluginGitWith(rec pluginRecord, fetch bool, broker *CredentialBroker) e
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		_ = os.RemoveAll(dest)
-		return errors.New(pluginGitFailure(string(out), err))
+		return errors.New(pluginGitFailure(string(out), err, rec.Location))
 	}
 	return nil
 }
@@ -325,7 +325,7 @@ func pluginGitDefaultBranch(ctx context.Context, remote, location, sshCommand st
 	defer cleanup()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", errors.New(pluginGitFailure(string(out), err))
+		return "", errors.New(pluginGitFailure(string(out), err, location))
 	}
 	return pickPluginGitBranch(string(out))
 }
@@ -390,12 +390,12 @@ func fetchPluginGitBranch(ctx context.Context, dest, branch, location, sshComman
 	defer cleanup()
 	out, err := fetch.CombinedOutput()
 	if err != nil {
-		return errors.New(pluginGitFailure(string(out), err))
+		return errors.New(pluginGitFailure(string(out), err, location))
 	}
 	co := exec.CommandContext(ctx, "git", "-C", dest, "checkout", "-f", "-B", branch, "FETCH_HEAD")
 	out, err = co.CombinedOutput()
 	if err != nil {
-		return errors.New(pluginGitFailure(string(out), err))
+		return errors.New(pluginGitFailure(string(out), err, location))
 	}
 	return nil
 }
@@ -449,10 +449,10 @@ func applyPluginGitAuth(cmd *exec.Cmd, broker *CredentialBroker, location, sshCo
 	if ok {
 		keys = broker.sshKeysForHost(host)
 	}
-	if len(keys) == 0 && sshCommand == "" {
-		return func() {}, nil
-	}
 	env := append([]string{}, os.Environ()...)
+	// No terminal in the server or WebView: fail with Git's auth message
+	// instead of waiting on a prompt nobody can answer.
+	env = append(env, "GIT_TERMINAL_PROMPT=0")
 	if sshCommand != "" {
 		env = append(env, "GIT_SSH_COMMAND="+sshCommand)
 	}
@@ -486,16 +486,41 @@ func gitSSHHost(location string) (string, bool) {
 	return "", false
 }
 
-func pluginGitFailure(out string, err error) string {
+func pluginGitFailure(out string, err error, location string) string {
 	out = strings.TrimRight(out, "\n")
-	if strings.TrimSpace(out) == "" && err != nil {
-		return err.Error()
+	body := out
+	if strings.TrimSpace(body) == "" && err != nil {
+		body = err.Error()
 	}
 	const max = 64 << 10
-	if len(out) > max {
-		return out[:max] + "\n… output truncated"
+	if len(body) > max {
+		body = body[:max] + "\n… output truncated"
 	}
-	return out
+	if pluginGitNeedsHTTPSAuth(out, location) {
+		return "HTTPS authentication failed or was not available for " + location +
+			". Use an SSH address (for example git@host:path) or store credentials for Git over HTTPS.\n\n" + body
+	}
+	return body
+}
+
+func pluginGitNeedsHTTPSAuth(out, location string) bool {
+	lower := strings.ToLower(location)
+	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") {
+		return false
+	}
+	o := strings.ToLower(out)
+	for _, needle := range []string{
+		"could not read username",
+		"terminal prompts disabled",
+		"authentication failed",
+		"access denied",
+		"returned error: 401",
+	} {
+		if strings.Contains(o, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func pluginRoot(rec pluginRecord, fetch bool) (string, error) {

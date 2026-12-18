@@ -1852,10 +1852,12 @@ func (s *appServer) handleMCPSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	authURL, err := startMCPSignIn(r.Context(), http.DefaultClient, name, rawURL, body.Origin, s.agent.Cfg.PublicURL, cfg.OAuth)
 	if err != nil {
+		s.agent.ensureMCP().logLine(name, "sign-in failed: "+err.Error())
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	redirect, _ := mcpOAuthRedirect(body.Origin, s.agent.Cfg.PublicURL)
+	s.agent.ensureMCP().logLine(name, "sign-in started: "+rawURL+" (callback "+redirect+")")
 	if strings.HasPrefix(redirect, "http://127.0.0.1:") {
 		if err := ensureMCPLoopback(http.HandlerFunc(s.handleOAuthCallback)); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1876,7 +1878,12 @@ func (s *appServer) handleOAuthCallback(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	state := r.URL.Query().Get("state")
+	flowName := mcpFlowName(state)
 	if msg := r.URL.Query().Get("error"); msg != "" {
+		if s.agent != nil && flowName != "" {
+			s.agent.ensureMCP().logLine(flowName, "sign-in failed: "+msg)
+		}
 		fmt.Fprintf(w, "<p>Sign-in failed: %s</p>", htmlEscape(msg))
 		return
 	}
@@ -1884,12 +1891,16 @@ func (s *appServer) handleOAuthCallback(w http.ResponseWriter, r *http.Request) 
 	if s.agent != nil {
 		configPath = s.agent.Cfg.ConfigPath
 	}
-	name, err := finishMCPSignIn(r.Context(), http.DefaultClient, r.URL.Query().Get("state"), r.URL.Query().Get("code"), configPath)
+	name, err := finishMCPSignIn(r.Context(), http.DefaultClient, state, r.URL.Query().Get("code"), configPath)
 	if err != nil {
+		if s.agent != nil && name != "" {
+			s.agent.ensureMCP().logLine(name, "sign-in failed: "+err.Error())
+		}
 		fmt.Fprintf(w, "<p>Sign-in failed: %s</p>", htmlEscape(err.Error()))
 		return
 	}
 	if s.agent != nil {
+		s.agent.ensureMCP().logLine(name, "signed in")
 		s.agent.reconnectMCP(r.Context(), name)
 	}
 	fmt.Fprintf(w, "<p>Signed in to %s. You can close this tab.</p>", htmlEscape(name))

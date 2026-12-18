@@ -176,6 +176,14 @@ func mcpTakeFlow(state string) (mcpOAuthFlow, bool) {
 	return flow, true
 }
 
+func mcpFlowName(state string) string {
+	v, ok := mcpOAuthFlows.Load(state)
+	if !ok {
+		return ""
+	}
+	return v.(mcpOAuthFlow).Name
+}
+
 func mcpDiscover(ctx context.Context, client *http.Client, resourceURL string) (mcpResourceMeta, mcpAuthServer, error) {
 	var none mcpResourceMeta
 	var as mcpAuthServer
@@ -363,6 +371,15 @@ func mcpFetchAuthServer(ctx context.Context, client *http.Client, issuer string)
 	return mcpAuthServer{}, last
 }
 
+func mcpBodySnippet(b []byte) string {
+	s := strings.Join(strings.Fields(string(b)), " ")
+	r := []rune(s)
+	if len(r) > 240 {
+		return string(r[:240]) + "…"
+	}
+	return s
+}
+
 func mcpGetJSON[T any](ctx context.Context, client *http.Client, raw string) (T, error) {
 	var out T
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
@@ -379,10 +396,10 @@ func mcpGetJSON[T any](ctx context.Context, client *http.Client, raw string) (T,
 		return out, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return out, fmt.Errorf("metadata %s returned %d", raw, resp.StatusCode)
+		return out, fmt.Errorf("metadata %s returned %d (%s): %s", raw, resp.StatusCode, resp.Header.Get("Content-Type"), mcpBodySnippet(body))
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
-		return out, err
+		return out, fmt.Errorf("metadata %s returned %s, not JSON (%s): %s", raw, resp.Header.Get("Content-Type"), err, mcpBodySnippet(body))
 	}
 	return out, nil
 }
@@ -424,13 +441,13 @@ func mcpRegisterClient(ctx context.Context, client *http.Client, as mcpAuthServe
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("registration failed (%d). Allow this callback URL: %s", resp.StatusCode, redirect)
+		return "", fmt.Errorf("registration failed (%d): %s. Allow this callback URL: %s", resp.StatusCode, mcpBodySnippet(b), redirect)
 	}
 	var doc struct {
 		ClientID string `json:"client_id"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil || doc.ClientID == "" {
-		return "", fmt.Errorf("registration did not return a client id. Allow this callback URL: %s", redirect)
+		return "", fmt.Errorf("registration did not return a client id (%s): %s. Allow this callback URL: %s", resp.Header.Get("Content-Type"), mcpBodySnippet(b), redirect)
 	}
 	return doc.ClientID, nil
 }
@@ -503,10 +520,14 @@ func mcpTokenPOST(ctx context.Context, client *http.Client, tokenURL string, for
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = json.Unmarshal(b, &set)
 	if set.Error != "" {
-		return set, fmt.Errorf("%s", set.Error)
+		msg := set.Error
+		if set.ErrorDesc != "" {
+			msg += ": " + set.ErrorDesc
+		}
+		return set, fmt.Errorf("token request failed (%d): %s", resp.StatusCode, msg)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || set.AccessToken == "" {
-		return set, fmt.Errorf("token request failed")
+		return set, fmt.Errorf("token request failed (%d, %s): %s", resp.StatusCode, resp.Header.Get("Content-Type"), mcpBodySnippet(b))
 	}
 	return set, nil
 }
