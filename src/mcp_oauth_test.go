@@ -93,6 +93,7 @@ func TestMCPDiscoverAndRegister(t *testing.T) {
 		switch r.URL.Path {
 		case "/.well-known/oauth-authorization-server":
 			_ = json.NewEncoder(w).Encode(mcpAuthServer{
+				Issuer:                asURL,
 				AuthorizationEndpoint: asURL + "/auth",
 				TokenEndpoint:         asURL + "/token",
 				RegistrationEndpoint:  asURL + "/register",
@@ -155,6 +156,95 @@ func TestMCPMetadataHTTPErrorIncludesContext(t *testing.T) {
 	}
 }
 
+func TestMCPAuthMetadataURLOrder(t *testing.T) {
+	got := mcpAuthMetadataURLs("https://auth.example.com/tenant1/")
+	want := []string{
+		"https://auth.example.com/.well-known/oauth-authorization-server/tenant1",
+		"https://auth.example.com/.well-known/openid-configuration/tenant1",
+		"https://auth.example.com/tenant1/.well-known/openid-configuration",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("path issuer URLs:\n%s", strings.Join(got, "\n"))
+	}
+	got = mcpAuthMetadataURLs("https://auth.example.com")
+	want = []string{
+		"https://auth.example.com/.well-known/oauth-authorization-server",
+		"https://auth.example.com/.well-known/openid-configuration",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("root issuer URLs:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+func TestMCPAuthServerDiscoveryUsesPathInsertionAndSkipsHTML(t *testing.T) {
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/oauth-authorization-server/tenant1" {
+			_ = json.NewEncoder(w).Encode(mcpAuthServer{
+				Issuer:                srvURL + "/tenant1",
+				AuthorizationEndpoint: srvURL + "/auth",
+				TokenEndpoint:         srvURL + "/token",
+				CodeChallengeMethods:  []string{"S256"},
+			})
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<!DOCTYPE html><html><head><title>SPA</title></head></html>")
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+	as, err := mcpFetchAuthServer(context.Background(), srv.Client(), srv.URL+"/tenant1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if as.Issuer != srv.URL+"/tenant1" || as.TokenEndpoint != srv.URL+"/token" {
+		t.Fatalf("metadata %+v", as)
+	}
+}
+
+func TestMCPAuthServerRejectsIssuerMismatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(mcpAuthServer{
+			Issuer:                "https://honest.example",
+			AuthorizationEndpoint: "https://honest.example/auth",
+			TokenEndpoint:         "https://honest.example/token",
+			CodeChallengeMethods:  []string{"S256"},
+		})
+	}))
+	defer srv.Close()
+	_, err := mcpFetchAuthServer(context.Background(), srv.Client(), srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "issuer") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestMCPResourceMetadataFallsBackToRootWellKnown(t *testing.T) {
+	var resourceURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/oauth-protected-resource":
+			_ = json.NewEncoder(w).Encode(mcpResourceMeta{
+				Resource:             resourceURL + "/mcp",
+				AuthorizationServers: []string{"https://auth.example"},
+			})
+		case "/.well-known/oauth-protected-resource/mcp":
+			http.NotFound(w, r)
+		default:
+			w.Header().Set("WWW-Authenticate", `Bearer realm="mcp"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+	resourceURL = srv.URL
+	meta, err := mcpFetchResourceMeta(context.Background(), srv.Client(), srv.URL+"/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(meta.AuthorizationServers) != 1 || meta.AuthorizationServers[0] != "https://auth.example" {
+		t.Fatalf("meta %+v", meta)
+	}
+}
+
 func TestMCPRefreshPersistsTokenNotHeader(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -205,6 +295,7 @@ func TestSignInUsesChallengeScopeNotStoredScope(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(mcpAuthServer{
+			Issuer:                asURL,
 			AuthorizationEndpoint: asURL + "/auth",
 			TokenEndpoint:         asURL + "/token",
 			RegistrationEndpoint:  asURL + "/register",
@@ -441,6 +532,7 @@ func TestSignInRequestsOfflineAccessWhenAdvertised(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(mcpAuthServer{
+			Issuer:                asURL,
 			AuthorizationEndpoint: asURL + "/auth",
 			TokenEndpoint:         asURL + "/token",
 			CodeChallengeMethods:  []string{"S256"},
@@ -487,6 +579,7 @@ func TestSignInLeavesScopeAloneWithoutOfflineAccess(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(mcpAuthServer{
+			Issuer:                asURL,
 			AuthorizationEndpoint: asURL + "/auth",
 			TokenEndpoint:         asURL + "/token",
 			CodeChallengeMethods:  []string{"S256"},

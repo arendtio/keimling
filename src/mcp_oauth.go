@@ -194,30 +194,47 @@ func mcpDiscover(ctx context.Context, client *http.Client, resourceURL string) (
 	if len(res.AuthorizationServers) == 0 {
 		return none, as, fmt.Errorf("the server did not name an authorization server")
 	}
-	as, err = mcpFetchAuthServer(ctx, client, res.AuthorizationServers[0])
-	if err != nil {
-		return res, as, err
+	var problems []string
+	for _, issuer := range res.AuthorizationServers {
+		cand, err := mcpFetchAuthServer(ctx, client, issuer)
+		if err != nil {
+			problems = append(problems, err.Error())
+			continue
+		}
+		if !containsString(cand.CodeChallengeMethods, "S256") {
+			problems = append(problems, issuer+": the authorization server does not advertise PKCE S256")
+			continue
+		}
+		if cand.AuthorizationEndpoint == "" || cand.TokenEndpoint == "" {
+			problems = append(problems, issuer+": the authorization server is missing an endpoint")
+			continue
+		}
+		return res, cand, nil
 	}
-	if !containsString(as.CodeChallengeMethods, "S256") {
-		return res, as, fmt.Errorf("the authorization server does not advertise PKCE S256")
-	}
-	if as.AuthorizationEndpoint == "" || as.TokenEndpoint == "" {
-		return res, as, fmt.Errorf("the authorization server is missing an endpoint")
-	}
-	return res, as, nil
+	return res, as, fmt.Errorf("no usable authorization server: %s", strings.Join(problems, "; "))
 }
 
 func mcpFetchResourceMeta(ctx context.Context, client *http.Client, resourceURL string) (mcpResourceMeta, error) {
 	header, probeErr := mcpProbeResource(ctx, client, resourceURL)
 	challengeScope := authParam(header, "scope")
 	candidates := []string{}
+	add := func(raw string) {
+		if raw == "" {
+			return
+		}
+		for _, existing := range candidates {
+			if existing == raw {
+				return
+			}
+		}
+		candidates = append(candidates, raw)
+	}
 	if found := quotedParam(header, "resource_metadata"); found != "" {
-		candidates = append(candidates, found)
+		add(found)
 	}
-	wellKnown := resourceMetadataURL("", resourceURL)
-	if wellKnown != "" && wellKnown != candidatesFirst(candidates) {
-		candidates = append(candidates, wellKnown)
-	}
+	// Path-based well-known URI, then the root well-known URI, per MCP spec.
+	add(resourceMetadataURL("", resourceURL))
+	add(resourceMetadataRootURL(resourceURL))
 	var last error
 	for _, raw := range candidates {
 		meta, err := mcpGetJSON[mcpResourceMeta](ctx, client, raw)
@@ -226,7 +243,7 @@ func mcpFetchResourceMeta(ctx context.Context, client *http.Client, resourceURL 
 			continue
 		}
 		if len(meta.AuthorizationServers) == 0 {
-			last = fmt.Errorf("the server did not name an authorization server")
+			last = fmt.Errorf("metadata %s did not name an authorization server", raw)
 			continue
 		}
 		meta.ChallengeScope = strings.TrimSpace(challengeScope)
@@ -300,6 +317,17 @@ func resourceMetadataURL(wwwAuth, resourceURL string) string {
 	return u.String()
 }
 
+func resourceMetadataRootURL(resourceURL string) string {
+	u, err := url.Parse(resourceURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	u.Path = "/.well-known/oauth-protected-resource"
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
 func quotedParam(header, name string) string {
 	key := strings.ToLower(name) + `="`
 	lower := strings.ToLower(header)
@@ -351,24 +379,60 @@ func authParam(header, name string) string {
 	}
 }
 
-func mcpFetchAuthServer(ctx context.Context, client *http.Client, issuer string) (mcpAuthServer, error) {
-	issuer = strings.TrimRight(issuer, "/")
-	candidates := []string{
-		issuer + "/.well-known/oauth-authorization-server",
-		issuer + "/.well-known/openid-configuration",
-	}
-	var last error
-	for _, u := range candidates {
-		as, err := mcpGetJSON[mcpAuthServer](ctx, client, u)
-		if err == nil && as.AuthorizationEndpoint != "" {
-			return as, nil
+// mcpAuthMetadataURLs follows the MCP authorization server discovery order:
+// RFC 8414 path insertion, OIDC path insertion, then OIDC path appending.
+func mcpAuthMetadataURLs(issuer string) []string {
+	trimmed := strings.TrimRight(strings.TrimSpace(issuer), "/")
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return []string{
+			trimmed + "/.well-known/oauth-authorization-server",
+			trimmed + "/.well-known/openid-configuration",
 		}
-		last = err
 	}
-	if last == nil {
-		last = fmt.Errorf("no authorization server metadata")
+	path := strings.TrimRight(u.Path, "/")
+	if path == "" {
+		return []string{
+			trimmed + "/.well-known/oauth-authorization-server",
+			trimmed + "/.well-known/openid-configuration",
+		}
 	}
-	return mcpAuthServer{}, last
+	inserted := *u
+	inserted.RawQuery = ""
+	inserted.Fragment = ""
+	inserted.Path = "/.well-known/oauth-authorization-server" + path
+	oidcInserted := inserted
+	oidcInserted.Path = "/.well-known/openid-configuration" + path
+	return []string{
+		inserted.String(),
+		oidcInserted.String(),
+		trimmed + "/.well-known/openid-configuration",
+	}
+}
+
+func mcpFetchAuthServer(ctx context.Context, client *http.Client, issuer string) (mcpAuthServer, error) {
+	raw := strings.TrimSpace(issuer)
+	var problems []string
+	for _, u := range mcpAuthMetadataURLs(raw) {
+		as, err := mcpGetJSON[mcpAuthServer](ctx, client, u)
+		if err != nil {
+			problems = append(problems, err.Error())
+			continue
+		}
+		if as.Issuer != raw {
+			problems = append(problems, fmt.Sprintf("metadata %s has issuer %q, expected %q", u, as.Issuer, raw))
+			continue
+		}
+		if as.AuthorizationEndpoint == "" {
+			problems = append(problems, fmt.Sprintf("metadata %s did not name an authorization endpoint", u))
+			continue
+		}
+		return as, nil
+	}
+	if len(problems) == 0 {
+		return mcpAuthServer{}, fmt.Errorf("no authorization server metadata for %s", raw)
+	}
+	return mcpAuthServer{}, fmt.Errorf("authorization server metadata for %s: %s", raw, strings.Join(problems, "; "))
 }
 
 func mcpBodySnippet(b []byte) string {
