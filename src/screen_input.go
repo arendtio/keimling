@@ -78,7 +78,7 @@ func screenShareCaptionFor(w, h int) string {
 	if w > 0 && h > 0 {
 		text += fmt.Sprintf(" The picture is %d x %d pixels; it may be scaled differently from the physical display.", w, h)
 	}
-	text += " x and y are always fractions of this picture, from 0 at the left or top to 1 at the right or bottom, never pixels of another screenshot."
+	text += " x and y are fractions of the whole picture, using the TOP-LEFT corner as origin: x=0 is the left edge, x=1 the right edge, y=0 is the top edge, y=1 is the bottom edge (y increases downward). Never invert y and never convert them to pixels of another screenshot."
 	if screenInputShared() {
 		text += " Keyboard and mouse are shared. screen_click, screen_scroll, screen_key, and screen_type act on this picture; call screen_frame after an action to verify the result. If a screen action fails or has no visible effect, report the problem to the user instead of taking screenshots or injecting input from the shell, xdotool, ydotool, wtype, or D-Bus."
 	}
@@ -88,7 +88,7 @@ func screenShareCaptionFor(w, h int) string {
 func screenToolDefs() []map[string]any {
 	num := func(desc string) map[string]any { return map[string]any{"type": "number", "description": desc} }
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
-	frac := "Fraction of the shared picture, from 0 at the left or top to 1 at the right or bottom. Not a pixel and never relative to another screenshot."
+	frac := "Fraction of the whole shared picture. Coordinate origin is the TOP-LEFT corner: x=0 is the left edge, x=1 the right edge; y=0 is the TOP edge, y=1 the BOTTOM edge (y increases downward). Never invert y. Not a pixel and never relative to another screenshot."
 	return []map[string]any{
 		toolDef("screen_frame", "Get a fresh frame of the shared screen, optionally cropped. x and y are the crop origin and w and h the crop size as fractions of the picture; set w and h to 0 for the full picture. Small crops are enlarged for readability. The frame is attached as image input to the next request with its pixel size. Call it after a click, scroll, key, or typing to check whether the action had the expected effect. Does not require keyboard and mouse to be shared; without a running screen share it says so.", map[string]any{
 			"x": num("Crop origin x as a fraction from 0 to 1; ignored when w and h are 0."),

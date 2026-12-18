@@ -107,8 +107,29 @@ func TestScreenShareCaptionMentionsInputOnlyWhenShared(t *testing.T) {
 	ctrl := &screenControl{}
 	attachScreenControl(ctrl)
 	defer detachScreenControl(ctrl)
-	if !strings.Contains(screenShareCaption(), "fractions") {
+	if !strings.Contains(screenShareCaption(), "fractions") || !strings.Contains(screenShareCaption(), "TOP-LEFT corner as origin") || !strings.Contains(screenShareCaption(), "Never invert y") {
 		t.Fatal(screenShareCaption())
+	}
+}
+
+func TestRealtimeScreenInstructionsAndSchemaKeepTopLeftOrigin(t *testing.T) {
+	if got := (&Agent{}).realtimeInstructions(); !strings.Contains(got, "TOP-LEFT corner as origin") || !strings.Contains(got, "Never use a bottom-left origin") {
+		t.Fatalf("realtime instructions: %.500s", got)
+	}
+	tools := realtimeSafeTools(screenToolDefs())
+	found := false
+	for _, tool := range tools {
+		if tool["name"] != "screen_click" {
+			continue
+		}
+		found = true
+		b, _ := json.Marshal(tool)
+		if !strings.Contains(string(b), "TOP-LEFT") || !strings.Contains(string(b), "Never invert y") {
+			t.Fatalf("realtime screen_click schema: %s", b)
+		}
+	}
+	if !found {
+		t.Fatal("screen_click missing from realtime tools")
 	}
 }
 

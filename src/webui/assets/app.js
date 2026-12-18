@@ -13731,7 +13731,7 @@
 
   function sendCallText(text) {
     if (!callDC || callDC.readyState !== "open") return;
-    sendCallPicture();
+    requestCallPicture();
     callDC.send(JSON.stringify({
       type: "conversation.item.create",
       item: { type: "message", role: "user", content: [{ type: "input_text", text: text }] },
@@ -13790,12 +13790,19 @@
     if (type === "input_audio_buffer.speech_started") {
       callUserSpeaking = true;
       bargeInCall();
-      if (!sendCallPicture()) callPicturePending = true;
+      requestCallPicture();
     }
     if (type === "input_audio_buffer.speech_stopped") {
       callUserSpeaking = false;
       flushCallBgComment();
-      if (callLive) noteScreenFrameForCall();
+      if (callLive) {
+        if (callPicturePending) {
+          callPicturePending = false;
+          pumpCallPicture();
+        } else {
+          noteScreenFrameForCall();
+        }
+      }
     }
     if (type === "response.cancelled") {
       if (callPicturePending && callUserSpeaking) sendCallPicture();
@@ -14003,6 +14010,7 @@
       }).then(readJSONResponse).then(function (j) {
         job.done = true;
         job.output = (j && j.output) || "";
+        if (/^screen_(frame|click|scroll|key|type|annotate)$/.test(job.item.name || "")) noteScreenFrameForCall();
         if (job.released) noteLater(job);
         else release();
       }).catch(function (err) {
@@ -14190,27 +14198,33 @@
 
   function scaledScreenDataURL(edge, quality) {
     var img = screenFrame;
-    if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight) return "";
+    if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight) return null;
     var scale = Math.min(1, edge / Math.max(img.naturalWidth, img.naturalHeight));
     var canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
     var ctx = canvas.getContext("2d");
-    if (!ctx) return "";
+    if (!ctx) return null;
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     try {
-      return canvas.toDataURL("image/jpeg", quality);
+      var url = canvas.toDataURL("image/jpeg", quality);
+      if (!url) return null;
+      return { url: url, width: canvas.width, height: canvas.height };
     } catch (e) {
-      return "";
+      return null;
     }
   }
 
   var screenTarget = "";
   var screenInput = false;
 
-  function screenShareNote() {
+  function screenShareNote(width, height) {
     var note = "Live screen share. This is the current frame and it replaces the previous one.";
-    if (screenInput) note += " Keyboard and mouse are shared. screen_click, screen_scroll, screen_key, and screen_type act on this picture. x and y are fractions of the picture, from 0 at the left or top to 1 at the right or bottom.";
+    if (width && height) {
+      note += " The picture is " + width + " x " + height + " pixels and shows the complete shared desktop.";
+    }
+    note += " Coordinates are fractions of the whole picture, using the TOP-LEFT corner as origin: x=0 is the left edge, x=1 is the right edge, y=0 is the TOP edge, y=1 is the BOTTOM edge; y increases downward. Never use a bottom-left origin and never invert y.";
+    if (screenInput) note += " Keyboard and mouse are shared. screen_click, screen_scroll, screen_key, and screen_type act on this picture.";
     return note;
   }
 
@@ -14411,21 +14425,21 @@
     selectSidebar("now");
   }
 
-  function screenImageDataURL() {
-    if (!screenLatest || !screenLatest.length) return "";
+  function screenImageShot() {
+    if (!screenLatest || !screenLatest.length) return null;
     // shortcut: fixed edge and quality, raise them if small text stays unreadable
     var edge = screenInput ? 1920 : 1280;
     var quality = pictureQuality / 100;
     var limit = screenInput ? 500000 : 300000;
-    var url = "";
+    var shot = null;
     for (var attempt = 0; attempt < 3; attempt++) {
-      url = scaledScreenDataURL(edge, quality);
-      if (url && url.length <= limit) return url;
+      shot = scaledScreenDataURL(edge, quality);
+      if (shot && shot.url.length <= limit) return shot;
       edge = Math.round(edge * 0.7);
       quality = Math.max(0.5, quality - 0.15);
     }
-    if (url && url.length <= 600000) return url;
-    return "";
+    if (shot && shot.url.length <= 600000) return shot;
+    return null;
   }
 
   function forgetCallPicture() {
@@ -14440,8 +14454,8 @@
 
   function sendCallPicture() {
     if (!callLive || !callDC || callDC.readyState !== "open") return false;
-    var picture = screenImageDataURL();
-    if (!picture) return false;
+    var shot = screenImageShot();
+    if (!shot || !shot.url) return false;
     forgetCallPicture();
     callPicturePending = false;
     callPictureAt = Date.now();
@@ -14453,8 +14467,8 @@
         type: "message",
         role: "user",
         content: [
-          { type: "input_text", text: screenShareNote() },
-          { type: "input_image", image_url: picture },
+          { type: "input_text", text: screenShareNote(shot.width, shot.height) },
+          { type: "input_image", image_url: shot.url },
         ],
       },
     }));
@@ -14462,21 +14476,38 @@
   }
 
   // pumpCallPicture keeps the live call's current screen frame fresh while a
-  // share runs, throttled to about one frame per second and only when changed.
+  // share runs, throttled to about one frame per second. A pending frame is
+  // always sent as soon as the image is loaded; no pending flag may block it.
   function noteScreenFrameForCall() {
     if (!callLive || !screenSaw) return;
     if (callPictureTimer) return;
     callPictureTimer = setTimeout(function () {
       callPictureTimer = 0;
       pumpCallPicture();
-    }, 80);
+    }, 40);
+  }
+
+  function requestCallPicture() {
+    if (!callLive) return;
+    if (!sendCallPicture()) {
+      callPicturePending = true;
+      if (!callPictureTimer) {
+        callPictureTimer = setTimeout(function () {
+          callPictureTimer = 0;
+          if (callLive && callPicturePending) {
+            callPicturePending = false;
+            pumpCallPicture();
+          }
+        }, 120);
+      }
+    }
   }
 
   function pumpCallPicture() {
-    if (!callLive || !screenSaw || !callDC || callDC.readyState !== "open" || !callConfigured || callUserSpeaking) return;
-    if (callPicturePending) return;
+    if (!callLive || !screenSaw || !callDC || callDC.readyState !== "open" || !callConfigured) return;
+    if (callUserSpeaking || assistantLive || callRecovering) return;
     var since = callPictureAt ? Date.now() - callPictureAt : 1000;
-    if (since < 1000) {
+    if (!callPicturePending && since < 1000) {
       if (callPictureTimer) clearTimeout(callPictureTimer);
       callPictureTimer = setTimeout(function () {
         callPictureTimer = 0;
@@ -14489,11 +14520,11 @@
       if (callPictureTimer) clearTimeout(callPictureTimer);
       callPictureTimer = setTimeout(function () {
         callPictureTimer = 0;
-        if (callPicturePending && callLive) {
+        if (callLive && callPicturePending) {
           callPicturePending = false;
           pumpCallPicture();
         }
-      }, 250);
+      }, 150);
     }
   }
 
