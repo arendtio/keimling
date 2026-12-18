@@ -506,6 +506,9 @@ func (h *Host) Handler() http.Handler {
 		}
 		writeWebUIPage(w, "index.html")
 	}))
+	mux.HandleFunc("/calibration", serveCalibrationPage)
+	mux.Handle("/api/calibration/click", h.proxy())
+	mux.Handle("/api/calibration/state", h.proxy())
 	mux.Handle("/api/workspaces", auth(h.handleWorkspaces))
 	mux.Handle("/api/workspaces/open", auth(h.handleWorkspaceOpen))
 	mux.Handle("/api/workspaces/switch", auth(h.handleWorkspaceSwitch))

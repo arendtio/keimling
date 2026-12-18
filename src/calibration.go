@@ -114,7 +114,7 @@ const calibrationHTML = `<!doctype html>
 </body>
 </html>`
 
-func (s *appServer) handleCalibration(w http.ResponseWriter, r *http.Request) {
+func serveCalibrationPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -124,6 +124,10 @@ func (s *appServer) handleCalibration(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		_, _ = io.WriteString(w, calibrationHTML)
 	}
+}
+
+func (s *appServer) handleCalibration(w http.ResponseWriter, r *http.Request) {
+	serveCalibrationPage(w, r)
 }
 
 func (s *appServer) handleCalibrationClick(w http.ResponseWriter, r *http.Request) {

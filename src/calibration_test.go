@@ -28,3 +28,12 @@ func TestCalibrationPageAndClick(t *testing.T) {
 		t.Fatalf("state: %s %v", rec.Body.String(), err)
 	}
 }
+
+func TestHostServesCalibrationPage(t *testing.T) {
+	h := &Host{secret: "test-secret"}
+	rec := httptest.NewRecorder()
+	h.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/calibration", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Keimling Realtime Calibration") {
+		t.Fatalf("host calibration page: %d %.200s", rec.Code, rec.Body.String())
+	}
+}
