@@ -460,6 +460,7 @@
   var callPictureSeq = 0;
   var callPictureInFlight = false;
   var callLastFrameDigest = "";
+  var callPictureCrop = null;
   var callBgComment = "";
   var stopBtn = document.getElementById("stop");
   var composerMoreBtn = document.getElementById("composer-more");
@@ -13453,6 +13454,7 @@
     callPictureSeq = 0;
     callPictureInFlight = false;
     callLastFrameDigest = "";
+    callPictureCrop = null;
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
@@ -13821,6 +13823,7 @@
     if (type === "response.output_item.added" && ev.item && ev.item.id) callAudioItem = ev.item.id;
     if (type === "input_audio_buffer.speech_started") {
       callUserSpeaking = true;
+      callPictureCrop = null;
       bargeInCall();
       requestCallPicture();
     }
@@ -13989,6 +13992,16 @@
     callDC.send(JSON.stringify({ type: "response.create" }));
   }
 
+  function applyRealtimeScreenFrameTool(item, output) {
+    if (!/^Fresh screen frame/.test(output || "")) return Promise.resolve();
+    var args = {};
+    try { args = JSON.parse(item.arguments || "{}"); } catch (e) { args = {}; }
+    callPictureCrop = normalizeCallCrop(args.x, args.y, args.w, args.h);
+    if (!callLive || !screenSaw || !callDC || callDC.readyState !== "open" || !callConfigured) return Promise.resolve();
+    callPicturePending = false;
+    return sendCallPicture(true).catch(function () {});
+  }
+
   function runCallTools(calls, gen) {
     var jobs = [];
     (calls || []).forEach(function (item) {
@@ -14043,9 +14056,16 @@
       }).then(readJSONResponse).then(function (j) {
         job.done = true;
         job.output = (j && j.output) || "";
-        if (/^screen_(frame|click|scroll|key|type|annotate)$/.test(job.item.name || "")) noteScreenFrameForCall();
-        if (job.released) noteLater(job);
-        else release();
+        var frameDone = Promise.resolve();
+        if (job.item.name === "screen_frame") {
+          frameDone = applyRealtimeScreenFrameTool(job.item, job.output);
+        } else if (/^screen_(click|scroll|key|type|annotate)$/.test(job.item.name || "")) {
+          noteScreenFrameForCall();
+        }
+        frameDone.catch(function () {}).then(function () {
+          if (job.released) noteLater(job);
+          else release();
+        });
       }).catch(function (err) {
         job.done = true;
         job.output = "INTERRUPTED: " + String((err && err.message) || err);
@@ -14115,6 +14135,7 @@
     callPictureSeq = 0;
     callPictureInFlight = false;
     callLastFrameDigest = "";
+    callPictureCrop = null;
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
@@ -14319,7 +14340,71 @@
   // Encode a frame as a conversation.item.create event that fits the transport
   // byte budget. Prefer resolution over JPEG quality: hold the scale while the
   // quality ladder descends, then move to the next smaller scale.
-  async function encodeBlobForRealtimeInputImage(blob, eventId, labelFor) {
+  function normalizeCallCrop(x, y, w, h) {
+    function n(v) {
+      v = Number(v);
+      if (!isFinite(v)) return 0;
+      return Math.max(0, Math.min(1, v));
+    }
+    var cx = n(x), cy = n(y), cw = n(w), ch = n(h);
+    if (cw <= 0 || ch <= 0) return null;
+    if (cx <= 0 && cy <= 0 && cw >= 1 && ch >= 1) return null;
+    return { x: cx, y: cy, w: cw, h: ch };
+  }
+
+  function callCropKey(crop) {
+    if (!crop) return "full";
+    return [crop.x, crop.y, crop.w, crop.h].map(function (v) { return Number(v).toFixed(4); }).join(",");
+  }
+
+  function drawRealtimeCoordinateGrid(ctx, cw, ch, full) {
+    var font = Math.max(9, Math.min(18, Math.round(Math.min(cw, ch) / 42)));
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(0, 220, 255, 0.4)";
+    ctx.font = "bold " + font + "px sans-serif";
+    ctx.textBaseline = "top";
+    function label(text, x, y) {
+      ctx.lineWidth = Math.max(2, Math.round(font / 5));
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.78)";
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+      ctx.fillText(text, x, y);
+    }
+    for (var i = 0; i <= 10; i++) {
+      var v = i / 10;
+      if (v < full.x - 1e-6 || v > full.x + full.w + 1e-6) continue;
+      var px = Math.round((v - full.x) / full.w * (cw - 1)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, ch);
+      ctx.stroke();
+    }
+    for (var i = 0; i <= 10; i++) {
+      var v = i / 10;
+      if (v < full.y - 1e-6 || v > full.y + full.h + 1e-6) continue;
+      var py = Math.round((v - full.y) / full.h * (ch - 1)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, py);
+      ctx.lineTo(cw, py);
+      ctx.stroke();
+    }
+    for (var i = 0; i <= 10; i++) {
+      var v = i / 10;
+      if (v < full.x - 1e-6 || v > full.x + full.w + 1e-6) continue;
+      var px = Math.round((v - full.x) / full.w * (cw - 1));
+      label(v.toFixed(1), Math.min(Math.max(1, cw - font * 2.2), Math.max(1, px + 2)), 2);
+    }
+    for (var i = 0; i <= 10; i++) {
+      var v = i / 10;
+      if (v < full.y - 1e-6 || v > full.y + full.h + 1e-6) continue;
+      var py = Math.round((v - full.y) / full.h * (ch - 1));
+      label(v.toFixed(1), 2, Math.min(Math.max(1, ch - font - 2), Math.max(1, py + 1)));
+    }
+    ctx.restore();
+  }
+
+  async function encodeBlobForRealtimeInputImage(blob, eventId, labelFor, crop) {
     var bmp;
     try {
       bmp = await createImageBitmap(blob);
@@ -14332,29 +14417,42 @@
       var budget = getRealtimeInputImageEventBudgetBytes();
       var scales = [1, 0.75, 0.5, 0.38, 0.28, 0.2];
       var quals = [0.85, 0.72, 0.58, 0.45, 0.32, 0.24];
+      var sx = 0, sy = 0, sw = bmp.width, sh = bmp.height;
+      if (crop) {
+        sx = Math.max(0, Math.min(bmp.width - 1, Math.round(crop.x * bmp.width)));
+        sy = Math.max(0, Math.min(bmp.height - 1, Math.round(crop.y * bmp.height)));
+        sw = Math.max(1, Math.min(bmp.width - sx, Math.round(crop.w * bmp.width)));
+        sh = Math.max(1, Math.min(bmp.height - sy, Math.round(crop.h * bmp.height)));
+      }
+      var actualCrop = (sx === 0 && sy === 0 && sw === bmp.width && sh === bmp.height) ? null : {
+        x: sx / bmp.width, y: sy / bmp.height, w: sw / bmp.width, h: sh / bmp.height,
+      };
       var canvas = document.createElement("canvas");
       var ctx = canvas.getContext("2d");
       if (!ctx) return null;
       for (var si = 0; si < scales.length; si++) {
         var scale = scales[si];
-        var cw = Math.max(1, Math.round(bmp.width * scale));
-        var ch = Math.max(1, Math.round(bmp.height * scale));
+        var cw = Math.max(1, Math.round(sw * scale));
+        var ch = Math.max(1, Math.round(sh * scale));
         canvas.width = cw;
         canvas.height = ch;
-        try { ctx.drawImage(bmp, 0, 0, cw, ch); } catch (e) { continue; }
+        try { ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, cw, ch); } catch (e) { continue; }
+        drawRealtimeCoordinateGrid(ctx, cw, ch, actualCrop || { x: 0, y: 0, w: 1, h: 1 });
         for (var qi = 0; qi < quals.length; qi++) {
           var jpg = await canvasToBlob(canvas, quals[qi]);
           if (!jpg) continue;
           var dataUrl = await blobToDataURL(jpg);
           if (!dataUrl || dataUrl.indexOf("data:image/jpeg;base64,") !== 0) continue;
-          var inputText = labelFor(cw, ch);
+          var inputText = labelFor(cw, ch, actualCrop);
           var json = JSON.stringify(realtimeInputImageEvent(eventId, inputText, dataUrl));
           var bytes = utf8ByteLength(json);
           if (bytes <= budget && bytes <= max) {
             return {
               json: json, bytes: bytes, url: dataUrl,
               width: cw, height: ch,
-              sourceWidth: bmp.width, sourceHeight: bmp.height,
+              sourceWidth: sw, sourceHeight: sh,
+              fullWidth: bmp.width, fullHeight: bmp.height,
+              crop: actualCrop,
             };
           }
         }
@@ -14424,18 +14522,25 @@
   var screenTarget = "";
   var screenInput = false;
 
-  function screenShareNote(width, height, seq, nativeW, nativeH) {
+  function screenShareNote(width, height, seq, nativeW, nativeH, crop) {
     var note = "Live screen share" + (seq ? " frame #" + seq : "") + ". This is the current frame and it replaces the previous one.";
     if (width && height) {
       note += " The picture is " + width + " x " + height + " pixels";
       if (nativeW && nativeH && (nativeW !== width || nativeH !== height)) {
-        note += " (native " + nativeW + " x " + nativeH + ")";
+        note += " (source " + nativeW + " x " + nativeH + ")";
       }
-      note += " and shows the complete shared desktop.";
+      note += ".";
     }
+    if (crop) {
+      note += " This image is a crop of the full shared frame covering full-frame x=" + crop.x.toFixed(3) + " to " + (crop.x + crop.w).toFixed(3) + ", y=" + crop.y.toFixed(3) + " to " + (crop.y + crop.h).toFixed(3) + ".";
+      note += " To convert local crop fractions to full-frame fractions use full_x = " + crop.x.toFixed(3) + " + local_x * " + crop.w.toFixed(3) + " and full_y = " + crop.y.toFixed(3) + " + local_y * " + crop.h.toFixed(3) + ". screen_click and screen_scroll always expect FULL-FRAME fractions, not crop-local fractions.";
+    } else {
+      note += " This is the full shared frame.";
+    }
+    note += " The cyan grid labels on the image show FULL-FRAME fractions, not crop-local fractions.";
     note += " Source: " + (callTransport === "ws" ? "WebSocket transport" : "WebRTC data channel") + ".";
-    note += " Coordinates are fractions of the whole picture, using the TOP-LEFT corner as origin: x=0 is the left edge, x=1 is the right edge, y=0 is the TOP edge, y=1 is the BOTTOM edge; y increases downward. Never use a bottom-left origin and never invert y.";
-    if (screenInput) note += " Keyboard and mouse are shared. screen_click, screen_scroll, screen_key, and screen_type act on this picture.";
+    note += " Coordinates are fractions of the whole shared picture, using the TOP-LEFT corner as origin: x=0 is the left edge, x=1 is the right edge, y=0 is the TOP edge, y=1 is the BOTTOM edge; y increases downward. Never use a bottom-left origin and never invert y.";
+    if (screenInput) note += " Keyboard and mouse are shared. screen_click, screen_scroll, screen_key, and screen_type act on this picture. Use screen_frame crop to zoom into a region when UI details are unclear; this produces a cropped image with full-frame grid labels.";
     return note;
   }
 
@@ -14656,13 +14761,14 @@
     }, delay);
   }
 
-  async function sendCallPicture() {
+  async function sendCallPicture(force) {
     if (!callLive || !callDC || callDC.readyState !== "open" || !callConfigured) return false;
     if (callPictureInFlight) return false;
     if (!screenLatest || !screenLatest.length) return false;
     var raw = screenLatest;
     var digest = frameDigest(raw);
-    if (digest === callLastFrameDigest) {
+    var shotKey = digest + "|" + callCropKey(callPictureCrop);
+    if (!force && shotKey === callLastFrameDigest) {
       callPicturePending = false;
       callPictureAt = Date.now();
       return true;
@@ -14678,7 +14784,8 @@
       var shot = await encodeBlobForRealtimeInputImage(
         new Blob([raw], { type: "image/jpeg" }),
         eventId,
-        function (w, h) { return screenShareNote(w, h, seq, nativeW, nativeH); }
+        function (w, h, actualCrop) { return screenShareNote(w, h, seq, nativeW, nativeH, actualCrop); },
+        callPictureCrop
       );
       if (!shot) {
         console.warn("[realtime] screen frame dropped: no JPEG variant fits", {
@@ -14694,7 +14801,7 @@
       var ok = await sendRealtimeDataChannelJson(shot.json);
       if (!ok) { callPicturePending = false; return false; }
       screenCallItem = eventId;
-      callLastFrameDigest = digest;
+      callLastFrameDigest = frameDigest(raw) + "|" + callCropKey(shot.crop);
       callPicturePending = false;
       callPictureAt = Date.now();
       try {
@@ -14706,7 +14813,9 @@
       console.log("[realtime] screen frame sent", {
         seq: seq,
         sent: [shot.width, shot.height],
-        native: [shot.sourceWidth, shot.sourceHeight],
+        source: [shot.sourceWidth, shot.sourceHeight],
+        full: [shot.fullWidth, shot.fullHeight],
+        crop: shot.crop ? [shot.crop.x, shot.crop.y, shot.crop.w, shot.crop.h] : null,
         bytes: shot.bytes,
         kb: Number((shot.bytes / 1024).toFixed(1)),
         max: getRealtimeEventMaxBytes(),
