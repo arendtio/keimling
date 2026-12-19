@@ -35,6 +35,8 @@ type Config struct {
 	ScreenAutoFrame bool
 	// ScreenKeepFrames persists screen frames as chat uploads. Off keeps them ephemeral.
 	ScreenKeepFrames bool
+	// RealtimeDebug shows live call diagnostics in the Now tab. Off by default.
+	RealtimeDebug bool
 	// SafetyPauseSeconds is a visible cancelable pause before risky actions. Zero is off.
 	SafetyPauseSeconds int
 	// SpeechModel is the speech-synthesis purpose. Playback is not built yet.
@@ -158,6 +160,7 @@ type fileConfig struct {
 	PictureQuality        int                        `json:"picture_quality,omitempty"`
 	ScreenAutoFrame       *bool                      `json:"screen_auto_frame,omitempty"`
 	ScreenKeepFrames      bool                       `json:"screen_keep_frames,omitempty"`
+	RealtimeDebug         bool                       `json:"realtime_debug,omitempty"`
 	SafetyPauseSeconds    *int                       `json:"safety_pause_seconds,omitempty"`
 	SpeechModel           string                     `json:"speech_model,omitempty"`
 	SpeechProviderID      string                     `json:"speech_provider_id,omitempty"`
@@ -676,6 +679,7 @@ func main() {
 	setPictureQuality(fc.PictureQuality)
 	a.Cfg.ScreenAutoFrame = fc.ScreenAutoFrame == nil || *fc.ScreenAutoFrame
 	a.Cfg.ScreenKeepFrames = fc.ScreenKeepFrames
+	a.Cfg.RealtimeDebug = fc.RealtimeDebug
 	a.Cfg.SafetyPauseSeconds = 2
 	if fc.SafetyPauseSeconds != nil {
 		a.Cfg.SafetyPauseSeconds = *fc.SafetyPauseSeconds

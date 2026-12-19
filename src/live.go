@@ -308,11 +308,8 @@ func (s *appServer) handleLiveDelegate(w http.ResponseWriter, r *http.Request) {
 
 	// The backend agent's journal already carries earlier turns. Keeping the
 	// spoken context out of the user message avoids huge duplicated user
-	// bubbles in the chat transcript while normal agent streaming stays in
-	// order.
-	if threadID := strings.TrimSpace(agent.Cfg.ThreadID); threadID != "" {
-		s.hub.Broadcast("message", map[string]any{"role": "user", "text": text, "thread_id": threadID})
-	}
+	// bubbles in the chat transcript; live user captions are already part of
+	// the normal transcript.
 	message := text
 
 	s.mu.Lock()

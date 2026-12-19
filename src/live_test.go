@@ -388,6 +388,43 @@ func TestLiveDelegateValidations(t *testing.T) {
 	srv.endRealtimeCall()
 }
 
+func TestRealtimeDebugSettingPersists(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfgPath, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{Cfg: Config{ConfigPath: cfgPath, WorkspaceID: "ws", ThreadID: "th"}}
+	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
+	on := true
+	if err := srv.applySettings(agentSettings{RealtimeDebug: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.settingsSnapshot()["realtime_debug"]; got != true {
+		t.Fatalf("snapshot realtime_debug %#v", got)
+	}
+	fc, err := readConfiguration(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fc.RealtimeDebug {
+		t.Fatal("realtime_debug not saved")
+	}
+	off := false
+	if err := srv.applySettings(agentSettings{RealtimeDebug: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.settingsSnapshot()["realtime_debug"]; got != false {
+		t.Fatalf("snapshot realtime_debug off %#v", got)
+	}
+	fc, err = readConfiguration(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fc.RealtimeDebug {
+		t.Fatal("realtime_debug stayed on")
+	}
+}
+
 func TestLiveDelegateRunsRegularAgent(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -452,8 +489,6 @@ func TestLiveDelegateRunsRegularAgent(t *testing.T) {
 	srv.realtimeOn = true
 	srv.mu.Unlock()
 	defer srv.endRealtimeCall()
-	ch := srv.hub.Subscribe(map[string]struct{}{"livechat": {}}, 256)
-	defer srv.hub.Unsubscribe(ch)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/live/delegate", strings.NewReader(`{"delegation_id":"d1","text":"what is on my screen?","context":"should not appear in the chat"}`))
 	req.Header.Set("Authorization", "Bearer tok")
@@ -477,28 +512,6 @@ func TestLiveDelegateRunsRegularAgent(t *testing.T) {
 	}
 	if got := liveAssistantAfter(a, 0); got != "Backend checked the screen." {
 		t.Fatalf("journal assistant text %q", got)
-	}
-
-	var sawUserEvent, sawAssistantEvent bool
-	userBeforeAssistant := false
-	for len(ch) > 0 {
-		ev := <-ch
-		if ev.Type != "message" {
-			continue
-		}
-		payload, _ := ev.Data.(map[string]any)
-		role, _ := payload["role"].(string)
-		text, _ := payload["text"].(string)
-		if role == "user" && text == "what is on my screen?" {
-			sawUserEvent = true
-		}
-		if role == "assistant" && text == "Backend checked the screen." {
-			sawAssistantEvent = true
-			userBeforeAssistant = sawUserEvent
-		}
-	}
-	if !sawUserEvent || !sawAssistantEvent || !userBeforeAssistant {
-		t.Fatalf("SSE order user=%v assistant=%v userBefore=%v", sawUserEvent, sawAssistantEvent, userBeforeAssistant)
 	}
 
 	sawPlainUser := false

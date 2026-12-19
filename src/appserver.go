@@ -2402,6 +2402,7 @@ type agentSettings struct {
 	PictureQuality             *int            `json:"picture_quality,omitempty"`
 	ScreenAutoFrame            *bool           `json:"screen_auto_frame,omitempty"`
 	ScreenKeepFrames           *bool           `json:"screen_keep_frames,omitempty"`
+	RealtimeDebug              *bool           `json:"realtime_debug,omitempty"`
 	SafetyPauseSeconds         *int            `json:"safety_pause_seconds,omitempty"`
 	SpeechModel                *string         `json:"speech_model,omitempty"`
 	SpeechProviderID           *string         `json:"speech_provider_id,omitempty"`
@@ -2483,6 +2484,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"picture_quality":               jpegQuality(),
 		"screen_auto_frame":             s.agent.Cfg.ScreenAutoFrame,
 		"screen_keep_frames":            s.agent.Cfg.ScreenKeepFrames,
+		"realtime_debug":                s.agent.Cfg.RealtimeDebug,
 		"safety_pause_seconds":          s.agent.Cfg.SafetyPauseSeconds,
 		"speech_model":                  s.agent.Cfg.SpeechModel,
 		"speech_provider_id":            s.agent.Cfg.SpeechProviderID,
@@ -2720,6 +2722,9 @@ func (s *appServer) applySettings(body agentSettings) error {
 	}
 	if body.ScreenKeepFrames != nil {
 		cfg.ScreenKeepFrames = *body.ScreenKeepFrames
+	}
+	if body.RealtimeDebug != nil {
+		cfg.RealtimeDebug = *body.RealtimeDebug
 	}
 	if body.SafetyPauseSeconds != nil {
 		v := *body.SafetyPauseSeconds
@@ -3273,6 +3278,7 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		autoFrame := cfg.ScreenAutoFrame
 		fc.ScreenAutoFrame = &autoFrame
 		fc.ScreenKeepFrames = cfg.ScreenKeepFrames
+		fc.RealtimeDebug = cfg.RealtimeDebug
 		safetyPause := cfg.SafetyPauseSeconds
 		fc.SafetyPauseSeconds = &safetyPause
 		fc.SpeechModel = cfg.SpeechModel

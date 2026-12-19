@@ -234,6 +234,7 @@
   var setToolAsk = document.getElementById("set-tool-ask");
   var setArtifactProxy = document.getElementById("set-artifact-proxy");
   var setTraceEnabled = document.getElementById("set-trace-enabled");
+  var setRealtimeDebug = document.getElementById("set-realtime-debug");
   var setTraceDir = document.getElementById("set-trace-dir");
   var setTraceMatch = document.getElementById("set-trace-match");
   var setSkillsSh = document.getElementById("set-skills-sh");
@@ -474,9 +475,6 @@
   var applyingFollow = false;
   try { followThinking = localStorage.getItem("keimling.follow_thinking") === "1"; } catch (e) {}
   var voiceStatus = document.getElementById("voice-status");
-  var liveCaption = document.getElementById("live-caption");
-  var liveCaptionUser = document.getElementById("live-caption-user");
-  var liveCaptionAssistant = document.getElementById("live-caption-assistant");
 
   var es = null;
   var backendStartedAt = "";
@@ -2553,6 +2551,8 @@
     renderToolAsk(j.tool_ask);
     if (setArtifactProxy) setArtifactProxy.checked = !!j.artifact_proxy;
     if (setTraceEnabled) setTraceEnabled.checked = !!j.trace_enabled;
+    if (setRealtimeDebug) setRealtimeDebug.checked = !!j.realtime_debug;
+    applyRealtimeDebugSetting(!!j.realtime_debug);
     if (setTraceDir) setTraceDir.value = j.trace_dir || "";
     if (setTraceMatch) setTraceMatch.value = j.trace_match || "";
     if (setSkillsSh) setSkillsSh.checked = j.skills_sh !== false;
@@ -2721,6 +2721,7 @@
       picture_quality: pictureQuality,
       screen_auto_frame: !!(setScreenAuto && setScreenAuto.checked),
       screen_keep_frames: !!(setScreenKeep && setScreenKeep.checked),
+      realtime_debug: !!(setRealtimeDebug && setRealtimeDebug.checked),
       safety_pause_seconds: setSafetyPause ? parseInt(setSafetyPause.value, 10) || 0 : 2,
       mcp_parallel: setMCPParallel ? parseInt(setMCPParallel.value, 10) : 10,
       idle_sound: !!(setIdleSound && setIdleSound.checked),
@@ -3174,33 +3175,57 @@
     composerMoreMenu.style.bottom = "";
     composerMoreMenu.style.zIndex = "";
     composerMoreMenu.style.maxHeight = "";
+    composerMoreMenu.style.maxWidth = "";
     composerMoreMenu.style.overflowY = "";
+  }
+  function placeComposerMore() {
+    if (!composerMoreMenu || !composerMoreBtn || composerMoreMenu.hidden) return;
+    var margin = 8;
+    var gap = 6;
+    var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 768;
+    composerMoreMenu.style.maxWidth = Math.max(160, vw - margin * 2) + "px";
+    composerMoreMenu.style.maxHeight = "none";
+    composerMoreMenu.style.overflowY = "visible";
+    var r = composerMoreBtn.getBoundingClientRect();
+    var menuW = Math.min(composerMoreMenu.offsetWidth || 220, vw - margin * 2);
+    var naturalH = composerMoreMenu.offsetHeight || 0;
+    var above = Math.max(0, r.top - gap - margin);
+    var below = Math.max(0, vh - r.bottom - gap - margin);
+    var placeAbove = above >= naturalH || above >= below;
+    var top, maxH;
+    if (placeAbove) {
+      maxH = Math.max(48, above);
+      top = Math.max(margin, r.top - gap - Math.min(naturalH || maxH, maxH));
+    } else {
+      top = r.bottom + gap;
+      maxH = Math.max(48, below);
+    }
+    composerMoreMenu.style.left = Math.max(margin, Math.min(r.left, vw - menuW - margin)) + "px";
+    composerMoreMenu.style.top = Math.max(margin, Math.min(top, vh - margin - 48)) + "px";
+    composerMoreMenu.style.bottom = "auto";
+    composerMoreMenu.style.maxHeight = maxH + "px";
+    composerMoreMenu.style.overflowY = "auto";
   }
   function setComposerMore(open) {
     if (!composerMoreMenu || !composerMoreBtn) return;
     var home = moreMenuHome();
     composerMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
-    if (!(open && composerMobile)) {
+    if (!open) {
       if (home && composerMoreMenu.parentElement !== home) home.appendChild(composerMoreMenu);
       clearMoreMenuStyle();
-      composerMoreMenu.hidden = !open;
+      composerMoreMenu.hidden = true;
       return;
     }
+    // Portaled menus escape the composer's backdrop-filter stacking context and
+    // sit above the header; fixed coordinates keep the whole menu in view.
     document.body.appendChild(composerMoreMenu);
     composerMoreMenu.classList.add("is-portaled");
     composerMoreMenu.hidden = false;
     composerMoreMenu.style.position = "fixed";
     composerMoreMenu.style.right = "auto";
-    composerMoreMenu.style.zIndex = "70";
-    composerMoreMenu.style.maxHeight = "";
-    composerMoreMenu.style.overflowY = "auto";
-    var r = composerMoreBtn.getBoundingClientRect();
-    var menuW = composerMoreMenu.offsetWidth || 220;
-    var space = Math.max(96, r.top - 12);
-    composerMoreMenu.style.maxHeight = space + "px";
-    composerMoreMenu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - menuW - 8)) + "px";
-    composerMoreMenu.style.top = "auto";
-    composerMoreMenu.style.bottom = (window.innerHeight - r.top + 6) + "px";
+    composerMoreMenu.style.zIndex = "100";
+    placeComposerMore();
   }
 
   function composerPageList() {
@@ -3781,25 +3806,6 @@
     }
     voiceStatus.hidden = false;
     voiceStatus.textContent = text;
-  }
-
-  // GPT-Live speech captions live in a small dedicated area above the voice
-  // status, never in the chat transcript: the backend agent streams its own
-  // ordered transcript there.
-  function updateLiveCaption(role, text) {
-    if (!liveCaption) return;
-    var el = role === "user" ? liveCaptionUser : liveCaptionAssistant;
-    if (!el) return;
-    var body = String(text || "");
-    el.textContent = body.trim() ? (role === "user" ? "You: " : "Keimling: ") + body : "";
-    var has = (liveCaptionUser && liveCaptionUser.textContent) || (liveCaptionAssistant && liveCaptionAssistant.textContent);
-    liveCaption.hidden = !has;
-  }
-
-  function clearLiveCaption() {
-    if (liveCaptionUser) liveCaptionUser.textContent = "";
-    if (liveCaptionAssistant) liveCaptionAssistant.textContent = "";
-    if (liveCaption) liveCaption.hidden = true;
   }
 
   function esc(s) {
@@ -7762,6 +7768,13 @@
         stream.text = (stream.text || "") + text;
         patchStreamingBubble(stream);
       } else {
+        var tail = messages[messages.length - 1];
+        if (tail && tail.live && tail.streaming) {
+          tail.liveDone = true;
+          delete tail.streaming;
+          if (tail.role === "assistant") assistantLive = "";
+          else if (tail.role === "user") userLive = "";
+        }
         messages.push({ role: "assistant", text: text, streaming: true });
         paintTranscript();
       }
@@ -7832,10 +7845,20 @@
     if (payload && payload.thread_id && payload.thread_id !== currentThreadID) return;
     finishLiveThinking();
     if (payload.phase === "start") {
-      // Finalize the open backend stream so the tool sits in the monologue
-      // correctly. Keep the old Realtime fallback for a live caption bubble.
-      var open = openBackendStream() || messages[messages.length - 1];
-      if (open && open.streaming) delete open.streaming;
+      // Finalize the open backend stream, or the active live caption line, so
+      // the tool card sits in the message flow cleanly.
+      var open = openBackendStream();
+      if (open) {
+        delete open.streaming;
+      } else {
+        var last = messages[messages.length - 1];
+        if (last && last.streaming) {
+          last.liveDone = true;
+          delete last.streaming;
+          if (last.role === "assistant") assistantLive = "";
+          else if (last.role === "user") userLive = "";
+        }
+      }
       messages.push({
         role: "tool_group",
         name: payload.name || "tool",
@@ -12250,6 +12273,9 @@
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") setComposerMore(false);
   });
+  window.addEventListener("resize", function () {
+    if (composerMoreMenu && !composerMoreMenu.hidden) placeComposerMore();
+  });
   document.addEventListener("copy", function (e) {
     if (!thread || !e.clipboardData) return;
     var sel = window.getSelection();
@@ -12480,6 +12506,14 @@
   }
   if (setTraceEnabled) setTraceEnabled.addEventListener("change", function () {
     putTrace({ trace_enabled: setTraceEnabled.checked });
+  });
+  if (setRealtimeDebug) setRealtimeDebug.addEventListener("change", function () {
+    applyRealtimeDebugSetting(setRealtimeDebug.checked);
+    fetch(apiURL("/api/settings"), {
+      method: "PUT",
+      headers: headers(),
+      body: JSON.stringify({ realtime_debug: setRealtimeDebug.checked }),
+    }).catch(function () {});
   });
   if (setTraceDir) setTraceDir.addEventListener("change", function () {
     putTrace({ trace_dir: setTraceDir.value.trim() });
@@ -13557,6 +13591,14 @@
   var callUserItem = "";
 
   var rtDebugDetails = document.getElementById("side-realtime-debug");
+  var realtimeDebugEnabled = false;
+  function applyRealtimeDebugSetting(on) {
+    realtimeDebugEnabled = !!on;
+    if (setRealtimeDebug) setRealtimeDebug.checked = realtimeDebugEnabled;
+    if (!rtDebugDetails) return;
+    rtDebugDetails.hidden = !realtimeDebugEnabled;
+    if (!realtimeDebugEnabled) rtDebugDetails.open = false;
+  }
   var rtDebugStatus = document.getElementById("rt-debug-status");
   var rtDebugNote = document.getElementById("rt-debug-note");
   var rtDebugLogEl = document.getElementById("rt-debug-log");
@@ -13732,7 +13774,7 @@
       setVoiceStatus("This window cannot open a call. WebSocket is unavailable.");
       return;
     }
-    if (rtDebugDetails) rtDebugDetails.open = true;
+    if (rtDebugDetails && !rtDebugDetails.hidden) rtDebugDetails.open = true;
     rtLog("call start requested socketMode=" + socketMode);
     loadCalibrationState();
     if (socketMode) primeCallSpeaker();
@@ -13757,7 +13799,6 @@
     callSessionReady = false;
     liveUserText = "";
     liveDelegationSeen = {};
-    clearLiveCaption();
     callGen += 1;
     var gen = callGen;
     setState(agentState);
@@ -14076,7 +14117,6 @@
       callConfigured = true;
       liveUserText = "";
       liveDelegationSeen = {};
-      clearLiveCaption();
       var liveQueued = callQueue;
       callQueue = [];
       liveQueued.forEach(function (text) { sendCallText(text); });
@@ -14184,7 +14224,6 @@
         if (assistantLive) {
           finishLiveLine("assistant");
           assistantLive = "";
-          updateLiveCaption("assistant", "");
         }
         liveUserText += inPiece;
         if (liveUserText.length > 4000) liveUserText = liveUserText.slice(-4000);
@@ -14424,7 +14463,6 @@
     finishLiveLine("assistant");
     userLive = "";
     assistantLive = "";
-    clearLiveCaption();
     if (!text) {
       sendLiveCommentary(id, "I did not catch the request. Please say it again.");
       return;
@@ -14450,23 +14488,27 @@
   function showCallLine(role, text, done) {
     text = String(text || "");
     if (!text.trim()) return;
-    if (callIsLive()) {
-      updateLiveCaption(role, text);
-      return;
-    }
+    var line = null;
     for (var i = messages.length - 1; i >= 0; i--) {
       var m = messages[i];
       if (m.live && m.role === role && !m.liveDone) {
-        m.text = text;
-        m.streaming = !done;
-        m.liveDone = !!done;
-        renderThread();
-        if (role === "user") scrollTranscriptToEnd();
-        else followTranscript();
-        return;
+        line = m;
+        // The active stream belongs at the bottom of the normal transcript,
+        // even when tool cards arrived while it was being spoken.
+        if (i !== messages.length - 1) {
+          messages.splice(i, 1);
+          messages.push(line);
+        }
+        break;
       }
     }
-    messages.push({ role: role, text: text, live: true, streaming: !done, liveDone: !!done });
+    if (line) {
+      line.text = text;
+      line.streaming = !done;
+      line.liveDone = !!done;
+    } else {
+      messages.push({ role: role, text: text, live: true, streaming: !done, liveDone: !!done });
+    }
     renderThread();
     if (role === "user") scrollTranscriptToEnd();
     else followTranscript();
@@ -14689,7 +14731,6 @@
     callLimitTimer = 0;
     callTransport = "";
     screenCallItem = "";
-    clearLiveCaption();
     stopCallAudio();
     if (callDC) { try { callDC.close(); } catch (e) {} }
     if (callPC) { try { callPC.close(); } catch (e) {} }

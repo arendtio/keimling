@@ -372,6 +372,8 @@
           <input id="set-trace-match" type="text" placeholder="empty records every request">
         </label>
         <p class="hint">A Go (RE2) regular expression tested against what the model produced: the answer text, the reasoning text, and each tool call as its name plus its raw JSON arguments, joined by newlines. Unanchored substring match; case-sensitive unless it says <code>(?i)</code>; <code>.</code> does not cross a newline unless it says <code>(?s)</code>. With a match, only a request whose own answer matches is recorded.</p>
+        <label class="check"><input id="set-realtime-debug" type="checkbox"> Show realtime debug in Now</label>
+        <p class="hint">When on, the Now tab shows live-call diagnostics, calibration controls and the event log. Off by default.</p>
         <label class="check"><input id="set-skills-sh" type="checkbox" checked> Skills from skills.sh</label>
         <p class="hint">When on, the agent may search the public skills.sh directory and install a skill you previewed. Off hides those tools entirely.</p>
         <label class="check"><input id="set-output-filter" type="checkbox"> Filter long exec output</label>
@@ -1262,10 +1264,6 @@
               </div>
             </div>
             <p id="voice-status" class="hint" hidden></p>
-            <div id="live-caption" class="live-caption" hidden aria-live="polite">
-              <p id="live-caption-user" class="hint"></p>
-              <p id="live-caption-assistant" class="hint"></p>
-            </div>
           </form>
         </div>
       </main>
@@ -1351,7 +1349,7 @@
               <button id="camera-dismiss" type="button" class="ghost">Stop</button>
             </div>
           </section>
-          <details id="side-realtime-debug" class="side-block rt-debug">
+          <details id="side-realtime-debug" class="side-block rt-debug" hidden>
             <summary>Realtime debug</summary>
             <p id="rt-debug-status" class="hint"></p>
             <p class="hint">Calibration URL: <code id="rt-calib-url"></code></p>

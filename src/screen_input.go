@@ -80,7 +80,7 @@ func screenShareCaptionFor(w, h int) string {
 	}
 	text += " x and y are fractions of the whole picture, using the TOP-LEFT corner as origin: x=0 is the left edge, x=1 the right edge, y=0 is the top edge, y=1 is the bottom edge (y increases downward). Never invert y and never convert them to pixels of another screenshot."
 	if screenInputShared() {
-		text += " Keyboard and mouse are shared. screen_click, screen_scroll, screen_key, and screen_type act on this picture; call screen_frame after an action to verify the result. If a screen action fails or has no visible effect, report the problem to the user instead of taking screenshots or injecting input from the shell, xdotool, ydotool, wtype, or D-Bus."
+		text += " Keyboard and mouse are shared. screen_actions runs a sequence of click, type, key, and scroll steps in one call (for example click a field, type text, then press enter); screen_click, screen_scroll, screen_key, and screen_type also act on this picture; call screen_frame after actions to verify the result. If a screen action fails or has no visible effect, report the problem to the user instead of taking screenshots or injecting input from the shell, xdotool, ydotool, wtype, or D-Bus."
 	}
 	return text
 }
@@ -119,16 +119,46 @@ func screenToolDefs() []map[string]any {
 		toolDef("screen_type", "Type text into the shared picture, as if the keys were pressed. Use screen_key for Enter and the arrow keys.", map[string]any{
 			"text": str("Characters to type"),
 		}, "text"),
+		toolDef("screen_actions", "Run several keyboard and mouse actions in order in one call: click, type text, press a key, or scroll. Use this to click a field, type text, and press enter (for example to send a chat message) without a separate model round between each step. Coordinates are fractions of the whole shared picture with the TOP-LEFT corner as origin. Keyboard and mouse must be shared. Call screen_frame afterwards to verify the result.", map[string]any{
+			"actions": map[string]any{
+				"type":        "array",
+				"description": `Ordered actions. Each item sets type ("click", "type", "key", or "scroll") and all fields; strict schemas require every field, so put "" or 0 in fields the action does not use. click uses x, y, and button (left, right, or middle); type uses text; key uses key (enter, escape, tab, backspace, delete, left, right, up, down, home, end, pageup, pagedown, or space); scroll uses x, y, and dy. Example: {"type":"click","x":0.5,"y":0.5,"button":"left","text":"","key":"","dy":0}, {"type":"type","x":0,"y":0,"button":"","text":"hello","key":"","dy":0}, {"type":"key","x":0,"y":0,"button":"","text":"","key":"enter","dy":0}.`,
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"type":   map[string]any{"type": "string", "description": "click, type, key, or scroll", "enum": []any{"click", "type", "key", "scroll"}},
+						"x":      num("click/scroll: " + frac + " Ignored for type/key (use 0)."),
+						"y":      num("click/scroll: " + frac + " Ignored for type/key (use 0)."),
+						"button": str("click: left, right, or middle (default left). Ignored for type/key/scroll (use \"\")."),
+						"text":   str("type: characters to type. Ignored for click/key/scroll (use \"\")."),
+						"key":    str("key: enter, escape, tab, backspace, delete, left, right, up, down, home, end, pageup, pagedown, or space. Ignored for click/type/scroll (use \"\")."),
+						"dy":     map[string]any{"type": "integer", "description": "scroll: wheel steps; positive moves the page down. Ignored for click/type/key (use 0)."},
+					},
+					"required":             []string{"type", "x", "y", "button", "text", "key", "dy"},
+					"additionalProperties": false,
+				},
+			},
+		}, "actions"),
 	}
 }
 
 func screenTool(name string) bool {
 	switch name {
-	case "screen_frame", "screen_annotate", "screen_click", "screen_scroll", "screen_key", "screen_type":
+	case "screen_frame", "screen_annotate", "screen_click", "screen_scroll", "screen_key", "screen_type", "screen_actions":
 		return true
 	default:
 		return false
 	}
+}
+
+type screenActionStep struct {
+	Type   string  `json:"type"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Button string  `json:"button"`
+	Text   string  `json:"text"`
+	Key    string  `json:"key"`
+	Dy     int     `json:"dy"`
 }
 
 const screenVerifyHint = "Call screen_frame to verify the result. If the action had no effect, report the problem to the user instead of taking screenshots or injecting input from the shell, xdotool, ydotool, wtype, or D-Bus."
@@ -166,7 +196,7 @@ func screenOpProceed() error {
 
 func screenActionTool(name string) bool {
 	switch name {
-	case "screen_click", "screen_scroll", "screen_key", "screen_type":
+	case "screen_click", "screen_scroll", "screen_key", "screen_type", "screen_actions":
 		return true
 	default:
 		return false
@@ -337,6 +367,100 @@ func runScreenTool(ctx context.Context, name, args string) string {
 			return "screen type: " + err.Error()
 		}
 		return "Typed. " + screenVerifyHint
+	case "screen_actions":
+		var a struct {
+			Actions []screenActionStep `json:"actions"`
+		}
+		if err := decodeArgs(args, &a); err != nil {
+			return err.Error()
+		}
+		if len(a.Actions) == 0 {
+			return "actions required"
+		}
+		if len(a.Actions) > 20 {
+			return "too many actions (max 20)"
+		}
+		normalized := make([]screenActionStep, len(a.Actions))
+		labels := make([]string, 0, len(a.Actions))
+		totalText := 0
+		for i, step := range a.Actions {
+			step.Type = strings.ToLower(strings.TrimSpace(step.Type))
+			switch step.Type {
+			case "click":
+				button := strings.ToLower(strings.TrimSpace(step.Button))
+				if button == "" {
+					button = "left"
+				}
+				if button != "left" && button != "right" && button != "middle" {
+					return fmt.Sprintf("action %d: button must be left, right, or middle", i+1)
+				}
+				if ctrl.click == nil {
+					return "Keyboard and mouse are not shared."
+				}
+				step.Button = button
+			case "scroll":
+				if step.Dy > 10 {
+					step.Dy = 10
+				}
+				if step.Dy < -10 {
+					step.Dy = -10
+				}
+				if ctrl.scroll == nil {
+					return "Keyboard and mouse are not shared."
+				}
+			case "key":
+				key := canonicalScreenKey(step.Key)
+				if key == "" {
+					return fmt.Sprintf("action %d: unknown key", i+1)
+				}
+				if ctrl.key == nil {
+					return "Keyboard and mouse are not shared."
+				}
+				step.Key = key
+			case "type":
+				if strings.TrimSpace(step.Text) == "" {
+					return fmt.Sprintf("action %d: empty text", i+1)
+				}
+				n := len([]rune(step.Text))
+				if n > 2000 {
+					return fmt.Sprintf("action %d: text is too long", i+1)
+				}
+				totalText += n
+				if totalText > 4000 {
+					return "text is too long"
+				}
+				if ctrl.text == nil {
+					return "Keyboard and mouse are not shared."
+				}
+			default:
+				return fmt.Sprintf("action %d: unknown type %q", i+1, step.Type)
+			}
+			normalized[i] = step
+			labels = append(labels, step.Type)
+		}
+		for i, step := range normalized {
+			if err := screenOpProceed(); err != nil {
+				return "Screen action cancelled."
+			}
+			var err error
+			switch step.Type {
+			case "click":
+				err = ctrl.click(clampFrac(step.X), clampFrac(step.Y), step.Button)
+			case "scroll":
+				err = ctrl.scroll(clampFrac(step.X), clampFrac(step.Y), step.Dy)
+			case "key":
+				err = ctrl.key(step.Key)
+			case "type":
+				err = ctrl.text(step.Text)
+			}
+			if err != nil {
+				if errors.Is(err, context.Canceled) || screenOpAborted() {
+					return "Screen action cancelled."
+				}
+				return fmt.Sprintf("screen actions step %d (%s): %v", i+1, step.Type, err)
+			}
+		}
+		return fmt.Sprintf("Ran %d screen actions (%s). %s", len(normalized), strings.Join(labels, ", "), screenVerifyHint)
 	default:
 		return "unknown tool"
 	}
@@ -534,6 +658,38 @@ func linuxKeysym(name string) (int32, bool) {
 // the shared picture. Only successful screen tools call this.
 func (a *Agent) emitScreenOverlay(item Item) {
 	if a == nil || a.Emit == nil {
+		return
+	}
+	if item.Name == "screen_actions" {
+		var body struct {
+			Actions []screenActionStep `json:"actions"`
+		}
+		if json.Unmarshal([]byte(item.Arguments), &body) == nil {
+			for _, step := range body.Actions {
+				var payload map[string]any
+				switch strings.ToLower(strings.TrimSpace(step.Type)) {
+				case "click":
+					b := strings.ToLower(strings.TrimSpace(step.Button))
+					if b == "" {
+						b = "left"
+					}
+					payload = map[string]any{"kind": "screen_click", "tool": "screen_click", "x": clampFrac(step.X), "y": clampFrac(step.Y), "button": b}
+				case "scroll":
+					payload = map[string]any{"kind": "screen_scroll", "tool": "screen_scroll", "x": clampFrac(step.X), "y": clampFrac(step.Y), "dy": step.Dy}
+				case "key":
+					payload = map[string]any{"kind": "screen_key", "tool": "screen_key", "key": step.Key}
+				case "type":
+					text := step.Text
+					if r := []rune(text); len(r) > 80 {
+						text = string(r[:80]) + "…"
+					}
+					payload = map[string]any{"kind": "screen_type", "tool": "screen_type", "text": text}
+				}
+				if payload != nil {
+					a.emitJSON("screen_overlay", payload)
+				}
+			}
+		}
 		return
 	}
 	var args map[string]any

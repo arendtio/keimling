@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -271,5 +272,53 @@ func TestEmitScreenOverlay(t *testing.T) {
 	a.emitScreenOverlay(Item{Name: "screen_annotate", Arguments: `{"x":0,"y":0,"w":0,"h":0,"label":""}`})
 	if !strings.Contains(gotText, `"clear":true`) {
 		t.Fatalf("clear overlay %s", gotText)
+	}
+	a.emitScreenOverlay(Item{Name: "screen_actions", Arguments: `{"actions":[{"type":"click","x":0.2,"y":0.3},{"type":"type","text":"hello"},{"type":"key","key":"enter"}]}`})
+	if !strings.Contains(gotText, `"tool":"screen_key"`) || !strings.Contains(gotText, `"key":"enter"`) {
+		t.Fatalf("actions overlay %s", gotText)
+	}
+}
+
+func TestScreenActionsRunsSequenceInOrder(t *testing.T) {
+	detachScreenControl(currentScreenControl())
+	var got []string
+	ctrl := &screenControl{
+		click: func(x, y float64, button string) error {
+			got = append(got, fmt.Sprintf("click:%.2f,%.2f,%s", x, y, button))
+			return nil
+		},
+		scroll: func(x, y float64, dy int) error {
+			got = append(got, fmt.Sprintf("scroll:%.2f,%.2f,%d", x, y, dy))
+			return nil
+		},
+		key: func(name string) error {
+			got = append(got, "key:"+name)
+			return nil
+		},
+		text: func(s string) error {
+			got = append(got, "type:"+s)
+			return nil
+		},
+	}
+	attachScreenControl(ctrl)
+	defer detachScreenControl(ctrl)
+	out := runScreenTool(context.Background(), "screen_actions", `{"actions":[{"type":"click","x":0.2,"y":0.3},{"type":"type","text":"hello"},{"type":"key","key":"Return"},{"type":"scroll","x":0.5,"y":0.5,"dy":3}]}`)
+	if !strings.HasPrefix(out, "Ran 4 screen actions (click, type, key, scroll).") || !strings.Contains(out, "screen_frame") {
+		t.Fatalf("actions result: %s", out)
+	}
+	want := []string{"click:0.20,0.30,left", "type:hello", "key:enter", "scroll:0.50,0.50,3"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("order %v want %v", got, want)
+	}
+	got = nil
+	out = runScreenTool(context.Background(), "screen_actions", `{"actions":[{"type":"click","x":0.5,"y":0.5},{"type":"key","key":"nope"}]}`)
+	if !strings.Contains(out, "unknown key") || len(got) != 0 {
+		t.Fatalf("validation ran steps: %s %v", out, got)
+	}
+	if !screenTool("screen_actions") || !screenActionTool("screen_actions") {
+		t.Fatal("screen_actions missing from screen tools")
+	}
+	if g := gateToolCall(false, "ask", "screen_actions", `{"actions":[{"type":"key","key":"enter"}]}`, false); !g.Allow || g.Ask {
+		t.Fatalf("gate %+v", g)
 	}
 }
