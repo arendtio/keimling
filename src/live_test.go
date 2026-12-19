@@ -440,6 +440,7 @@ func TestLiveDelegateRunsRegularAgent(t *testing.T) {
 	a := &Agent{
 		Cfg: Config{
 			ConfigPath: cfgPath, Mode: "ask", SessionPath: filepath.Join(dir, "call.jsonl"), MaxSteps: 5,
+			ThreadID:           "livechat",
 			RealtimeProviderID: "oa", RealtimeModel: "gpt-live-1.2", RealtimeVoice: "marin",
 			HasModelProvider: true,
 		},
@@ -451,8 +452,10 @@ func TestLiveDelegateRunsRegularAgent(t *testing.T) {
 	srv.realtimeOn = true
 	srv.mu.Unlock()
 	defer srv.endRealtimeCall()
+	ch := srv.hub.Subscribe(map[string]struct{}{"livechat": {}}, 256)
+	defer srv.hub.Unsubscribe(ch)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/live/delegate", strings.NewReader(`{"delegation_id":"d1","text":"what is on my screen?"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/live/delegate", strings.NewReader(`{"delegation_id":"d1","text":"what is on my screen?","context":"should not appear in the chat"}`))
 	req.Header.Set("Authorization", "Bearer tok")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -474,5 +477,48 @@ func TestLiveDelegateRunsRegularAgent(t *testing.T) {
 	}
 	if got := liveAssistantAfter(a, 0); got != "Backend checked the screen." {
 		t.Fatalf("journal assistant text %q", got)
+	}
+
+	var sawUserEvent, sawAssistantEvent bool
+	userBeforeAssistant := false
+	for len(ch) > 0 {
+		ev := <-ch
+		if ev.Type != "message" {
+			continue
+		}
+		payload, _ := ev.Data.(map[string]any)
+		role, _ := payload["role"].(string)
+		text, _ := payload["text"].(string)
+		if role == "user" && text == "what is on my screen?" {
+			sawUserEvent = true
+		}
+		if role == "assistant" && text == "Backend checked the screen." {
+			sawAssistantEvent = true
+			userBeforeAssistant = sawUserEvent
+		}
+	}
+	if !sawUserEvent || !sawAssistantEvent || !userBeforeAssistant {
+		t.Fatalf("SSE order user=%v assistant=%v userBefore=%v", sawUserEvent, sawAssistantEvent, userBeforeAssistant)
+	}
+
+	sawPlainUser := false
+	for _, raw := range liveHistoryItems(a) {
+		var item struct {
+			Role    string `json:"role"`
+			Content any    `json:"content"`
+		}
+		if json.Unmarshal(raw, &item) != nil || item.Role != "user" {
+			continue
+		}
+		text, _ := item.Content.(string)
+		if strings.Contains(text, "[Recent live conversation context") || strings.Contains(text, "should not appear in the chat") {
+			t.Fatalf("context leaked into user message: %q", text)
+		}
+		if text == "what is on my screen?" {
+			sawPlainUser = true
+		}
+	}
+	if !sawPlainUser {
+		t.Fatalf("plain delegated user message missing from journal: %#v", liveHistoryItems(a))
 	}
 }

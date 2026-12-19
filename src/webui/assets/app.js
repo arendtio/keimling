@@ -474,6 +474,9 @@
   var applyingFollow = false;
   try { followThinking = localStorage.getItem("keimling.follow_thinking") === "1"; } catch (e) {}
   var voiceStatus = document.getElementById("voice-status");
+  var liveCaption = document.getElementById("live-caption");
+  var liveCaptionUser = document.getElementById("live-caption-user");
+  var liveCaptionAssistant = document.getElementById("live-caption-assistant");
 
   var es = null;
   var backendStartedAt = "";
@@ -3778,6 +3781,25 @@
     }
     voiceStatus.hidden = false;
     voiceStatus.textContent = text;
+  }
+
+  // GPT-Live speech captions live in a small dedicated area above the voice
+  // status, never in the chat transcript: the backend agent streams its own
+  // ordered transcript there.
+  function updateLiveCaption(role, text) {
+    if (!liveCaption) return;
+    var el = role === "user" ? liveCaptionUser : liveCaptionAssistant;
+    if (!el) return;
+    var body = String(text || "");
+    el.textContent = body.trim() ? (role === "user" ? "You: " : "Keimling: ") + body : "";
+    var has = (liveCaptionUser && liveCaptionUser.textContent) || (liveCaptionAssistant && liveCaptionAssistant.textContent);
+    liveCaption.hidden = !has;
+  }
+
+  function clearLiveCaption() {
+    if (liveCaptionUser) liveCaptionUser.textContent = "";
+    if (liveCaptionAssistant) liveCaptionAssistant.textContent = "";
+    if (liveCaption) liveCaption.hidden = true;
   }
 
   function esc(s) {
@@ -7598,15 +7620,37 @@
     if (follow) scrollTranscript(true);
   }
 
+  // The backend agent's stream is separate from old Realtime API call captions
+  // (which may still use live:true bubbles). Only the newest non-live assistant
+  // stream belongs to the normal structured message flow.
+  function openBackendStream() {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      var m = messages[i];
+      if (!m || m.live) continue;
+      if (m.role === "assistant") {
+        if (m.streaming) return m;
+        break;
+      }
+      if (m.role === "tool_group" || m.role === "user" || m.role === "system") break;
+    }
+    return null;
+  }
+
   // Patch only the open streaming bubble — full rebuild per token freezes the UI.
-  function patchStreamingBubble() {
-    var last = messages[messages.length - 1];
-    if (!last || last.role !== "assistant" || !last.streaming) {
+  function patchStreamingBubble(target) {
+    var last = target || openBackendStream();
+    if (!last || last.role !== "assistant" || !last.streaming || last.live) {
       paintTranscript();
       return;
     }
-    var nodes = thread.querySelectorAll(".msg.assistant.streaming");
-    var el = nodes.length ? nodes[nodes.length - 1] : null;
+    var el = null;
+    if (last.domKey && thread && thread.querySelector) {
+      try { el = thread.querySelector('.msg[data-dom-key="' + last.domKey + '"]'); } catch (e) { el = null; }
+    }
+    if (!el) {
+      var nodes = thread.querySelectorAll(".msg.assistant.streaming");
+      el = nodes.length ? nodes[nodes.length - 1] : null;
+    }
     if (!el) {
       paintTranscript();
       return;
@@ -7713,10 +7757,10 @@
     var role = payload.role || "assistant";
     finishLiveThinking();
     if (payload.delta) {
-      var last = messages[messages.length - 1];
-      if (last && last.role === "assistant" && last.streaming) {
-        last.text = (last.text || "") + text;
-        patchStreamingBubble();
+      var stream = openBackendStream();
+      if (stream) {
+        stream.text = (stream.text || "") + text;
+        patchStreamingBubble(stream);
       } else {
         messages.push({ role: "assistant", text: text, streaming: true });
         paintTranscript();
@@ -7724,8 +7768,8 @@
       return;
     }
     if (payload.replace) {
-      var stream = messages[messages.length - 1];
-      if (stream && stream.role === "assistant" && stream.streaming) {
+      var stream = openBackendStream();
+      if (stream) {
         stream.text = text;
         delete stream.streaming;
       } else if (String(text).trim()) {
@@ -7735,9 +7779,11 @@
       noteGrowthMessage(payload);
       return;
     }
-    // Drop an unfinished stream bubble if a full message arrives.
-    if (messages.length && messages[messages.length - 1].streaming) {
-      messages.pop();
+    // Drop an unfinished backend stream bubble if a full message arrives.
+    var open = openBackendStream();
+    if (open) {
+      var openIndex = messages.indexOf(open);
+      if (openIndex >= 0) messages.splice(openIndex, 1);
     }
     if (!String(text).trim()) return;
     if (role === "system" && String(text).trim() === "Stopped") {
@@ -7786,8 +7832,9 @@
     if (payload && payload.thread_id && payload.thread_id !== currentThreadID) return;
     finishLiveThinking();
     if (payload.phase === "start") {
-      // Finalize any open stream so tool sits in the monologue correctly.
-      var open = messages[messages.length - 1];
+      // Finalize the open backend stream so the tool sits in the monologue
+      // correctly. Keep the old Realtime fallback for a live caption bubble.
+      var open = openBackendStream() || messages[messages.length - 1];
       if (open && open.streaming) delete open.streaming;
       messages.push({
         role: "tool_group",
@@ -13489,10 +13536,9 @@
   var assistantLive = "";
   var assistantSaved = false;
   var userLive = "";
-  // GPT-Live client delegation state: transcript for the next delegated task,
-  // recent spoken context, and seen delegation ids.
+  // GPT-Live client delegation state: transcript for the next delegated task
+  // and seen delegation ids.
   var liveUserText = "";
-  var liveAssistantText = "";
   var liveDelegationSeen = {};
   // Last time the server said something while a run was open. A run that sits
   // silent is shown as such instead of a plain "running".
@@ -13710,8 +13756,8 @@
     callDCOpen = false;
     callSessionReady = false;
     liveUserText = "";
-    liveAssistantText = "";
     liveDelegationSeen = {};
+    clearLiveCaption();
     callGen += 1;
     var gen = callGen;
     setState(agentState);
@@ -14029,8 +14075,8 @@
       rtLog("live call setup model=" + (setup.model || "?") + " voice=" + (setup.voice || "?") + " delegation=client");
       callConfigured = true;
       liveUserText = "";
-      liveAssistantText = "";
       liveDelegationSeen = {};
+      clearLiveCaption();
       var liveQueued = callQueue;
       callQueue = [];
       liveQueued.forEach(function (text) { sendCallText(text); });
@@ -14138,6 +14184,7 @@
         if (assistantLive) {
           finishLiveLine("assistant");
           assistantLive = "";
+          updateLiveCaption("assistant", "");
         }
         liveUserText += inPiece;
         if (liveUserText.length > 4000) liveUserText = liveUserText.slice(-4000);
@@ -14148,8 +14195,6 @@
       if (type === "session.output_transcript.delta") {
         var outPiece = ev.delta || "";
         if (!outPiece) return;
-        liveAssistantText += outPiece;
-        if (liveAssistantText.length > 6000) liveAssistantText = liveAssistantText.slice(-6000);
         assistantLive += outPiece;
         showCallLine("assistant", assistantLive, false);
         return;
@@ -14374,13 +14419,12 @@
     if (!id || liveDelegationSeen[id]) return;
     liveDelegationSeen[id] = true;
     var text = String(liveUserText || "").trim();
-    var context = String(liveAssistantText || "").trim();
     liveUserText = "";
-    liveAssistantText = "";
     finishLiveLine("user");
     finishLiveLine("assistant");
     userLive = "";
     assistantLive = "";
+    clearLiveCaption();
     if (!text) {
       sendLiveCommentary(id, "I did not catch the request. Please say it again.");
       return;
@@ -14389,7 +14433,7 @@
     fetch(apiURL("/api/live/delegate"), {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ delegation_id: id, text: text, context: context }),
+      body: JSON.stringify({ delegation_id: id, text: text }),
     }).then(readJSONResponse).then(function (j) {
       if (gen !== callGen || !callLive) return;
       var out = String((j && j.output) || "").trim() || "Done.";
@@ -14406,6 +14450,10 @@
   function showCallLine(role, text, done) {
     text = String(text || "");
     if (!text.trim()) return;
+    if (callIsLive()) {
+      updateLiveCaption(role, text);
+      return;
+    }
     for (var i = messages.length - 1; i >= 0; i--) {
       var m = messages[i];
       if (m.live && m.role === role && !m.liveDone) {
@@ -14636,12 +14684,12 @@
     assistantLive = "";
     userLive = "";
     liveUserText = "";
-    liveAssistantText = "";
     liveDelegationSeen = {};
     if (callLimitTimer) clearTimeout(callLimitTimer);
     callLimitTimer = 0;
     callTransport = "";
     screenCallItem = "";
+    clearLiveCaption();
     stopCallAudio();
     if (callDC) { try { callDC.close(); } catch (e) {} }
     if (callPC) { try { callPC.close(); } catch (e) {} }

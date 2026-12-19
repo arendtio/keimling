@@ -5065,7 +5065,9 @@ func (s *appServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 			since[strings.TrimSpace(id)] = n
 		}
 	}
-	ch := s.hub.Subscribe(filter, 64)
+	// A burst of model deltas must survive a short UI hiccup instead of being
+	// dropped by the non-blocking hub; still bounded per subscriber.
+	ch := s.hub.Subscribe(filter, 512)
 	defer s.hub.Unsubscribe(ch)
 
 	fmt.Fprintf(w, "event: ready\ndata: {\"ok\":true,\"started_at\":%q}\n\n", s.startedAt.Format(time.RFC3339Nano))

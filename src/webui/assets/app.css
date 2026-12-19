@@ -498,6 +498,18 @@ select {
 .gate-copy { margin: 0; }
 .gate-copy.muted, .meta, .hint { color: var(--muted); }
 .hint { margin: 0; font-size: 0.85rem; }
+.live-caption {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.35rem 0.1rem 0;
+  border-top: 1px solid var(--line);
+  max-height: 5.5rem;
+  overflow: auto;
+}
+.live-caption p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* A Now block says whose data it shows: this chat, all chats, or the workspace. */
 .scope-hint { margin-left: 0.4em; font-weight: 400; font-size: 0.72em; color: var(--muted); }
 .gate-err { color: var(--danger); margin: 0; font-size: 0.9rem; }
