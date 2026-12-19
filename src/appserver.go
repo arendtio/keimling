@@ -64,6 +64,9 @@ type appServer struct {
 	speakerMu      sync.Mutex
 	speaker        *speakerPipe
 	speakerDrop    bool
+	// liveDelegateMu serialises GPT-Live client delegations so two backend
+	// agent runs never write the same call journal at once.
+	liveDelegateMu sync.Mutex
 
 	// peerWoken records, per chat, that the last run there came from a peer
 	// message. A further peer message does not wake that chat until the human
@@ -308,6 +311,7 @@ func newAppServer(opts appServerOpts) *appServer {
 	s.mux.Handle("/api/realtime/end", s.requireSecret(http.HandlerFunc(s.handleRealtimeEnd)))
 	s.mux.Handle("/api/realtime/line", s.requireSecret(http.HandlerFunc(s.handleRealtimeLine)))
 	s.mux.Handle("/api/realtime/tool", s.requireSecret(http.HandlerFunc(s.handleRealtimeTool)))
+	s.mux.Handle("/api/live/delegate", s.requireSecret(http.HandlerFunc(s.handleLiveDelegate)))
 	s.mux.Handle("/events", s.requireSecret(http.HandlerFunc(s.handleEvents)))
 	s.mux.HandleFunc("/files/", s.handleFileShare)
 	return s

@@ -161,6 +161,7 @@ type realtimeEndpoint struct {
 	Model string
 	Voice string
 	Kind  string
+	Live  bool
 }
 
 func (a *Agent) realtimeClient() (*Client, realtimeEndpoint, error) {
@@ -201,7 +202,7 @@ func (a *Agent) realtimeClient() (*Client, realtimeEndpoint, error) {
 	if m := providerModelByID(p.Models, model); m != nil && strings.TrimSpace(m.BaseURL) != "" {
 		c.BaseURL = strings.TrimSpace(m.BaseURL)
 	}
-	ep = realtimeEndpoint{Model: model, Voice: voice, Kind: kind}
+	ep = realtimeEndpoint{Model: model, Voice: voice, Kind: kind, Live: isLiveModel(model)}
 	return c, ep, nil
 }
 
@@ -626,15 +627,26 @@ func (s *appServer) handleRealtimeSession(w http.ResponseWriter, r *http.Request
 	s.mu.Unlock()
 	tools := realtimeToolList(callAgent)
 	history := realtimeSeedFrom(callAgent.modelInput())
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	resp := map[string]any{
 		"model":               ep.Model,
 		"voice":               ep.Voice,
 		"transcription_model": realtimeTranscriptionModel,
 		"instructions":        callAgent.realtimeInstructions(),
 		"tools":               tools,
 		"history":             history,
-	})
+		"live":                ep.Live,
+	}
+	if ep.Live {
+		// GPT-Live uses client delegation: the live model handles speech and
+		// asks this backend to run normal Keimling turns. It must receive the
+		// Live session shape (session.start), not Realtime session.update.
+		resp["instructions"] = callAgent.liveConversationInstructions()
+		resp["tools"] = []map[string]any{}
+		resp["history"] = []map[string]string{}
+		resp["live_session"] = callAgent.liveSessionConfig(ep, false)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *appServer) handleRealtimeSDP(w http.ResponseWriter, r *http.Request) {
@@ -676,15 +688,25 @@ func (s *appServer) handleRealtimeSDP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	secret, err := mintRealtimeSecret(ctx, c, ep)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	answer, err := exchangeRealtimeSDP(ctx, c, secret, body.SDP)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
+	var answer, liveSessionID string
+	if ep.Live {
+		answer, liveSessionID, err = createLiveWebRTCSession(ctx, c, callAgent.liveSessionConfig(ep, true), body.SDP)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+	} else {
+		var secret string
+		secret, err = mintRealtimeSecret(ctx, c, ep)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		answer, err = exchangeRealtimeSDP(ctx, c, secret, body.SDP)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
 	}
 	s.mu.Lock()
 	if s.realtimeCancel != nil {
@@ -696,7 +718,14 @@ func (s *appServer) handleRealtimeSDP(w http.ResponseWriter, r *http.Request) {
 	s.realtimeCancel = callCancel
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"sdp": answer})
+	out := map[string]any{"sdp": answer}
+	if liveSessionID != "" {
+		out["session_id"] = liveSessionID
+	}
+	if ep.Live {
+		out["live"] = true
+	}
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func (s *appServer) handleRealtimeEnd(w http.ResponseWriter, r *http.Request) {

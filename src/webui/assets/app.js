@@ -13489,6 +13489,11 @@
   var assistantLive = "";
   var assistantSaved = false;
   var userLive = "";
+  // GPT-Live client delegation state: transcript for the next delegated task,
+  // recent spoken context, and seen delegation ids.
+  var liveUserText = "";
+  var liveAssistantText = "";
+  var liveDelegationSeen = {};
   // Last time the server said something while a run was open. A run that sits
   // silent is shown as such instead of a plain "running".
   var lastRunActivityAt = 0;
@@ -13704,6 +13709,9 @@
     callSeeded = false;
     callDCOpen = false;
     callSessionReady = false;
+    liveUserText = "";
+    liveAssistantText = "";
+    liveDelegationSeen = {};
     callGen += 1;
     var gen = callGen;
     setState(agentState);
@@ -13751,6 +13759,10 @@
     });
   }
 
+  function callIsLive() {
+    return !!(callSetup && callSetup.live);
+  }
+
   function callSocketURL() {
     var u = new URL(apiURL("/api/realtime/ws"), window.location.href);
     u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
@@ -13782,6 +13794,18 @@
       if (gen !== callGen) { try { ws.close(); } catch (e) {} return; }
       ch.readyState = "open";
       callDCOpen = true;
+      if (callIsLive()) {
+        var sess = callSetup && callSetup.live_session;
+        if (!sess) {
+          setVoiceStatus("Live session setup is missing.");
+          reject(new Error("Live session setup missing"));
+          return;
+        }
+        rtLog("live websocket session.start model=" + (sess.model || "?") + " voice=" + (sess.voice || (sess.audio && sess.audio.output && sess.audio.output.voice) || "?"));
+        ws.send(JSON.stringify({ type: "session.start", event_id: "event_start", session: sess }));
+        resolve();
+        return;
+      }
       maybeConfigureCall(gen);
       setTimeout(function () {
         if (gen !== callGen || callSessionReady) return;
@@ -13870,7 +13894,11 @@
       if (!pcm.length) return;
       if (callMuted) pcm = new Float32Array(pcm.length);
       else callSentAudio = true;
-      callDC.send(JSON.stringify({ type: "input_audio_buffer.append", audio: pcm16Base64(pcm) }));
+      if (callIsLive()) {
+        callDC.send(JSON.stringify({ type: "session.input_audio.append", audio: pcm16Base64(pcm) }));
+      } else {
+        callDC.send(JSON.stringify({ type: "input_audio_buffer.append", audio: pcm16Base64(pcm) }));
+      }
     };
   }
 
@@ -13939,6 +13967,7 @@
     dc.onopen = function () {
       noteCallMaxMessage();
       callDCOpen = true;
+      if (callIsLive()) return; // Wait for session.started from the Live session.
       maybeConfigureCall(gen);
       setTimeout(function () {
         if (gen !== callGen || callSessionReady) return;
@@ -13965,6 +13994,7 @@
       if (gen !== callGen) return;
       noteCallMaxMessage();
       setTimeout(noteCallMaxMessage, 400);
+      if (callIsLive()) return; // session.started activates the Live call.
       setVoiceStatus("Live");
       setState(agentState);
       if (callLimitTimer) clearTimeout(callLimitTimer);
@@ -13994,6 +14024,18 @@
   function maybeConfigureCall(gen) {
     if (gen !== callGen || !callSessionReady || !callDC || callDC.readyState !== "open" || !callSetup) return;
     var setup = callSetup;
+    if (callIsLive()) {
+      if (callConfigured) return;
+      rtLog("live call setup model=" + (setup.model || "?") + " voice=" + (setup.voice || "?") + " delegation=client");
+      callConfigured = true;
+      liveUserText = "";
+      liveAssistantText = "";
+      liveDelegationSeen = {};
+      var liveQueued = callQueue;
+      callQueue = [];
+      liveQueued.forEach(function (text) { sendCallText(text); });
+      return;
+    }
     if (!callConfigured) rtLog("call setup model=" + (setup.model || "?") + " voice=" + (setup.voice || "?") + " transcription=" + (setup.transcription_model || "?") + " tools=" + ((setup.tools || []).length) + " history=" + ((setup.history || []).length));
     var audioIn = {
       transcription: { model: setup.transcription_model || "gpt-4o-mini-transcribe" },
@@ -14045,6 +14087,15 @@
 
   function sendCallText(text) {
     if (!callDC || callDC.readyState !== "open") return;
+    if (callIsLive()) {
+      liveUserText = (liveUserText ? liveUserText + "\n" : "") + text;
+      callDC.send(JSON.stringify({
+        type: "session.thinking.append",
+        delegation_id: null,
+        content: 'The caller typed: "' + text + '". Reply aloud now. If it asks for work that needs the screen, files, tools, or actions, delegate it to the client backend.',
+      }));
+      return;
+    }
     Promise.resolve(sendCallPicture()).then(function () {
       if (!callLive || !callDC || callDC.readyState !== "open") return;
       callDC.send(JSON.stringify({
@@ -14060,6 +14111,57 @@
     var ev = {};
     try { ev = JSON.parse(raw); } catch (e) { return; }
     var type = ev.type || "";
+    if (callIsLive()) {
+      if (type === "session.started") {
+        rtLog("provider session.started");
+        activateLiveSession(gen);
+        return;
+      }
+      if (type === "session.closed") {
+        rtLog("provider session.closed");
+        return;
+      }
+      if (type === "session.created" || type === "session.updated") {
+        rtLog("provider " + type);
+        return;
+      }
+      if (type === "error") {
+        var liveMsg = String((ev.error && (ev.error.message || ev.error.code)) || ev.message || "Call error");
+        showProviderError(liveMsg);
+        setVoiceStatus(liveMsg);
+        rtLog("live error: " + rtShort(liveMsg, 220));
+        return;
+      }
+      if (type === "session.input_transcript.delta") {
+        var inPiece = ev.delta || "";
+        if (!inPiece) return;
+        if (assistantLive) {
+          finishLiveLine("assistant");
+          assistantLive = "";
+        }
+        liveUserText += inPiece;
+        if (liveUserText.length > 4000) liveUserText = liveUserText.slice(-4000);
+        userLive += inPiece;
+        showCallLine("user", userLive, false);
+        return;
+      }
+      if (type === "session.output_transcript.delta") {
+        var outPiece = ev.delta || "";
+        if (!outPiece) return;
+        liveAssistantText += outPiece;
+        if (liveAssistantText.length > 6000) liveAssistantText = liveAssistantText.slice(-6000);
+        assistantLive += outPiece;
+        showCallLine("assistant", assistantLive, false);
+        return;
+      }
+      if (type === "session.delegation.created") {
+        handleLiveDelegation(ev, gen);
+        return;
+      }
+      // Nested Responses events belong to Responses delegation; this adapter
+      // uses client delegation. Ignore Realtime-only events as well.
+      return;
+    }
     if (type === "session.created" || type === "session.started" || type === "session.updated") {
       rtLog("provider " + type);
     }
@@ -14236,6 +14338,71 @@
     }
   }
 
+  function activateLiveSession(gen) {
+    if (gen !== callGen || !callLive) return;
+    callSessionReady = true;
+    if (callTransport === "ws") startPCMCapture(gen);
+    maybeConfigureCall(gen);
+    setVoiceStatus("Live");
+    setState(agentState);
+    if (!callLimitTimer) {
+      callLimitTimer = setTimeout(function () {
+        if (callLive) hangUpCall("The call ended after 60 minutes. The transcript stays in the chat.");
+      }, 59 * 60 * 1000);
+    }
+  }
+
+  function sendLiveCommentary(delegationID, content) {
+    content = String(content || "").trim();
+    if (!content || !callDC || callDC.readyState !== "open") return;
+    try {
+      callDC.send(JSON.stringify({
+        type: "session.commentary.append",
+        event_id: "result_" + delegationID + "_" + Date.now(),
+        delegation_id: delegationID,
+        content: content,
+      }));
+    } catch (e) {
+      rtLog("commentary append failed: " + ((e && e.message) || e));
+    }
+  }
+
+  function handleLiveDelegation(ev, gen) {
+    if (gen !== callGen || !callLive) return;
+    var d = ev.delegation || {};
+    var id = String(d.id || "");
+    if (!id || liveDelegationSeen[id]) return;
+    liveDelegationSeen[id] = true;
+    var text = String(liveUserText || "").trim();
+    var context = String(liveAssistantText || "").trim();
+    liveUserText = "";
+    liveAssistantText = "";
+    finishLiveLine("user");
+    finishLiveLine("assistant");
+    userLive = "";
+    assistantLive = "";
+    if (!text) {
+      sendLiveCommentary(id, "I did not catch the request. Please say it again.");
+      return;
+    }
+    rtLog("live delegation " + id + " text=" + rtShort(text, 180));
+    fetch(apiURL("/api/live/delegate"), {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ delegation_id: id, text: text, context: context }),
+    }).then(readJSONResponse).then(function (j) {
+      if (gen !== callGen || !callLive) return;
+      var out = String((j && j.output) || "").trim() || "Done.";
+      rtLog("live delegation result " + rtShort(out, 180));
+      sendLiveCommentary(id, out);
+    }).catch(function (err) {
+      if (gen !== callGen || !callLive) return;
+      var note = String((err && err.message) || err || "unknown error");
+      rtLog("live delegation failed: " + rtShort(note, 200));
+      sendLiveCommentary(id, "The task failed: " + note);
+    });
+  }
+
   function showCallLine(role, text, done) {
     text = String(text || "");
     if (!text.trim()) return;
@@ -14283,12 +14450,14 @@
 
   function commitCallInput() {
     if (!callDC || callDC.readyState !== "open") return;
+    if (callIsLive()) return;
     if (callTransport === "ws" && !callSentAudio) return;
     callSentAudio = false;
     callDC.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
   }
 
   function flushCallBgComment() {
+    if (callIsLive()) return;
     if (!callBgComment || !callLive || !callDC || callDC.readyState !== "open") return;
     if (callUserSpeaking || assistantLive) return;
     var text = callBgComment;
@@ -14395,6 +14564,7 @@
   }
 
   function truncateHeardAudio() {
+    if (callIsLive()) return;
     if (callTransport !== "ws" || !callAudioItem || !callDC || callDC.readyState !== "open") return;
     var played = 0;
     if (callSpeakEl && isFinite(callSpeakEl.currentTime)) played = Math.max(0, callSpeakEl.currentTime - (callRespAt || 0));
@@ -14411,7 +14581,7 @@
   // file it already buffered, or the rest of the sentence keeps playing.
   function bargeInCall() {
     truncateHeardAudio();
-    if (callTransport !== "ws") return;
+    if (callTransport !== "ws" || callIsLive()) return;
     stopCallPlayback();
     callRespAt = 0;
     if (callLive) primeCallSpeaker();
@@ -14420,7 +14590,7 @@
   function cancelCallSpeech() {
     callSpeak += 1;
     truncateHeardAudio();
-    if (callDC && callDC.readyState === "open") callDC.send(JSON.stringify({ type: "response.cancel" }));
+    if (!callIsLive() && callDC && callDC.readyState === "open") callDC.send(JSON.stringify({ type: "response.cancel" }));
     stopCallPlayback();
     if (callTransport === "ws" && callLive) primeCallSpeaker();
     fetch(apiURL("/api/stop?thread=" + encodeURIComponent(currentThreadID || "")), { method: "POST", headers: headers() }).catch(function () {});
@@ -14437,6 +14607,9 @@
 
   function hangUpCall(note) {
     callGen += 1;
+    if (callIsLive() && callDC && callDC.readyState === "open") {
+      try { callDC.send(JSON.stringify({ type: "session.close" })); } catch (e) {}
+    }
     callLive = false;
     callMuted = false;
     callSentAudio = false;
@@ -14462,6 +14635,9 @@
     callUserSaved = {};
     assistantLive = "";
     userLive = "";
+    liveUserText = "";
+    liveAssistantText = "";
+    liveDelegationSeen = {};
     if (callLimitTimer) clearTimeout(callLimitTimer);
     callLimitTimer = 0;
     callTransport = "";
@@ -15073,6 +15249,7 @@
   }
 
   function forgetCallPicture() {
+    if (callIsLive()) { screenCallItem = ""; return; }
     if (!screenCallItem || !callDC || callDC.readyState !== "open") {
       screenCallItem = "";
       return;
@@ -15085,7 +15262,7 @@
   }
 
   function scheduleCallPicture(delay) {
-    if (!callLive || callPictureTimer) return;
+    if (!callLive || callIsLive() || callPictureTimer) return;
     callPictureTimer = setTimeout(function () {
       callPictureTimer = 0;
       pumpCallPicture();
@@ -15093,6 +15270,7 @@
   }
 
   async function sendCallPicture(force) {
+    if (callIsLive()) return false;
     if (!callLive || !callDC || callDC.readyState !== "open" || !callConfigured) return false;
     if (callResponseActive) { callPicturePending = true; return false; }
     if (callPictureInFlight) return false;
@@ -15178,12 +15356,12 @@
   }
 
   function noteScreenFrameForCall() {
-    if (!callLive || !screenSaw) return;
+    if (!callLive || callIsLive() || !screenSaw) return;
     scheduleCallPicture(40);
   }
 
   function requestCallPicture() {
-    if (!callLive || !screenSaw) return;
+    if (!callLive || callIsLive() || !screenSaw) return;
     if (!callDC || callDC.readyState !== "open" || !callConfigured || callPictureInFlight || callResponseActive) {
       callPicturePending = true;
       return;
@@ -15193,6 +15371,7 @@
   }
 
   function pumpCallPicture() {
+    if (callIsLive()) return;
     if (!callLive || !screenSaw || !callDC || callDC.readyState !== "open" || !callConfigured) return;
     if (callResponseActive || callUserSpeaking || assistantLive || callRecovering || callPictureInFlight) return;
     var since = callPictureAt ? Date.now() - callPictureAt : 1000;
