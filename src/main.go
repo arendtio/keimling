@@ -79,7 +79,7 @@ type Config struct {
 	// DevcontainerOff keeps exec on the host even when the workspace has a
 	// devcontainer config. On by default.
 	DevcontainerOff bool
-	OutputFilter    bool // side model condenses long exec output
+	OutputFilter    bool // side model condenses long exec output and retains tool findings
 	CompactParallel bool // parallel leaf distill/summarize (API); off for local models
 	// OverrideAgentMode keeps the user mode instead of the definition mode.
 	OverrideAgentMode      bool

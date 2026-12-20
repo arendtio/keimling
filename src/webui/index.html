@@ -376,8 +376,8 @@
         <p class="hint">When on, the Now tab shows live-call diagnostics, calibration controls and the event log. Off by default.</p>
         <label class="check"><input id="set-skills-sh" type="checkbox" checked> Skills from skills.sh</label>
         <p class="hint">When on, the agent may search the public skills.sh directory and install a skill you previewed. Off hides those tools entirely.</p>
-        <label class="check"><input id="set-output-filter" type="checkbox"> Filter long exec output</label>
-        <p class="hint">When on, a side model condenses long command output and every exec call must name what to keep. Off means raw output reaches the model.</p>
+        <label class="check"><input id="set-output-filter" type="checkbox"> Filter long exec output &amp; retain findings</label>
+        <p class="hint">When on, a side model condenses long command output, every exec call must name what to keep, and each tool result is folded into the charter with a side call (in parallel for parallel tool calls). Off keeps raw output and skips those side-model calls.</p>
         <label class="check"><input id="set-devcontainer" type="checkbox" checked> Run commands in the project's devcontainer</label>
         <p class="hint">When on and the workspace has <code>.devcontainer/devcontainer.json</code>, exec runs inside that container. Off keeps every command on the host.</p>
         <label>Picture quality <span id="set-picture-quality-value">90</span>%

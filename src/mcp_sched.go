@@ -175,13 +175,9 @@ func (m *MCPManager) callRoute(exposed string) (server, transport string, ok boo
 // shared scheduler. Results are recorded after the wave, in call order, so the
 // next model step sees every result. Stop cancels a call that is waiting or running.
 func (a *Agent) runMCPWave(ctx context.Context, reader *bufio.Reader, items []Item) error {
-	admits := make([]toolAdmit, len(items))
-	for i, item := range items {
-		adm, err := a.beginToolCall(ctx, reader, item)
-		if err != nil {
-			return err
-		}
-		admits[i] = adm
+	admits, err := a.beginToolCalls(ctx, reader, items)
+	if err != nil {
+		return err
 	}
 	type held struct {
 		pre  string
@@ -203,6 +199,7 @@ func (a *Agent) runMCPWave(ctx context.Context, reader *bufio.Reader, items []It
 	}
 	wg.Wait()
 	a.addTurn(timeToolRun, mcpStart)
+	final := make([]string, len(items))
 	for i, item := range items {
 		if admits[i].Finished {
 			continue
@@ -213,19 +210,41 @@ func (a *Agent) runMCPWave(ctx context.Context, reader *bufio.Reader, items []It
 		}
 		if admits[i].Allowed {
 			done := rows[i].done
-			if done.stored {
-				a.toolDataPending = &dataPending{kind: done.kind, value: done.value}
-			} else {
-				a.toolDataPending = nil
-			}
 			result = done.display
 			post := runPluginHooks("postToolUse", item.Name+"\n"+result)
 			if extra := strings.TrimSpace(rows[i].pre + "\n" + post); extra != "" {
 				result = strings.TrimSpace(result + "\n" + extra)
 			}
-			a.println("\033[35m⬡ MCP\033[0m " + truncate(result, 240))
 		}
-		if err := a.recordToolResult(ctx, item, result, "", admits[i].Allowed); err != nil {
+		final[i] = result
+	}
+	findings := make([]*toolFinding, len(items))
+	var postWG sync.WaitGroup
+	for i, item := range items {
+		if admits[i].Finished || !admits[i].Allowed || a.skipToolFindings {
+			continue
+		}
+		postWG.Add(1)
+		go func(i int, item Item) {
+			defer postWG.Done()
+			findings[i] = a.askToolFinding(ctx, item.Name, item.Arguments, final[i])
+		}(i, item)
+	}
+	postWG.Wait()
+	for i, item := range items {
+		if admits[i].Finished {
+			continue
+		}
+		if admits[i].Allowed {
+			done := rows[i].done
+			if done.stored {
+				a.toolDataPending = &dataPending{kind: done.kind, value: done.value}
+			} else {
+				a.toolDataPending = nil
+			}
+			a.println("\033[35m⬡ MCP\033[0m " + truncate(final[i], 240))
+		}
+		if err := a.recordToolResultWithFinding(ctx, item, final[i], "", admits[i].Allowed, findings[i]); err != nil {
 			return err
 		}
 	}

@@ -30,26 +30,45 @@ func shouldRetainTool(name, result string) bool {
 	return true
 }
 
-// retainToolFinding asks a tiny model call to fold a tool result into the charter.
-func (a *Agent) retainToolFinding(ctx context.Context, name, args, result string) {
-	if a == nil || a.Client == nil || !shouldRetainTool(name, result) {
-		return
+// toolFinding is the side-model answer for one tool result, kept separate from
+// the shared charter so a wave can ask for several in parallel.
+type toolFinding struct {
+	name   string
+	result string
+	text   string
+	err    error
+}
+
+// askToolFinding asks a tiny model call to fold a tool result into the charter.
+// It does not mutate the charter, so parallel tool waves can run it concurrently.
+func (a *Agent) askToolFinding(ctx context.Context, name, args, result string) *toolFinding {
+	if a == nil || a.Client == nil || !a.Cfg.OutputFilter || !shouldRetainTool(name, result) {
+		return nil
 	}
 	purpose := toolPurpose(name)
-	c := a.ensureCharter()
 	instr := "Maintain a project charter. Reply with at most two short lines. English. No markdown fences. If nothing durable, reply exactly SKIP."
 	input := fmt.Sprintf(
 		"Tool purpose=%s name=%s.\nWrite ONE short finding (≤80 tokens): mutate → 'changed X → success/fail + key side effect'; query → 'answered Q with fact F'. Drop bulk stdout.\nOptional second line starting with Q: for an unresolved blocker.\nArgs: %s\nResult: %s\n",
 		purpose, name, truncate(args, 400), truncate(result, 1200),
 	)
 	text, err := a.sideAsk(ctx, a.compactionModel(), instr, input, 120)
-	if err != nil {
+	return &toolFinding{name: name, result: result, text: text, err: err}
+}
+
+// applyToolFinding writes one answer into the shared charter. Callers apply
+// findings from one goroutine at a time.
+func (a *Agent) applyToolFinding(f *toolFinding) {
+	if a == nil || f == nil {
+		return
+	}
+	c := a.ensureCharter()
+	if f.err != nil {
 		// Deterministic fallback so a retain failure never blocks the agent loop.
-		c.AppendFinding(fmt.Sprintf("%s (%s): %s", name, purpose, truncate(oneLine(result), 160)))
+		c.AppendFinding(fmt.Sprintf("%s (%s): %s", f.name, toolPurpose(f.name), truncate(oneLine(f.result), 160)))
 		_ = a.persistCharter()
 		return
 	}
-	text = strings.TrimSpace(text)
+	text := strings.TrimSpace(f.text)
 	if text == "" || strings.EqualFold(text, "SKIP") {
 		return
 	}
@@ -65,6 +84,11 @@ func (a *Agent) retainToolFinding(ctx context.Context, name, args, result string
 		c.AppendFinding(truncate(line, 240))
 	}
 	_ = a.persistCharter()
+}
+
+// retainToolFinding is the single-call path.
+func (a *Agent) retainToolFinding(ctx context.Context, name, args, result string) {
+	a.applyToolFinding(a.askToolFinding(ctx, name, args, result))
 }
 
 func oneLine(s string) string {
