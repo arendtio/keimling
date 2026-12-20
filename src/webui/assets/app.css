@@ -464,6 +464,11 @@ label.color-field input[type="color"] {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.now-watch-count {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 .now-watch-what {
   flex: 1 1 auto;
   min-width: 0;
