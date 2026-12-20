@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"sync"
 )
 
 const budgetWarnPct = 70.0
@@ -19,6 +20,49 @@ type ContextBudget struct {
 	RemainingPct float64 `json:"remaining_pct"`
 	Source       string  `json:"source"` // usage | calibrated | estimate
 	Warn         bool    `json:"warn"`
+}
+
+// chatContextBudgets keeps the last live budget of each chat, keyed by
+// workspace and thread. The shell agent and forked run agents share it, so the
+// sidebar keeps the same state when a run ends and no live agent is left.
+var chatContextBudgets = struct {
+	mu sync.Mutex
+	m  map[string]ContextBudget
+}{}
+
+func chatContextBudgetKey(workspaceID, threadID string) string {
+	return workspaceID + "\x00" + threadID
+}
+
+func (a *Agent) rememberContextBudget(b ContextBudget) {
+	if a == nil {
+		return
+	}
+	ws := strings.TrimSpace(a.Cfg.WorkspaceID)
+	th := strings.TrimSpace(a.Cfg.ThreadID)
+	if ws == "" || th == "" {
+		return
+	}
+	chatContextBudgets.mu.Lock()
+	defer chatContextBudgets.mu.Unlock()
+	if chatContextBudgets.m == nil {
+		chatContextBudgets.m = map[string]ContextBudget{}
+	}
+	chatContextBudgets.m[chatContextBudgetKey(ws, th)] = b
+}
+
+func (a *Agent) lastKnownContextBudgetFor(threadID string) (ContextBudget, bool) {
+	if a == nil {
+		return ContextBudget{}, false
+	}
+	ws := strings.TrimSpace(a.Cfg.WorkspaceID)
+	if ws == "" {
+		return ContextBudget{}, false
+	}
+	chatContextBudgets.mu.Lock()
+	defer chatContextBudgets.mu.Unlock()
+	b, ok := chatContextBudgets.m[chatContextBudgetKey(ws, threadID)]
+	return b, ok
 }
 
 func (a *Agent) contextBudget() ContextBudget {
@@ -43,6 +87,7 @@ func (a *Agent) contextBudgetFromUsed(used int) ContextBudget {
 	}
 	b := budgetNumbers(limit, used)
 	b.Source = source
+	a.rememberContextBudget(b)
 	return b
 }
 
@@ -51,6 +96,9 @@ func budgetNumbers(limit, used int) ContextBudget {
 	usedPct := 0.0
 	remPct := 100.0
 	if limit > 0 {
+		if used > limit {
+			used = limit
+		}
 		remaining = limit - used
 		if remaining < 0 {
 			remaining = 0

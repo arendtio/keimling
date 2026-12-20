@@ -1203,14 +1203,17 @@ func (s *appServer) watchesFor(threadID string) []AgentWatch {
 }
 
 // viewAgent is the agent that writes the chat on screen: its run while it
-// runs, else the shell agent when it owns that chat.
+// runs, else the shell agent when that agent owns the chat. A workspace
+// server's shell agent is only a runtime template (runs always use a fresh
+// newRunAgent), so its startup history must not answer for an idle chat.
 func (s *appServer) viewAgent(viewID string) *Agent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if run := s.runs[viewID]; run != nil && run.Agent != nil {
 		return run.Agent
 	}
-	if s.agent != nil && (viewID == "" || viewID == s.agent.Cfg.ThreadID) {
+	if s.agent != nil && strings.TrimSpace(s.agent.Cfg.AgentInstanceID) != "" &&
+		(viewID == "" || viewID == s.agent.Cfg.ThreadID) {
 		return s.agent
 	}
 	return nil
@@ -1230,11 +1233,15 @@ func (s *appServer) contextBudgetForView(viewID string) ContextBudget {
 	if limit <= 0 {
 		limit = s.agent.Cfg.ContextLimit
 	}
-	used := 0
-	if n, ok := s.agent.rawContextFor(viewID)["est_tokens"].(int); ok {
-		used = n
+	if b, ok := s.agent.lastKnownContextBudgetFor(viewID); ok {
+		if b.Limit == limit {
+			return b
+		}
+		next := budgetNumbers(limit, b.Used)
+		next.Source = b.Source
+		return next
 	}
-	return budgetNumbers(limit, used)
+	return budgetNumbers(limit, 0)
 }
 
 // contextForView is the open chat. While a run holds another thread, this is
