@@ -22,6 +22,7 @@ function harness() {
     currentThreadID: "th-1",
     eventsForThisView: () => true,
     finishLiveThinking: () => {},
+    openBackendStream: () => null,
     paintTranscript: () => {},
     refreshSideContext: () => {},
     Date: { now: () => now },

@@ -6820,14 +6820,16 @@
     return wrap.innerHTML;
   }
 
-  function renderAssistantHTML(text, fresh) {
+  // One rendering path for all markdown. Streaming deltas skip both the cache
+  // and highlight.js; settled text is highlighted once and cached.
+  function renderAssistantHTML(text, streaming) {
     var raw = text || "";
     var cache = renderAssistantHTML.cache;
     if (!cache) {
       cache = renderAssistantHTML.cache = new Map();
       renderAssistantHTML.cacheSize = 0;
     }
-    if (!fresh && cache.has(raw)) {
+    if (!streaming && cache.has(raw)) {
       var hit = cache.get(raw);
       cache.delete(raw);
       cache.set(raw, hit);
@@ -6855,11 +6857,11 @@
             FORBID_ATTR: ["style"],
           });
         }
-        out = wrapChatTables(highlightFences(html));
+        out = wrapChatTables(streaming ? html : highlightFences(html));
       }
     } catch (e) {}
     if (out == null) out = window.ansiToHtml(raw);
-    if (!fresh && typeof out === "string") {
+    if (!streaming && typeof out === "string") {
       cache.set(raw, out);
       renderAssistantHTML.cacheSize += raw.length + out.length;
       var limit = 8 << 20;
@@ -6983,7 +6985,7 @@
       sum.textContent = "Thinking";
       var body = document.createElement("div");
       body.className = "thinking-body md-body";
-      body.innerHTML = renderAssistantHTML(m.text || "", !!m.streaming);
+      body.innerHTML = renderAssistantHTML(m.text || "");
       fold.appendChild(sum);
       fold.appendChild(body);
       thought.appendChild(fold);
@@ -7055,7 +7057,7 @@
         }).join("") + "</ul>";
       }
     } else {
-      body = role === "assistant" ? renderAssistantHTML(m.text, !!m.streaming) : esc(m.text || "");
+      body = role === "assistant" ? renderAssistantHTML(m.text) : esc(m.text || "");
     }
     if (continuation) {
       el.innerHTML = '<div class="' + bodyClass + '">' + body + "</div>";
@@ -7642,6 +7644,27 @@
     return null;
   }
 
+  // Patch one live markdown bubble in place. Assistant and Thinking streams
+  // share this path so rendering policy cannot drift between them.
+  function patchLiveMessage(selector, bodySelector, m) {
+    if (!m || typeof thread === "undefined" || !thread || !thread.querySelectorAll) return null;
+    var el = null;
+    if (m.domKey && thread.querySelector) {
+      try { el = thread.querySelector('.msg[data-dom-key="' + m.domKey + '"]'); } catch (e) { el = null; }
+    }
+    if (!el) {
+      var nodes = thread.querySelectorAll(selector);
+      el = nodes.length ? nodes[nodes.length - 1] : null;
+    }
+    var body = el && el.querySelector(bodySelector);
+    if (!body) return null;
+    // Same markdown as the settled message, so lists and checkboxes do not jump when the reply ends.
+    var follow = followWanted();
+    body.innerHTML = renderAssistantHTML(m.text || "", true);
+    if (follow) scrollTranscript(true);
+    return el;
+  }
+
   // Patch only the open streaming bubble — full rebuild per token freezes the UI.
   function patchStreamingBubble(target) {
     var last = target || openBackendStream();
@@ -7649,27 +7672,7 @@
       paintTranscript();
       return;
     }
-    var el = null;
-    if (last.domKey && thread && thread.querySelector) {
-      try { el = thread.querySelector('.msg[data-dom-key="' + last.domKey + '"]'); } catch (e) { el = null; }
-    }
-    if (!el) {
-      var nodes = thread.querySelectorAll(".msg.assistant.streaming");
-      el = nodes.length ? nodes[nodes.length - 1] : null;
-    }
-    if (!el) {
-      paintTranscript();
-      return;
-    }
-    var body = el.querySelector(".body");
-    if (!body) {
-      paintTranscript();
-      return;
-    }
-    // Same markdown as the settled message, so lists and checkboxes do not jump when the reply ends.
-    var follow = followWanted();
-    body.innerHTML = renderAssistantHTML(last.text || "", true);
-    if (follow) scrollTranscript(true);
+    if (!patchLiveMessage(".msg.assistant.streaming", ".body", last)) paintTranscript();
   }
 
   // Patch only the pending tool card's output while it runs; a full transcript
@@ -7704,16 +7707,11 @@
       paintTranscript();
       return;
     }
-    var nodes = thread.querySelectorAll(".msg.thinking");
-    var el = nodes.length ? nodes[nodes.length - 1] : null;
-    var body = el && el.querySelector(".thinking-body");
-    if (!body) {
+    var el = patchLiveMessage(".msg.thinking", ".thinking-body", last);
+    if (!el) {
       paintTranscript();
       return;
     }
-    var follow = followWanted();
-    body.innerHTML = renderAssistantHTML(last.text || "", true);
-    if (follow) scrollTranscript(true);
     if (followThinking && last.streaming && followDismissedKey !== ensureDomKey(last)) {
       var fold = el.querySelector(".thinking-fold");
       if (fold && !fold.open) {

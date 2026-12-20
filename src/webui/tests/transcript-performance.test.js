@@ -37,6 +37,38 @@ test("settled markdown is rendered once and reused, streaming stays fresh", () =
   assert.equal(parses, 2);
 });
 
+test("streaming renders skip syntax highlighting until the message settles", () => {
+  const code = section("  function highlightFences(", "  function ensureDomKey(");
+  let highlights = 0;
+  const document = {
+    createElement() {
+      return {
+        _html: "",
+        set innerHTML(v) { this._html = v; },
+        get innerHTML() { return this._html; },
+        querySelectorAll() { return [{ nodeType: 1 }]; },
+      };
+    },
+  };
+  const context = {
+    marked: { parse: (raw) => raw },
+    DOMPurify: { sanitize: (html) => html },
+    window: { ansiToHtml: (raw) => raw },
+    document,
+    hljs: { highlightElement() { highlights++; } },
+  };
+  vm.runInNewContext(code, context);
+  assert.equal(context.renderAssistantHTML("<pre><code>x</code></pre>"), "<pre><code>x</code></pre>");
+  assert.equal(highlights, 1);
+  assert.equal(context.renderAssistantHTML("<pre><code>x + y</code></pre>", true), "<pre><code>x + y</code></pre>");
+  assert.equal(highlights, 1, "streaming must not run highlight.js per delta");
+});
+
+test("assistant and thinking streams share one patch path", () => {
+  assert.match(app, /function patchStreamingBubble\(target\)[\s\S]*?patchLiveMessage\(/);
+  assert.match(app, /function patchThinking\(\)[\s\S]*?patchLiveMessage\(/);
+});
+
 test("tool output patches only the pending card body", () => {
   const code = section("  function patchToolOutput(", "  function patchThinking(");
   let painted = 0;
