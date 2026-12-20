@@ -51,8 +51,26 @@ function makeNow({ sideTab = "now" } = {}) {
   const nodes = new Map();
   const lookups = [];
   const attached = [];
+  let clock = Date.now();
+  let nextTimer = 0;
+  const timers = [];
+  const RealDate = Date;
+  class FakeDate extends RealDate {
+    constructor(...args) { if (args.length === 0) super(clock); else super(...args); }
+    static now() { return clock; }
+  }
   const sandbox = {
     sideTab: sideTab,
+    Date: FakeDate,
+    setTimeout(fn, delay) {
+      const id = ++nextTimer;
+      timers.push({ id, fn, delay, live: true });
+      return id;
+    },
+    clearTimeout(id) {
+      const timer = timers.find((entry) => entry.id === id);
+      if (timer) timer.live = false;
+    },
     attachAgent(id) { attached.push(id); },
     document: {
       getElementById(id) {
@@ -92,6 +110,15 @@ function makeNow({ sideTab = "now" } = {}) {
       return nodes.get("now-watches");
     },
     setTab(tab) { sandbox.sideTab = tab; },
+    clockNow() { return clock; },
+    pendingTimers() { return timers.filter((entry) => entry.live); },
+    advance(ms) {
+      clock += ms;
+      const timer = timers.find((entry) => entry.live);
+      if (!timer) return;
+      timer.live = false;
+      timer.fn();
+    },
   };
 }
 
@@ -183,6 +210,54 @@ test("a recurring watch shows its interval next to the next fire time", () => {
     { id: "watch-3", kind: "interval", every: "30m", fire_at: new Date(Date.now() + 60000).toISOString(), message: "poll the queue" },
   ]);
   assert.equal(list.children[0].children[0].textContent, "every 30m · in 1m");
+});
+
+test("a timed watch shows a live countdown right before its Off button", () => {
+  const now = makeNow();
+  const base = now.clockNow();
+  const list = now.renderWatches([
+    { id: "watch-c", kind: "time", fire_at: new Date(base + 62000).toISOString(), message: "check" },
+  ]);
+  const row = list.children[0];
+  assert.equal(row.children.length, 4);
+  assert.equal(row.children[2].className, "now-watch-count");
+  assert.equal(row.children[2].textContent, "1m 02s");
+  assert.equal(row.children[3].textContent, "Off");
+  assert.equal(now.pendingTimers().length, 1);
+  assert.equal(now.pendingTimers()[0].delay, 1000);
+  now.advance(1000);
+  assert.equal(row.children[2].textContent, "1m 01s");
+  assert.equal(now.pendingTimers()[0].delay, 1000);
+});
+
+test("a file watch has no countdown", () => {
+  const now = makeNow();
+  const list = now.renderWatches([
+    { id: "watch-f", kind: "file", path: "/tmp/log", message: "watch the log" },
+  ]);
+  assert.equal(list.children[0].children.length, 3);
+  assert.equal(list.children[0].children[0].textContent, "on /tmp/log");
+});
+
+test("watch countdown precision and update rate follow the remaining time", () => {
+  const now = makeNow();
+  const base = now.clockNow();
+  const label = (ms) => vm.runInContext("watchCountdownLabel(" + ms + ")", now.sandbox);
+  assert.equal(label(45000), "45s");
+  assert.equal(label(62000), "1m 02s");
+  assert.equal(label(3599000), "59m 59s");
+  assert.equal(label(3600000), "1h 00m");
+  assert.equal(label(2 * 86400000 + 3 * 3600000), "2d 03h");
+  let list = now.renderWatches([
+    { id: "watch-h", kind: "time", fire_at: new Date(base + 90 * 60000).toISOString(), message: "hour" },
+  ]);
+  assert.equal(list.children[0].children[2].textContent, "1h 30m");
+  assert.equal(now.pendingTimers()[0].delay, 15000);
+  list = now.renderWatches([
+    { id: "watch-d", kind: "time", fire_at: new Date(base + 2 * 86400000 + 3 * 3600000).toISOString(), message: "day" },
+  ]);
+  assert.equal(list.children[0].children[2].textContent, "2d 03h");
+  assert.equal(now.pendingTimers()[0].delay, 60000);
 });
 
 test("an empty watch list keeps the quiet hint", () => {

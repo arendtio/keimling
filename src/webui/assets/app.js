@@ -11961,6 +11961,8 @@
   }
 
   var nowWatchesDrawn = null;
+  var nowWatchCountdowns = [];
+  var nowWatchCountdownTimer = 0;
 
   // A short distance to a wake: minutes, then hours, then days.
   function watchAgoLabel(ms) {
@@ -11970,6 +11972,62 @@
     var hrs = Math.round(min / 60);
     if (hrs < 48) return "in " + hrs + "h";
     return "in " + Math.round(hrs / 24) + "d";
+  }
+
+  // Countdown text: precision follows the remaining time.
+  function watchCountdownLabel(ms) {
+    if (ms <= 0) return "now";
+    var sec = Math.ceil(ms / 1000);
+    function pad(n) { return n < 10 ? "0" + n : String(n); }
+    if (sec < 60) return sec + "s";
+    if (sec < 3600) {
+      var m = Math.floor(sec / 60);
+      var s = sec % 60;
+      return m + "m " + pad(s) + "s";
+    }
+    if (sec < 86400) {
+      var h = Math.floor(sec / 3600);
+      var min = Math.floor((sec % 3600) / 60);
+      return h + "h " + pad(min) + "m";
+    }
+    var d = Math.floor(sec / 86400);
+    var hr = Math.floor((sec % 86400) / 3600);
+    return d + "d " + pad(hr) + "h";
+  }
+
+  // Update interval: coarser labels tick less often.
+  function watchCountdownDelay(ms) {
+    if (ms < 3600000) return 1000;
+    if (ms < 86400000) return 15000;
+    return 60000;
+  }
+
+  function stopWatchCountdownTimer() {
+    if (nowWatchCountdownTimer && typeof clearTimeout === "function") clearTimeout(nowWatchCountdownTimer);
+    nowWatchCountdownTimer = 0;
+  }
+
+  function scheduleWatchCountdownTick() {
+    stopWatchCountdownTimer();
+    if (!nowWatchCountdowns.length || typeof setTimeout !== "function") return;
+    var delay = 0;
+    for (var i = 0; i < nowWatchCountdowns.length; i++) {
+      var ms = nowWatchCountdowns[i].fireAt - Date.now();
+      nowWatchCountdowns[i].ms = ms;
+      var d = watchCountdownDelay(ms);
+      if (!delay || d < delay) delay = d;
+    }
+    nowWatchCountdownTimer = setTimeout(updateWatchCountdowns, delay);
+  }
+
+  function updateWatchCountdowns() {
+    nowWatchCountdownTimer = 0;
+    for (var i = 0; i < nowWatchCountdowns.length; i++) {
+      var entry = nowWatchCountdowns[i];
+      entry.ms = entry.fireAt - Date.now();
+      entry.el.textContent = watchCountdownLabel(entry.ms);
+    }
+    scheduleWatchCountdownTick();
   }
 
   // The waking side of a watch: when it fires, or what it waits for.
@@ -12022,6 +12080,17 @@
     row.appendChild(when);
     row.appendChild(what);
 
+    var kind = w.kind || "time";
+    var fireMs = Date.parse(w.fire_at);
+    if (!watchInactive(w) && kind !== "file" && kind !== "command" && !isNaN(fireMs)) {
+      var count = document.createElement("span");
+      count.className = "now-watch-count";
+      var left = fireMs - Date.now();
+      count.textContent = watchCountdownLabel(left);
+      row.appendChild(count);
+      nowWatchCountdowns.push({ el: count, fireAt: fireMs, ms: left });
+    }
+
     var off = document.createElement("button");
     off.type = "button";
     off.className = "now-watch-btn";
@@ -12061,14 +12130,17 @@
     var inactive = sorted.filter(watchInactive);
     if (showInactiveWatches) items = items.concat(inactive);
     var sig = JSON.stringify([showInactiveWatches, inactive.length, items.map(function (w) {
-      return [w.id, w.kind || "", w.message || "", w.path || "", w.command || "", w.every || "", w.exited || "", !!w.disabled];
+      return [w.id, w.kind || "", w.message || "", w.path || "", w.command || "", w.every || "", w.every_ns || "", w.fire_at || "", w.fired_at || "", w.exited || "", !!w.disabled];
     })]);
     if (sig === nowWatchesDrawn) return;
     nowWatchesDrawn = sig;
+    stopWatchCountdownTimer();
+    nowWatchCountdowns = [];
     holder.innerHTML = "";
     var empty = document.getElementById("now-watches-empty");
     if (empty) empty.hidden = items.length > 0 || inactive.length > 0;
     items.forEach(function (w) { holder.appendChild(nowWatchRow(w)); });
+    scheduleWatchCountdownTick();
     if (!inactive.length) return;
     var more = document.createElement("li");
     more.className = "now-watch-more";
