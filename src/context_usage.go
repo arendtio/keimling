@@ -19,6 +19,19 @@ func historyItemCost(raw json.RawMessage) int {
 	if err != nil || norm == nil {
 		return 0
 	}
+	var item map[string]json.RawMessage
+	if json.Unmarshal(raw, &item) == nil && isReasoningItem(item) {
+		cost := 0
+		if text := readableReasoning(item); text != "" {
+			if msg, merr := reasoningTextMessage(text); merr == nil {
+				cost += len(msg)/3 + 16
+			}
+		}
+		if encryptedBlob(item) != "" {
+			cost += len(norm)/3 + 16
+		}
+		return cost
+	}
 	return len(norm)/3 + 16
 }
 
