@@ -50,7 +50,9 @@
   the saved path plus metadata; binary data does not enter the chat context.
   Missing capability flags are a clear error (and a Settings warning), not a
   guessed fallback. Image, video, and audio generation are supported in the
-  first slice.
+  first slice. Generated files appear inline in the chat transcript: images as
+  column-width previews with a focus overlay/download button, audio and video
+  with small players and download links.
 - Generated images and audio can be passed to later delegate calls via `image`
   and `audio` on models with `sees_images` / `hears_audio`; generated video
   model input remains a later step.

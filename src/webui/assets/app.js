@@ -73,6 +73,10 @@
   var artifactResize = document.getElementById("artifact-resize");
   var artifactModeDock = document.getElementById("artifact-mode-dock");
   var artifactModeOverlay = document.getElementById("artifact-mode-overlay");
+  var mediaOverlay = document.getElementById("media-overlay");
+  var mediaOverlayImage = document.getElementById("media-overlay-image");
+  var mediaOverlayDownload = document.getElementById("media-overlay-download");
+  var mediaOverlayClose = document.getElementById("media-overlay-close");
   var contextCompactBtn = document.getElementById("context-compact-btn");
   var contextCompactStatus = document.getElementById("context-compact-status");
   var shellEl = document.querySelector(".shell");
@@ -6313,6 +6317,98 @@
     return Math.round(s) + "s";
   }
 
+  function generatedMediaFiles(m) {
+    if (!m || m.role !== "tool_group" || !m.result) return [];
+    var out = [];
+    var re = /(?:^|\n)Generated (image|audio|video) saved to ([^\n]+)/g;
+    var match;
+    while ((match = re.exec(String(m.result)))) {
+      var path = String(match[2] || "").trim();
+      if (path) out.push({ kind: match[1], path: path });
+    }
+    return out;
+  }
+
+  function mediaBaseName(path) {
+    var parts = String(path || "").split(/[\\/]/);
+    return parts[parts.length - 1] || "file";
+  }
+
+  function mediaFileURL(path, download) {
+    var u = new URL(apiURL("/api/workspace-file"), window.location.href);
+    u.searchParams.set("path", String(path || ""));
+    var sec = pageAccessSecret();
+    if (sec) u.searchParams.set("access_secret", sec);
+    if (download) u.searchParams.set("download", "1");
+    return u.toString();
+  }
+
+  function openMediaOverlay(path) {
+    if (!mediaOverlay || !mediaOverlayImage) return;
+    var src = mediaFileURL(path, false);
+    var name = mediaBaseName(path);
+    mediaOverlayImage.src = src;
+    mediaOverlayImage.alt = name;
+    if (mediaOverlayDownload) {
+      mediaOverlayDownload.href = mediaFileURL(path, true);
+      mediaOverlayDownload.setAttribute("download", name);
+    }
+    mediaOverlay.hidden = false;
+    document.body.classList.add("media-overlay-open");
+    if (mediaOverlayClose) mediaOverlayClose.focus();
+  }
+
+  function closeMediaOverlay() {
+    if (!mediaOverlay || mediaOverlay.hidden) return;
+    mediaOverlay.hidden = true;
+    if (mediaOverlayImage) {
+      mediaOverlayImage.removeAttribute("src");
+      mediaOverlayImage.alt = "";
+    }
+    document.body.classList.remove("media-overlay-open");
+  }
+
+  function appendGeneratedMedia(parent, m) {
+    var files = generatedMediaFiles(m);
+    files.forEach(function (f) {
+      var src = mediaFileURL(f.path, false);
+      var dl = mediaFileURL(f.path, true);
+      var name = mediaBaseName(f.path);
+      if (f.kind === "image") {
+        var fig = document.createElement("figure");
+        fig.className = "msg-media msg-image";
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "msg-image-open";
+        btn.setAttribute("aria-label", "Open image preview");
+        var img = document.createElement("img");
+        img.src = src;
+        img.alt = "Generated image";
+        img.loading = "lazy";
+        btn.appendChild(img);
+        btn.addEventListener("click", function () { openMediaOverlay(f.path); });
+        fig.appendChild(btn);
+        parent.appendChild(fig);
+        return;
+      }
+      var box = document.createElement("div");
+      box.className = "msg-media msg-" + f.kind;
+      var player = document.createElement(f.kind === "video" ? "video" : "audio");
+      player.controls = true;
+      player.preload = "metadata";
+      player.src = src;
+      if (f.kind === "video") player.playsInline = true;
+      box.appendChild(player);
+      var link = document.createElement("a");
+      link.className = "msg-media-download";
+      link.href = dl;
+      link.setAttribute("download", name);
+      link.textContent = "Download";
+      box.appendChild(link);
+      parent.appendChild(box);
+    });
+  }
+
   function toolCard(m) {
     var name = m.name || "tool";
     var cmd = m.command || m.text || name;
@@ -6511,6 +6607,7 @@
       var card = toolCard(m);
       stampMessageEl(card, m, m.role);
       parent.appendChild(card);
+      appendGeneratedMedia(parent, m);
       return m.role;
     }
     if ((m.role || "") === "thinking") {
@@ -10608,6 +10705,18 @@
     if (!artifactPane || artifactPane.hidden || sideTab !== "now") return;
     renderSidePerf();
   }, 1000);
+  if (mediaOverlay) {
+    mediaOverlay.addEventListener("click", function (e) {
+      if (e.target === mediaOverlay || (e.target && e.target.classList && e.target.classList.contains("media-overlay-stage"))) closeMediaOverlay();
+    });
+  }
+  if (mediaOverlayClose) mediaOverlayClose.addEventListener("click", closeMediaOverlay);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && mediaOverlay && !mediaOverlay.hidden) {
+      e.preventDefault();
+      closeMediaOverlay();
+    }
+  });
   if (artifactClose) {
     artifactClose.addEventListener("click", closeArtifactPane);
   }

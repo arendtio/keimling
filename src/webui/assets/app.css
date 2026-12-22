@@ -1670,6 +1670,121 @@ button.wide { width: 100%; max-width: 100%; }
   font-style: italic;
 }
 .msg.thinking { padding: 0.15rem 0; }
+.msg-media {
+  max-width: 100%;
+  min-width: 0;
+  margin: 0.45rem 0.2rem 0.15rem;
+}
+.msg-image { padding: 0; }
+.msg-image-open {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.msg-image-open img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.msg-audio,
+.msg-video {
+  display: grid;
+  gap: 0.35rem;
+  width: min(32rem, 100%);
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-sizing: border-box;
+}
+.msg-audio audio {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+.msg-video video {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: 60vh;
+  border-radius: calc(var(--radius) - 4px);
+  background: #000;
+}
+.msg-media-download {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--fg);
+  background: transparent;
+  font-size: 0.78rem;
+  text-decoration: none;
+}
+.msg-media-download:hover {
+  background: var(--panel-2);
+}
+.media-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3.5rem 1.25rem 1.25rem;
+  background: color-mix(in srgb, #08080a 82%, transparent);
+  box-sizing: border-box;
+}
+.media-overlay[hidden] { display: none; }
+.media-overlay-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.media-overlay-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+}
+.media-overlay-actions {
+  position: fixed;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 2;
+  display: flex;
+  gap: 0.35rem;
+}
+.media-overlay-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.32rem 0.65rem;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  border-radius: 8px;
+  color: #fff;
+  background: rgba(20, 20, 24, 0.78);
+  font-size: 0.82rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+.media-overlay-btn:hover {
+  background: rgba(44, 44, 52, 0.94);
+}
+body.media-overlay-open { overflow: hidden; }
+.msg.thinking { padding: 0.15rem 0; }
 .msg.thinking .thinking-fold > summary {
   cursor: pointer;
   list-style: none;

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -276,6 +277,7 @@ func newAppServer(opts appServerOpts) *appServer {
 	s.mux.Handle("/api/branch", s.requireSecret(http.HandlerFunc(s.handleBranch)))
 	s.mux.Handle("/api/branch/select", s.requireSecret(http.HandlerFunc(s.handleBranchSelect)))
 	s.mux.Handle("/api/attachments", s.requireSecret(http.HandlerFunc(s.handleAttachment)))
+	s.mux.Handle("/api/workspace-file", s.requireSecret(http.HandlerFunc(s.handleWorkspaceFile)))
 	s.mux.Handle("/api/files", s.requireSecret(http.HandlerFunc(s.handleWorkspaceFiles)))
 	s.mux.Handle("/api/stop", s.requireSecret(http.HandlerFunc(s.handleStop)))
 	s.mux.Handle("/api/newchat", s.requireSecret(http.HandlerFunc(s.handleNewChat)))
@@ -3555,6 +3557,63 @@ func (s *appServer) handleMessage(w http.ResponseWriter, r *http.Request) {
 // workspaceMentionThread is the workspace thread a mention is recorded on.
 // The agent instance's own thread id is not a workspace thread. When the
 // worker is sitting on that placeholder, the mention moves to a real thread.
+func (s *appServer) handleWorkspaceFile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.agent == nil {
+		http.Error(w, "no agent", http.StatusServiceUnavailable)
+		return
+	}
+	raw := strings.TrimSpace(r.URL.Query().Get("path"))
+	if raw == "" {
+		http.Error(w, "path required", http.StatusBadRequest)
+		return
+	}
+	root := strings.TrimSpace(s.agent.Cfg.WorkspaceRoot)
+	if root == "" {
+		http.Error(w, "no workspace", http.StatusForbidden)
+		return
+	}
+	abs := raw
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(root, abs)
+	}
+	abs, err := filepath.Abs(abs)
+	if err != nil || !pathInside(root, abs) {
+		http.Error(w, "path outside workspace", http.StatusForbidden)
+		return
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	name := filepath.Base(abs)
+	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	disp := "inline"
+	if v := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("download"))); v != "" && v != "0" && v != "false" {
+		disp = "attachment"
+	}
+	w.Header().Set("Content-Type", ct)
+	if cd := mime.FormatMediaType(disp, map[string]string{"filename": name}); cd != "" {
+		w.Header().Set("Content-Disposition", cd)
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=0")
+	http.ServeContent(w, r, name, st.ModTime(), f)
+}
+
 func (s *appServer) handleAttachment(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
