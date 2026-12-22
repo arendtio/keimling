@@ -3,11 +3,31 @@
 `delegate` has two modes.
 
 `tools: "none"` (the default) is one model call. It has no tools, no MCP, no
-file access, and no main conversation history; `source`, `context`, and `image`
-are the only inputs. This is the bounded second opinion.
+file access, and no main conversation history; `source`, `context`, `image`,
+and `audio` are the only inputs. This is the bounded second opinion.
 
 `tools: "all"` runs a nested agent loop with the caller's tools. It takes a
-task and context only; a source or image belongs to the tool-less mode.
+task and context only; a source, media, or model belongs to the tool-less mode.
+
+## Model selection and generation
+
+- `model` selects a configured model marked **Available to delegate** in
+  Settings. An omitted model keeps today's behavior (chat model, or the
+  image-analysis model when an image is passed).
+- Generation models carry `generates_images`, `generates_video`, or
+  `generates_audio`. Delegate calls the matching provider endpoint and writes
+  the result to `<workspace>/generated/` with a unique filename, returning the
+  absolute path instead of binary bytes in the context.
+- `modality` resolves a model that declares several generation capabilities;
+  `voice` selects the audio voice (default `alloy`). Generation calls reject
+  `source`, `image`, and `audio` inputs.
+- Generated images and audio feed later calls through `image: <path>` and
+  `audio: <path>` on a model that sees/hears them. Generated video is saved
+  for now; model video input is a later step.
+- Provider adapters currently use OpenAI-compatible `/images/generations`,
+  `/audio/speech`, and `/videos` (create, poll, content) plus OpenRouter's
+  `/images`; live provider response shapes should be verified when adding a
+  new provider.
 
 ## The nested loop
 

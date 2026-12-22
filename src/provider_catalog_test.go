@@ -57,6 +57,34 @@ func TestParseModelCatalogCapabilities(t *testing.T) {
 	}
 }
 
+func TestParseModelCatalogGenerationCapabilities(t *testing.T) {
+	raw := []byte(`{"data":[
+		{"id":"img","architecture":{"input_modalities":["text"],"output_modalities":["image"]}},
+		{"id":"vid","architecture":{"input_modalities":["text"],"output_modalities":["video"]}},
+		{"id":"aud","architecture":{"input_modalities":["text"],"output_modalities":["audio"]}},
+		{"id":"chat","architecture":{"input_modalities":["text"],"output_modalities":["text"]}}
+	]}`)
+	got, err := parseModelCatalog(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("%#v", got)
+	}
+	want := map[string]catalogModel{
+		"img":  {GeneratesImages: true},
+		"vid":  {GeneratesVideo: true},
+		"aud":  {GeneratesAudio: true},
+		"chat": {},
+	}
+	for _, m := range got {
+		w := want[m.ID]
+		if m.GeneratesImages != w.GeneratesImages || m.GeneratesVideo != w.GeneratesVideo || m.GeneratesAudio != w.GeneratesAudio {
+			t.Fatalf("%s %#v", m.ID, m)
+		}
+	}
+}
+
 func TestParseModelCatalogNumericPrice(t *testing.T) {
 	raw := []byte(`{"data":[{"id":"n","context_length":128000,"pricing":{"prompt":0.000001,"completion":0.000002}}]}`)
 	got, err := parseModelCatalog(raw)

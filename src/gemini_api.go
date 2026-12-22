@@ -153,6 +153,14 @@ func geminiContents(turns []chatTurn) []map[string]any {
 				parts = append(parts, map[string]any{"text": turn.Text})
 			}
 			for _, p := range turn.Parts {
+				if p.AudioData != "" {
+					mime := "audio/mpeg"
+					if p.AudioFormat == "wav" {
+						mime = "audio/wav"
+					}
+					parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": mime, "data": p.AudioData}})
+					continue
+				}
 				if p.ImageData != "" {
 					parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": p.ImageMIME, "data": p.ImageData}})
 				}

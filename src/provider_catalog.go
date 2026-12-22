@@ -26,6 +26,9 @@ type catalogModel struct {
 	Transcribes     bool   `json:"transcribes,omitempty"`
 	Speaks          bool   `json:"speaks,omitempty"`
 	Realtime        bool   `json:"realtime,omitempty"`
+	GeneratesImages bool   `json:"generates_images,omitempty"`
+	GeneratesVideo  bool   `json:"generates_video,omitempty"`
+	GeneratesAudio  bool   `json:"generates_audio,omitempty"`
 	// CapabilitiesKnown is false when the catalog has no capability fields,
 	// as with OpenAI's model list. Prefill then leaves the checkboxes alone.
 	CapabilitiesKnown bool `json:"capabilities_known,omitempty"`
@@ -230,6 +233,16 @@ func parseModelCatalog(b []byte) ([]catalogModel, error) {
 		}
 		if base := catalogAPIBase(row.API); base != "" {
 			m.BaseURL = base
+		}
+		for _, o := range outputs {
+			switch strings.ToLower(strings.TrimSpace(o)) {
+			case "image":
+				m.GeneratesImages = true
+			case "video":
+				m.GeneratesVideo = true
+			case "audio":
+				m.GeneratesAudio = true
+			}
 		}
 		if row.Go != nil {
 			m.Go = true

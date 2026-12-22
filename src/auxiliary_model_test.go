@@ -112,6 +112,11 @@ func TestAuxiliaryModelPrecedence(t *testing.T) {
 		runChat string
 		want    string
 	}{
+		{"decision purpose beats the auxiliary model", auxReview, Config{Model: "chat-model", AuxiliaryModel: "aux-model", DecisionModel: "decision-model"}, "", "decision-model"},
+		{"decision purpose beats the review flag", auxReview, Config{Model: "chat-model", DecisionModel: "decision-model", ReviewModel: "flag-model"}, "", "flag-model"},
+		{"empty decision purpose uses the auxiliary model", auxReview, Config{Model: "chat-model", AuxiliaryModel: "aux-model"}, "", "aux-model"},
+		{"empty decision purpose and auxiliary model use the chat model", auxReview, Config{Model: "chat-model"}, "", "chat-model"},
+		{"decision purpose does not affect other side tasks", auxFilter, Config{Model: "chat-model", AuxiliaryModel: "aux-model", DecisionModel: "decision-model"}, "", "aux-model"},
 		{"review flag beats the setting", auxReview, Config{Model: "chat-model", AuxiliaryModel: "aux-model", ReviewModel: "flag-model"}, "", "flag-model"},
 		{"autopilot flag beats the setting", auxPilot, Config{Model: "chat-model", AuxiliaryModel: "aux-model", PilotModel: "flag-model"}, "", "flag-model"},
 		{"thread title flag beats the auxiliary model", auxThreadTitle, Config{Model: "chat-model", AuxiliaryModel: "aux-model", DelegateFast: "flag-model"}, "", "flag-model"},
@@ -209,6 +214,43 @@ func TestAuxiliaryModelSettingsRoundTrip(t *testing.T) {
 	}
 	if got := a.auxiliaryModel(auxReview); got != "chat-model" {
 		t.Fatalf("cleared setting must use the chat model, got %q", got)
+	}
+}
+
+func TestDecisionPurposeSettingsRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	a := &Agent{Cfg: Config{Model: "chat-model", Mode: "auto", ConfigPath: path}}
+	s := &appServer{agent: a}
+	saved := "decision-model"
+	if err := s.applySettings(agentSettings{DecisionModel: &saved}); err != nil {
+		t.Fatal(err)
+	}
+	fc, err := readConfiguration(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fc.DecisionModel != "decision-model" || a.Cfg.DecisionModel != "decision-model" {
+		t.Fatalf("saved %q, config %q", a.Cfg.DecisionModel, fc.DecisionModel)
+	}
+	if got := s.settingsSnapshot()["decision_model"]; got != "decision-model" {
+		t.Fatalf("snapshot %v", got)
+	}
+	if err := s.applySettings(agentSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	if a.Cfg.DecisionModel != "decision-model" {
+		t.Fatalf("an absent field cleared the setting: %q", a.Cfg.DecisionModel)
+	}
+	empty := ""
+	if err := s.applySettings(agentSettings{DecisionModel: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	fc, err = readConfiguration(path)
+	if err != nil || fc.DecisionModel != "" {
+		t.Fatalf("stored %q, err %v", fc.DecisionModel, err)
+	}
+	if got := a.auxiliaryModel(auxReview); got != "chat-model" {
+		t.Fatalf("cleared decision purpose must fall back to the chat model, got %q", got)
 	}
 }
 

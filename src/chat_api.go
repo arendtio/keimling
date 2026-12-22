@@ -163,10 +163,12 @@ func chatReadAnswer(res *http.Response, family string) ([]byte, error) {
 
 // chatPart is one content part, stripped to what the non-Responses formats need.
 type chatPart struct {
-	Text      string
-	ImageMIME string
-	ImageData string
-	ImageURL  string
+	Text        string
+	ImageMIME   string
+	ImageData   string
+	ImageURL    string
+	AudioFormat string
+	AudioData   string
 }
 
 type chatCall struct {
@@ -308,9 +310,13 @@ func chatParts(raw json.RawMessage) ([]chatPart, string, error) {
 		return nil, s, nil
 	}
 	var rows []struct {
-		Type     string `json:"type"`
-		Text     string `json:"text"`
-		ImageURL string `json:"image_url"`
+		Type       string `json:"type"`
+		Text       string `json:"text"`
+		ImageURL   string `json:"image_url"`
+		InputAudio *struct {
+			Data   string `json:"data"`
+			Format string `json:"format"`
+		} `json:"input_audio"`
 	}
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return nil, "", err
@@ -322,6 +328,10 @@ func chatParts(raw json.RawMessage) ([]chatPart, string, error) {
 		case "input_text", "output_text", "text":
 			if row.Text != "" {
 				texts = append(texts, row.Text)
+			}
+		case "input_audio":
+			if row.InputAudio != nil && row.InputAudio.Data != "" {
+				parts = append(parts, chatPart{AudioFormat: row.InputAudio.Format, AudioData: row.InputAudio.Data})
 			}
 		case "input_image":
 			p := chatPart{ImageURL: row.ImageURL}

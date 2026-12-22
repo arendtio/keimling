@@ -39,3 +39,17 @@
 - **Fit criterion:** A caller with an `exec` grant can ask `tools: "all"` for a task that runs `exec`; a caller without that grant cannot. A call that would ask the user asks the same user. A `tools: "all"` request does not expose `delegate` or `finish_task` to the subagent, and the parent receives one answer rather than the subagent's tool transcript.
 - **Priority:** shall
 - **Status:** confirmed
+
+## Delegate model selection, generation, and media inputs
+
+- `delegate` accepts optional `model`, `modality`, `voice`, and `audio` fields.
+  `model` must name a configured model marked available to delegate.
+- A generation model (`generates_images`, `generates_video`, or
+  `generates_audio`) writes its result to `<workspace>/generated/` and returns
+  the saved path plus metadata; binary data does not enter the chat context.
+  Image, video, and audio generation are supported in the first slice.
+- Generated images and audio can be passed to later delegate calls via `image`
+  and `audio` on models with `sees_images` / `hears_audio`; generated video
+  model input remains a later step.
+- **Priority:** shall
+- **Status:** confirmed
