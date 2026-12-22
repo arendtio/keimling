@@ -120,12 +120,30 @@ func TestDelegateImageGenerationSavesFileAndChainsToVisionModel(t *testing.T) {
 
 func TestDelegateOpenRouterImageAndAllowList(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/images" {
+		if r.URL.Path != "/api/v1/chat/completions" {
 			http.NotFound(w, r)
 			return
 		}
+		var body struct {
+			Model      string   `json:"model"`
+			Modalities []string `json:"modalities"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Model != "image-model" && body.Model != "google/gemini-nano-banana-3:floor" {
+			t.Errorf("unexpected image model %q", body.Model)
+		}
+		if len(body.Modalities) == 0 || body.Modalities[0] != "image" {
+			t.Errorf("image request missing image modality: %+v", body)
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"b64_json": tinyPNG}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{
+				"role": "assistant",
+				"images": []map[string]any{{
+					"image_url": map[string]any{"url": "data:image/png;base64," + tinyPNG},
+				}},
+			}}},
+		})
 	}))
 	defer srv.Close()
 	providers := []modelProvider{{
@@ -134,6 +152,8 @@ func TestDelegateOpenRouterImageAndAllowList(t *testing.T) {
 			{ID: "chat-model"},
 			{ID: "image-model", GeneratesImages: true, Delegate: boolPtr(true)},
 			{ID: "hidden-image", GeneratesImages: true, Delegate: boolPtr(false)},
+			// Legacy saved model without generation/delegate flags.
+			{ID: "google/gemini-nano-banana-3:floor"},
 		},
 	}}
 	a := delegateAgentForTest(t, srv, providers)
@@ -141,6 +161,10 @@ func TestDelegateOpenRouterImageAndAllowList(t *testing.T) {
 	out, err := a.runDelegate(ctx, DelegateArgs{Model: "image-model", Task: "a shape", Profile: "fast"})
 	if err != nil || !strings.Contains(out, "Generated image saved to") {
 		t.Fatalf("out=%q err=%v", out, err)
+	}
+	out, err = a.runDelegate(ctx, DelegateArgs{Model: "google/gemini-nano-banana-3:floor", Modality: "image", Task: "a shape", Profile: "fast"})
+	if err != nil || !strings.Contains(out, "Generated image saved to") {
+		t.Fatalf("legacy model out=%q err=%v", out, err)
 	}
 	if _, err := a.runDelegate(ctx, DelegateArgs{Model: "hidden-image", Task: "a shape"}); err == nil || !strings.Contains(err.Error(), "not enabled for delegate") || !strings.Contains(err.Error(), "image-model") {
 		t.Fatalf("expected allow-list error listing enabled models, got %v", err)

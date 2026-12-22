@@ -106,11 +106,41 @@ func modelSupportsGeneration(m *providerModel, modality string) bool {
 	}
 	switch modality {
 	case "image":
-		return m.GeneratesImages
+		if m.GeneratesImages {
+			return true
+		}
 	case "video":
-		return m.GeneratesVideo
+		if m.GeneratesVideo {
+			return true
+		}
 	case "audio":
-		return m.GeneratesAudio || m.Speaks
+		if m.GeneratesAudio || m.Speaks {
+			return true
+		}
+	}
+	// Older saved models predate the generation flags. Recognize common model
+	// families so an explicit delegate model still works without a Settings
+	// round-trip; the user can always correct the flag there.
+	id := strings.ToLower(strings.TrimSpace(m.ID))
+	switch modality {
+	case "image":
+		for _, token := range []string{"nano-banana", "gpt-image", "dall-e", "dalle", "flux", "seedream", "imagen", "ideogram", "stable-diffusion", "sdxl", "midjourney", "recraft", "-image", "image-"} {
+			if strings.Contains(id, token) {
+				return true
+			}
+		}
+	case "video":
+		for _, token := range []string{"sora", "veo-", "kling", "runway", "pika", "seedance", "hailuo", "wan-", "-video", "video-"} {
+			if strings.Contains(id, token) {
+				return true
+			}
+		}
+	case "audio":
+		for _, token := range []string{"elevenlabs", "music", "suno", "lyria", "tts", "-audio", "audio-"} {
+			if strings.Contains(id, token) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -430,12 +460,53 @@ func validateImageBytes(data []byte) error {
 }
 
 func generateImage(ctx context.Context, c *Client, kind, base, model, prompt string) (generationOut, error) {
-	path := "/images/generations"
 	if kind == "openrouter" {
-		path = "/images"
+		// OpenRouter's image-capable chat models (e.g. Gemini Nano Banana)
+		// generate through /chat/completions with image modality.
+		body := map[string]any{
+			"model":      model,
+			"messages":   []map[string]any{{"role": "user", "content": prompt}},
+			"modalities": []string{"image", "text"},
+		}
+		raw, header, chatErr := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/chat/completions"), body, true)
+		if chatErr == nil {
+			ct := ""
+			if header != nil {
+				ct = strings.ToLower(header.Get("Content-Type"))
+			}
+			if strings.HasPrefix(ct, "image/") {
+				ext := generationExtFromHeader(header)
+				if ext == "" {
+					ext = sniffGeneratedExt(raw, "image")
+				}
+				return generationOut{Data: raw, Ext: ext}, nil
+			}
+			if out, err := decodeImageResponse(ctx, c, base, raw); err == nil {
+				return out, nil
+			} else {
+				chatErr = err
+			}
+		}
+		body = map[string]any{"model": model, "prompt": prompt}
+		raw, header, imgErr := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/images"), body, true)
+		if imgErr != nil {
+			return generationOut{}, fmt.Errorf("openrouter image chat: %v; /images: %v", chatErr, imgErr)
+		}
+		ct := ""
+		if header != nil {
+			ct = strings.ToLower(header.Get("Content-Type"))
+		}
+		if strings.HasPrefix(ct, "image/") {
+			ext := generationExtFromHeader(header)
+			if ext == "" {
+				ext = sniffGeneratedExt(raw, "image")
+			}
+			return generationOut{Data: raw, Ext: ext}, nil
+		}
+		return decodeImageResponse(ctx, c, base, raw)
 	}
 	body := map[string]any{"model": model, "prompt": prompt}
-	raw, header, err := generationRequest(ctx, c, http.MethodPost, generationURL(base, path), body, true)
+	raw, header, err := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/images/generations"), body, true)
 	if err != nil {
 		return generationOut{}, err
 	}

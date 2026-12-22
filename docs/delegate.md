@@ -32,9 +32,13 @@ task and context only; a source, media, or model belongs to the tool-less mode.
   `audio: <path>` on a model that sees/hears them. Generated video is saved
   for now; model video input is a later step.
 - Provider adapters currently use OpenAI-compatible `/images/generations`,
-  `/audio/speech`, and `/videos` (create, poll, content) plus OpenRouter's
-  `/images`; live provider response shapes should be verified when adding a
-  new provider.
+  `/audio/speech`, and `/videos` (create, poll, content). OpenRouter image
+  generation first tries `/chat/completions` with `modalities: ["image","text"]`
+  (needed by models such as Gemini Nano Banana) and falls back to `/images`.
+  Live provider response shapes should be verified when adding a new provider.
+- Older saved models without generation flags are inferred from common model-id
+  families (for example `nano-banana`, `gpt-image`, `elevenlabs`); Settings
+  checkboxes remain the authoritative override.
 
 ## The nested loop
 
