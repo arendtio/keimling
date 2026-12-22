@@ -8022,9 +8022,9 @@
     var parts = [];
     var sess = budget.session || {};
     if (sess.priced && sess.estimate_usd != null) {
-      parts.push("session " + formatUSD(sess.estimate_usd));
+      parts.push("chat " + formatUSD(sess.estimate_usd));
     } else if ((sess.input_tokens || 0) + (sess.output_tokens || 0) > 0) {
-      parts.push("session " + ((sess.input_tokens || 0) + (sess.output_tokens || 0)) + " tok");
+      parts.push("chat " + ((sess.input_tokens || 0) + (sess.output_tokens || 0)) + " tok");
     }
     var prov = budget.provider || {};
     if (prov.supported) {
@@ -8044,7 +8044,7 @@
     }
     budgetLineEl.textContent = parts.length ? parts.join(" · ") : "—";
     var tip = [];
-    if (sess.priced && sess.estimate_usd != null) tip.push("Session estimate from token usage × model prices");
+    if (sess.priced && sess.estimate_usd != null) tip.push("Chat cost from recorded model calls");
     if (prov.supported && prov.error) tip.push(prov.error);
     if (prov.account_remaining_usd != null) tip.push("OpenRouter account credits minus usage");
     if (prov.account_error) tip.push(prov.account_error);
