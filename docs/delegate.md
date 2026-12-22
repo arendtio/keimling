@@ -17,10 +17,11 @@ task and context only; a source, media, or model belongs to the tool-less mode.
   model keeps today's behavior (chat model, or the image-analysis model when
   an image is passed).
 - Generation models carry `generates_images`, `generates_video`, or
-  `generates_audio` (and legacy speech-synthesis `speaks` counts as audio
-  generation). Delegate calls the matching provider endpoint and writes the
-  result to `<workspace>/generated/` with a unique filename, returning the
-  absolute path instead of binary bytes in the context.
+  `generates_audio`. Delegate calls the matching provider endpoint and writes
+  the result to `<workspace>/generated/` with a unique filename, returning the
+  absolute path instead of binary bytes in the context. `speaks` does not
+  imply `generates_audio`; a model saved without flags gets a Settings warning
+  and a clear delegate error.
 - `modality` resolves a model that declares several generation capabilities
   and `voice` selects the audio voice; both require an explicit `model` and
   are rejected otherwise. An empty `voice` is omitted from the request rather
@@ -36,9 +37,12 @@ task and context only; a source, media, or model belongs to the tool-less mode.
   generation first tries `/chat/completions` with `modalities: ["image","text"]`
   (needed by models such as Gemini Nano Banana) and falls back to `/images`.
   Live provider response shapes should be verified when adding a new provider.
-- Older saved models without generation flags are inferred from common model-id
-  families (for example `nano-banana`, `gpt-image`, `elevenlabs`); Settings
-  checkboxes remain the authoritative override.
+- OpenRouter routing variants (`:floor`, `:nitro`, …) are model-id suffixes,
+  not separate catalog entries. Lookup and catalog prefill match the base id
+  and send the saved variant id to the provider.
+- Older saved models without generation flags are not inferred from their model
+  names. Settings warns that capability flags are missing, and delegate returns
+  an explicit error naming the missing flags.
 
 ## The nested loop
 

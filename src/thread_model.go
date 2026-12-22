@@ -163,29 +163,48 @@ func (a *Agent) chatModelLock() (locked bool, source string, unresolved bool, sa
 }
 
 // findProviderModel returns the configured model. When several providers have
-// the same id, preferProvider wins if it has that id.
+// the same id, preferProvider wins if it has that id. A request for the base id
+// also finds a saved OpenRouter routing variant such as :floor or :nitro.
 func findProviderModel(providers []modelProvider, modelID, preferProvider string) (*modelProvider, *providerModel) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
 		return nil, nil
 	}
-	var firstP *modelProvider
-	var firstM *providerModel
 	for i := range providers {
 		providers[i].ensureProviderModels()
-		m := providerModelByID(providers[i].Models, modelID)
-		if m == nil {
-			continue
-		}
-		if providers[i].ID == strings.TrimSpace(preferProvider) {
-			return &providers[i], m
-		}
-		if firstM == nil {
-			firstP = &providers[i]
-			firstM = m
-		}
 	}
-	return firstP, firstM
+	find := func(match func(string) bool) (*modelProvider, *providerModel) {
+		var firstP *modelProvider
+		var firstM *providerModel
+		for i := range providers {
+			m := providerModelByID(providers[i].Models, modelID)
+			if m == nil || !match(m.ID) {
+				m = nil
+				for j := range providers[i].Models {
+					if match(providers[i].Models[j].ID) {
+						m = &providers[i].Models[j]
+						break
+					}
+				}
+			}
+			if m == nil {
+				continue
+			}
+			if providers[i].ID == strings.TrimSpace(preferProvider) {
+				return &providers[i], m
+			}
+			if firstM == nil {
+				firstP = &providers[i]
+				firstM = m
+			}
+		}
+		return firstP, firstM
+	}
+	if p, m := find(func(id string) bool { return id == modelID }); p != nil {
+		return p, m
+	}
+	base := stripModelVariant(modelID)
+	return find(func(id string) bool { return stripModelVariant(id) == base })
 }
 
 func validateKnownModel(configPath, modelID string) error {

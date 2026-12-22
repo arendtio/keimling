@@ -407,6 +407,7 @@
   var provModelGenVideo = document.getElementById("prov-model-gen-video");
   var provModelGenAudio = document.getElementById("prov-model-gen-audio");
   var provModelDelegate = document.getElementById("prov-model-delegate");
+  var provModelFlagsWarning = document.getElementById("prov-model-flags-warning");
   var attachRow = document.getElementById("attach-row");
   var attachFileBtn = document.getElementById("attach-file");
   var attachInput = document.getElementById("attach-input");
@@ -1873,6 +1874,7 @@
     if (provModelCompletionPrice) provModelCompletionPrice.value = "";
     if (provModelInstructions) provModelInstructions.value = "";
     setModelCapabilities(null);
+    if (provModelFlagsWarning) provModelFlagsWarning.hidden = true;
   }
 
   function fillModelForm(m) {
@@ -1886,6 +1888,7 @@
     if (provModelCompletionPrice) provModelCompletionPrice.value = usdPerMillionFromToken(m.completion_price);
     if (provModelInstructions) provModelInstructions.value = m.instructions || "";
     setModelCapabilities(m);
+    if (provModelFlagsWarning) provModelFlagsWarning.hidden = m.flags_set !== false;
   }
 
   function providerByID(id) {
@@ -1987,6 +1990,7 @@
         if (m.generates_images) meta.push("image gen");
         if (m.generates_video) meta.push("video gen");
         if (m.generates_audio) meta.push("audio gen");
+        if (!m.flags_set) meta.push("flags missing");
         if (m.transcribes) meta.push("transcribes");
         if (m.realtime) meta.push("realtime");
         label.innerHTML = esc(m.name || m.id) +
@@ -2063,6 +2067,7 @@
       generates_video: !!(provModelGenVideo && provModelGenVideo.checked),
       generates_audio: !!(provModelGenAudio && provModelGenAudio.checked),
       delegate: !!(provModelDelegate && provModelDelegate.checked),
+      flags_set: true,
     };
     if (row.sees_images) row.use_images = true;
     if (row.hears_audio) row.use_audio = true;
@@ -9207,11 +9212,15 @@
   if (provEditBaseURL) provEditBaseURL.addEventListener("input", syncManagementKeyField);
   if (provModelNew) provModelNew.addEventListener("click", openModelFormAdd);
   if (provModelSave) provModelSave.addEventListener("click", saveEditorModel);
+  function modelVariantBase(id) {
+    return String(id || "").trim().replace(/:(floor|nitro|free|online|exacto|extended|thinking)$/i, "");
+  }
   function prefillFromCatalog() {
     if (!provModelID || !catalogCache.length) return;
     var id = provModelID.value.trim();
+    var base = modelVariantBase(id);
     for (var i = 0; i < catalogCache.length; i++) {
-      if (catalogCache[i].id === id) {
+      if (catalogCache[i].id === id || modelVariantBase(catalogCache[i].id) === base) {
         applyCatalogPrefill(catalogCache[i]);
         return;
       }

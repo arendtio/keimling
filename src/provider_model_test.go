@@ -84,6 +84,24 @@ func TestEstimateSessionUSD(t *testing.T) {
 	}
 }
 
+func TestFindProviderModelMatchesVariantBase(t *testing.T) {
+	providers := []modelProvider{{
+		ID: "or", Name: "OpenRouter", BaseURL: "https://openrouter.ai/api/v1",
+		ActiveModelID: "google/gemini-nano-banana-3:floor",
+		Models:        []providerModel{{ID: "google/gemini-nano-banana-3:floor", GeneratesImages: true}},
+	}}
+	p, m := findProviderModel(providers, "google/gemini-nano-banana-3", "or")
+	if p == nil || m == nil || m.ID != "google/gemini-nano-banana-3:floor" {
+		t.Fatalf("p=%#v m=%#v", p, m)
+	}
+	if stripModelVariant("meta/llama-3:free") != "meta/llama-3" {
+		t.Fatal("free variant not stripped")
+	}
+	if stripModelVariant("llama3:8b") != "llama3:8b" {
+		t.Fatal("non-routing colon must stay")
+	}
+}
+
 func TestPublicModelProvidersIncludesModels(t *testing.T) {
 	out := publicModelProviders([]modelProvider{{
 		ID: "1", Name: "N", BaseURL: "https://openrouter.ai/api/v1", APIKey: "secret",
@@ -100,7 +118,7 @@ func TestPublicModelProvidersIncludesModels(t *testing.T) {
 	if !ok || len(models) != 1 || models[0]["id"] != "m1" {
 		t.Fatalf("models=%#v", out[0]["models"])
 	}
-	if models[0]["generates_images"] != true || models[0]["delegate"] != true {
+	if models[0]["generates_images"] != true || models[0]["delegate"] != true || models[0]["flags_set"] != true {
 		t.Fatalf("generation flags missing: %#v", models[0])
 	}
 	if out[0]["resolved_kind"] != "openrouter" {

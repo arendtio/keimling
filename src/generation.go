@@ -80,6 +80,9 @@ func generationModality(m *providerModel, requested string) (string, error) {
 			return "", fmt.Errorf("modality must be image, video, or audio, not %q", requested)
 		}
 		if !modelSupportsGeneration(m, requested) {
+			if !m.FlagsSet {
+				return "", fmt.Errorf("model %q has no capability flags saved; enable %s generation in Settings", m.ID, requested)
+			}
 			return "", fmt.Errorf("model does not generate %s", requested)
 		}
 		return requested, nil
@@ -106,41 +109,11 @@ func modelSupportsGeneration(m *providerModel, modality string) bool {
 	}
 	switch modality {
 	case "image":
-		if m.GeneratesImages {
-			return true
-		}
+		return m.GeneratesImages
 	case "video":
-		if m.GeneratesVideo {
-			return true
-		}
+		return m.GeneratesVideo
 	case "audio":
-		if m.GeneratesAudio || m.Speaks {
-			return true
-		}
-	}
-	// Older saved models predate the generation flags. Recognize common model
-	// families so an explicit delegate model still works without a Settings
-	// round-trip; the user can always correct the flag there.
-	id := strings.ToLower(strings.TrimSpace(m.ID))
-	switch modality {
-	case "image":
-		for _, token := range []string{"nano-banana", "gpt-image", "dall-e", "dalle", "flux", "seedream", "imagen", "ideogram", "stable-diffusion", "sdxl", "midjourney", "recraft", "-image", "image-"} {
-			if strings.Contains(id, token) {
-				return true
-			}
-		}
-	case "video":
-		for _, token := range []string{"sora", "veo-", "kling", "runway", "pika", "seedance", "hailuo", "wan-", "-video", "video-"} {
-			if strings.Contains(id, token) {
-				return true
-			}
-		}
-	case "audio":
-		for _, token := range []string{"elevenlabs", "music", "suno", "lyria", "tts", "-audio", "audio-"} {
-			if strings.Contains(id, token) {
-				return true
-			}
-		}
+		return m.GeneratesAudio
 	}
 	return false
 }

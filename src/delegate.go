@@ -163,25 +163,37 @@ func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, err
 		if err != nil {
 			return "", err
 		}
+		// Use the configured id (including an OpenRouter variant such as :floor)
+		// for the provider call, not only the base id the caller typed.
+		actualModel := strings.TrimSpace(m.ID)
+		if actualModel == "" {
+			actualModel = modelArg
+		}
 		modality, err := generationModality(m, args.Modality)
 		if err != nil {
 			return "", err
+		}
+		if modality == "" && strings.TrimSpace(args.Voice) != "" {
+			if !m.FlagsSet {
+				return "", fmt.Errorf("model %q has no capability flags saved; enable audio generation in Settings", actualModel)
+			}
+			return "", fmt.Errorf("voice requires a model that generates audio")
 		}
 		if modality != "" {
 			if strings.TrimSpace(args.Image) != "" || strings.TrimSpace(args.Audio) != "" {
 				return "", errors.New("generation delegate takes no image or audio")
 			}
-			return a.runDelegateGeneration(ctx, modelArg, p, m, modality, args)
+			return a.runDelegateGeneration(ctx, actualModel, p, m, modality, args)
 		}
 		effort, err := delegateEffort(args.Profile)
 		if err != nil {
 			return "", err
 		}
 		if strings.TrimSpace(args.Image) != "" && !m.nativeImages() {
-			return "", fmt.Errorf("model %q cannot see images", modelArg)
+			return "", fmt.Errorf("model %q cannot see images", actualModel)
 		}
 		if strings.TrimSpace(args.Audio) != "" && !m.nativeAudio() {
-			return "", fmt.Errorf("model %q does not hear audio", modelArg)
+			return "", fmt.Errorf("model %q does not hear audio", actualModel)
 		}
 		if strings.TrimSpace(args.Audio) != "" {
 			format, data, err := readDelegateAudio(args.Audio)
@@ -190,7 +202,7 @@ func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, err
 			}
 			args.AudioFormat, args.AudioData = format, data
 		}
-		return a.delegateOnModel(ctx, modelArg, effort, args)
+		return a.delegateOnModel(ctx, actualModel, effort, args)
 	}
 	if modelArg == "" && (strings.TrimSpace(args.Modality) != "" || strings.TrimSpace(args.Voice) != "") {
 		return "", errors.New("delegate modality and voice require model set to a generation model")

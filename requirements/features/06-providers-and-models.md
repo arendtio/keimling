@@ -254,11 +254,13 @@ Speech synthesis is only the purpose choice for now. How spoken output is produc
 
 - Saved provider models carry `generates_images`, `generates_video`, and
   `generates_audio` capability flags plus `delegate` (available to delegate;
-  older saved models without the field stay available, unchecking removes one).
-  Catalog prefill recognises image/video/audio/speech output modalities, and
+  older saved models without the field stay available, unchecking removes one)
+  and `flags_set` (Settings warning when capability flags were never saved).
+  Catalog prefill recognises image/video/audio/speech output modalities and
+  matches OpenRouter routing variants (`:floor`, `:nitro`, …) to the base id;
   Settings lets the user correct or set the flags manually. `speaks` is for
   speech synthesis (TTS); `generates_audio` covers speech and music/audio
-  generators.
+  generators, with no model-name fallback guess.
 - Only models available to delegate can be selected by the `delegate` tool's
   `model` argument; errors list the currently enabled models.
 - `decision_model` is a normal purpose selector accepting any configured model

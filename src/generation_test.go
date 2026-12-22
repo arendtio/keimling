@@ -152,8 +152,8 @@ func TestDelegateOpenRouterImageAndAllowList(t *testing.T) {
 			{ID: "chat-model"},
 			{ID: "image-model", GeneratesImages: true, Delegate: boolPtr(true)},
 			{ID: "hidden-image", GeneratesImages: true, Delegate: boolPtr(false)},
-			// Legacy saved model without generation/delegate flags.
-			{ID: "google/gemini-nano-banana-3:floor"},
+			// OpenRouter routing variant on a saved model; caller may name the base id.
+			{ID: "google/gemini-nano-banana-3:floor", GeneratesImages: true},
 		},
 	}}
 	a := delegateAgentForTest(t, srv, providers)
@@ -162,9 +162,9 @@ func TestDelegateOpenRouterImageAndAllowList(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Generated image saved to") {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
-	out, err = a.runDelegate(ctx, DelegateArgs{Model: "google/gemini-nano-banana-3:floor", Modality: "image", Task: "a shape", Profile: "fast"})
+	out, err = a.runDelegate(ctx, DelegateArgs{Model: "google/gemini-nano-banana-3", Modality: "image", Task: "a shape", Profile: "fast"})
 	if err != nil || !strings.Contains(out, "Generated image saved to") {
-		t.Fatalf("legacy model out=%q err=%v", out, err)
+		t.Fatalf("variant base id out=%q err=%v", out, err)
 	}
 	if _, err := a.runDelegate(ctx, DelegateArgs{Model: "hidden-image", Task: "a shape"}); err == nil || !strings.Contains(err.Error(), "not enabled for delegate") || !strings.Contains(err.Error(), "image-model") {
 		t.Fatalf("expected allow-list error listing enabled models, got %v", err)
@@ -185,9 +185,6 @@ func TestDelegateAudioAndVideoGeneration(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			if body.Model == "audio-model" && (body.Input != "say hi" || body.Voice != "nova") {
 				t.Errorf("audio request %+v", body)
-			}
-			if body.Model == "legacy-tts" && (body.Input != "say hi" || body.Voice != "Bella") {
-				t.Errorf("legacy tts request %+v", body)
 			}
 			w.Header().Set("Content-Type", "audio/mpeg")
 			_, _ = w.Write(audioBytes)
@@ -232,9 +229,10 @@ func TestDelegateAudioAndVideoGeneration(t *testing.T) {
 	if data, err := os.ReadFile(path); err != nil || string(data) != string(audioBytes) {
 		t.Fatalf("audio file %q: %v %q", path, err, data)
 	}
-	// An older saved TTS model with speaks=true and no delegate field still works.
+	// A TTS flag alone does not imply audio generation; old flags missing is an
+	// explicit error telling the user to set capabilities in Settings.
 	out, err = a.runDelegate(ctx, DelegateArgs{Model: "legacy-tts", Task: "say hi", Voice: "Bella", Profile: "fast"})
-	if err != nil || !strings.Contains(out, "Generated audio saved to") {
+	if err == nil || !strings.Contains(err.Error(), "no capability flags saved") {
 		t.Fatalf("legacy tts out=%q err=%v", out, err)
 	}
 	// modality/voice without a generation model must not silently fall back to chat text.
