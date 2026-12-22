@@ -87,8 +87,7 @@ func (s *appServer) budgetSnapshot(ctx context.Context, refresh bool) map[string
 	p, active := s.budgetChatModel(providers, activeID)
 	spend := sessionSpendInfo{}
 	if s.agent != nil && s.agent.Client != nil {
-		spend.InputTokens = s.agent.Client.InputTokens
-		spend.OutputTokens = s.agent.Client.OutputTokens
+		spend.InputTokens, spend.OutputTokens = s.agent.Client.sessionTotals()
 	}
 	if usd, ok := estimateSessionUSD(spend.InputTokens, spend.OutputTokens, active); ok {
 		spend.EstimateUSD = usd

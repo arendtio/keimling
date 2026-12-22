@@ -143,8 +143,7 @@ func (a *Agent) adoptCompaction(job *compactionJob, result compactionResult) err
 	_ = a.updateHistoryIndex("")
 	a.CompactionFailures = 0
 	a.CompactionRetryAfter = time.Time{}
-	a.Client.InputTokens += result.inputTokens
-	a.Client.OutputTokens += result.outputTokens
+	a.Client.addUsage(result.inputTokens, result.outputTokens)
 	after := a.contextOccupancyEstimate()
 	a.reportCompaction("done", fmt.Sprintf("background applied · ~%d → ~%d tokens", before, after), job.started, true, nil)
 	return nil

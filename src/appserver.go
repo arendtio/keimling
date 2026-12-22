@@ -125,6 +125,9 @@ func newAppServer(opts appServerOpts) *appServer {
 		if s.agent.Shares == nil {
 			s.agent.Shares = newFileShareHub()
 		}
+		if s.agent.Client != nil && s.agent.Client.session == nil {
+			s.agent.Client.session = newSessionUsage(s.agent.Client.InputTokens, s.agent.Client.OutputTokens)
+		}
 		if base := strings.TrimSpace(s.agent.Cfg.PublicURL); base != "" {
 			s.agent.Shares.SetPublicBase(base)
 		}
@@ -4166,9 +4169,14 @@ func (s *appServer) newRunAgent(threadID string) (*Agent, error) {
 	if s.agent == nil || s.agent.Client == nil {
 		return nil, fmt.Errorf("no model client")
 	}
+	session := s.agent.Client.session
+	if session == nil {
+		session = newSessionUsage(s.agent.Client.InputTokens, s.agent.Client.OutputTokens)
+		s.agent.Client.session = session
+	}
 	b := &Agent{
 		Cfg:         s.agent.Cfg,
-		Client:      &Client{APIKey: s.agent.Client.APIKey, BaseURL: s.agent.Client.BaseURL, HTTP: s.agent.Client.HTTP, Parallel: s.agent.Client.Parallel, Spend: s.agent.Client.Spend, SessionID: s.agent.Client.SessionID},
+		Client:      &Client{APIKey: s.agent.Client.APIKey, BaseURL: s.agent.Client.BaseURL, HTTP: s.agent.Client.HTTP, Parallel: s.agent.Client.Parallel, Spend: s.agent.Client.Spend, SessionID: s.agent.Client.SessionID, session: session},
 		Skills:      s.agent.Skills,
 		MCP:         s.agent.MCP,
 		Credentials: s.agent.Credentials,

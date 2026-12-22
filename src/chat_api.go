@@ -396,8 +396,7 @@ func (c *Client) finishChatResponse(model, text string, calls []chatCall, inToke
 	}
 	out.Usage.InputTokens = inTokens
 	out.Usage.OutputTokens = outTokens
-	c.InputTokens += inTokens
-	c.OutputTokens += outTokens
+	c.addUsage(inTokens, outTokens)
 	c.spendUsage("chat", model, inTokens, outTokens)
 	if inTokens > 0 || outTokens > 0 {
 		c.LastMainUsage = MainUsage{Available: true, InputTokens: inTokens, OutputTokens: outTokens}

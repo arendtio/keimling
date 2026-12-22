@@ -16,16 +16,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 type Client struct {
-	APIKey        string
-	BaseURL       string
-	HTTP          *http.Client
-	InputTokens   int64
-	OutputTokens  int64
+	APIKey       string
+	BaseURL      string
+	HTTP         *http.Client
+	InputTokens  int64
+	OutputTokens int64
+	// session is shared by the clients of one process/session, including a
+	// forked run client, so session spend does not reset when a run starts.
+	session       *sessionUsage
 	LastMainUsage MainUsage
 	StreamText    func(string)
 	// StreamThinking is the readable reasoning text as it arrives.
@@ -52,6 +56,57 @@ type Client struct {
 	offeredToolNames []string
 }
 
+type sessionUsage struct {
+	input  atomic.Int64
+	output atomic.Int64
+}
+
+func newSessionUsage(input, output int64) *sessionUsage {
+	u := &sessionUsage{}
+	u.input.Store(input)
+	u.output.Store(output)
+	return u
+}
+
+func (u *sessionUsage) add(input, output int64) {
+	if u == nil {
+		return
+	}
+	if input != 0 {
+		u.input.Add(input)
+	}
+	if output != 0 {
+		u.output.Add(output)
+	}
+}
+
+func (u *sessionUsage) totals() (int64, int64) {
+	if u == nil {
+		return 0, 0
+	}
+	return u.input.Load(), u.output.Load()
+}
+
+// addUsage accounts one response on this client and on the shared session.
+func (c *Client) addUsage(inputTokens, outputTokens int64) {
+	if c == nil {
+		return
+	}
+	c.InputTokens += inputTokens
+	c.OutputTokens += outputTokens
+	c.session.add(inputTokens, outputTokens)
+}
+
+func (c *Client) sessionTotals() (int64, int64) {
+	if c == nil {
+		return 0, 0
+	}
+	if c.session != nil {
+		return c.session.totals()
+	}
+	return c.InputTokens, c.OutputTokens
+}
+
 // spendUsage reports the usage of one completed response to the ledger hook.
 func (c *Client) spendUsage(call, model string, inputTokens, outputTokens int64) {
 	if c == nil || c.Spend == nil || (inputTokens <= 0 && outputTokens <= 0) {
@@ -67,7 +122,7 @@ func (c *Client) spendUsage(call, model string, inputTokens, outputTokens int64)
 }
 
 func NewClient(key string) *Client {
-	return &Client{APIKey: key, BaseURL: defaultBaseURL, HTTP: &http.Client{Timeout: 180 * time.Second}}
+	return &Client{APIKey: key, BaseURL: defaultBaseURL, HTTP: &http.Client{Timeout: 180 * time.Second}, session: newSessionUsage(0, 0)}
 }
 
 type MainUsage struct {
@@ -311,8 +366,7 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 					return out, e
 				}
 				// Account every successful HTTP response once, including failed generations.
-				c.InputTokens += out.Usage.InputTokens
-				c.OutputTokens += out.Usage.OutputTokens
+				c.addUsage(out.Usage.InputTokens, out.Usage.OutputTokens)
 				c.spendUsage("chat", model, out.Usage.InputTokens, out.Usage.OutputTokens)
 				if out.Usage.InputTokens > 0 || out.Usage.OutputTokens > 0 {
 					c.LastMainUsage = MainUsage{Available: true, InputTokens: out.Usage.InputTokens, OutputTokens: out.Usage.OutputTokens, CachedTokens: out.Usage.InputDetails.CachedTokens, ReasoningTokens: out.Usage.OutputDetails.ReasoningTokens, EstimatedBefore: estimatedBefore}
@@ -597,8 +651,7 @@ func (c *Client) Summarize(ctx context.Context, model, source string, targetToke
 				if summary == "" {
 					return "", fmt.Errorf("summarization returned no text")
 				}
-				c.InputTokens += parsed.Usage.InputTokens
-				c.OutputTokens += parsed.Usage.OutputTokens
+				c.addUsage(parsed.Usage.InputTokens, parsed.Usage.OutputTokens)
 				c.spendUsage("compaction", model, parsed.Usage.InputTokens, parsed.Usage.OutputTokens)
 				return summary, nil
 			}
@@ -689,8 +742,7 @@ func (c *Client) FilterOutput(ctx context.Context, model, task, command, focus, 
 	if text == "" {
 		return "", fmt.Errorf("empty filtered output")
 	}
-	c.InputTokens += parsed.Usage.InputTokens
-	c.OutputTokens += parsed.Usage.OutputTokens
+	c.addUsage(parsed.Usage.InputTokens, parsed.Usage.OutputTokens)
 	c.spendUsage("filter", model, parsed.Usage.InputTokens, parsed.Usage.OutputTokens)
 	return text, nil
 }

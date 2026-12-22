@@ -77,8 +77,7 @@ func (c *Client) Pilot(ctx context.Context, model, reasoning, objective, report,
 	if e = json.Unmarshal(data, &out); e != nil {
 		return PilotDecision{}, e
 	}
-	c.InputTokens += out.Usage.InputTokens
-	c.OutputTokens += out.Usage.OutputTokens
+	c.addUsage(out.Usage.InputTokens, out.Usage.OutputTokens)
 	if out.Status == "failed" || out.Status == "incomplete" {
 		return PilotDecision{}, fmt.Errorf("autopilot response status %s", out.Status)
 	}
