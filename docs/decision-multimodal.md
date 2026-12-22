@@ -191,9 +191,15 @@ to it.
   (`delegate.go`, `generation.go`). An empty `voice` is omitted so
   provider-specific voices (e.g. Bella for ElevenLabs) are not replaced by a
   bogus default.
-- Providers: OpenAI-compatible and OpenRouter image endpoints, audio speech,
-  and async video create/poll/content; exact OpenRouter/video response shapes
-  should still be verified against live provider docs before relying on them.
+- Providers: OpenAI-compatible `/images/generations`, `/audio/speech`, and
+  `/videos` (create, poll, content); OpenRouter image-capable chat models use
+  `/chat/completions` with `modalities: ["image","text"]` (falling back to
+  `/images`). Exact OpenRouter/video response shapes should still be verified
+  against live provider docs before relying on them.
+- Older saved models without the new generation flags are recognized by common
+  model-id families (e.g. `nano-banana`, `gpt-image`, `elevenlabs`), so
+  delegation works before a Settings round-trip; explicit Settings flags remain
+  authoritative and can correct the guess.
 - Chaining: generated images work as delegate image input; generated audio
   works as delegate audio input for models with `hears_audio` (converted for
   Responses, Chat Completions, and Gemini; Anthropic Messages skips audio).
