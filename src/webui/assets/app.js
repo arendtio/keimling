@@ -1894,6 +1894,7 @@
     modelFormOriginalID = "";
     modelFormOriginalProvider = "";
     clearModelForm();
+    if (provModelDelegate) provModelDelegate.checked = true;
     fillModelProviderSelect(activeProviderID);
     if (provModelEditorTitle) provModelEditorTitle.textContent = "Add model";
     if (provModelEditor) provModelEditor.hidden = false;
@@ -1947,8 +1948,11 @@
             /google|generativelanguage/.test(m.base_url) ? "gemini" : "responses";
           meta.push(viaGo ? fam + " go" : fam);
         }
+        if (m.speaks) meta.push("speech");
+        if (m.generates_images) meta.push("image gen");
+        if (m.generates_video) meta.push("video gen");
+        if (m.generates_audio) meta.push("audio gen");
         if (m.transcribes) meta.push("transcribes");
-        if (m.speaks) meta.push("speaks");
         if (m.realtime) meta.push("realtime");
         label.innerHTML = esc(m.name || m.id) +
           '<span class="profile-meta">' + esc(meta.join(" · ")) + "</span>";
@@ -2103,7 +2107,6 @@
     if (provModelGenImages) provModelGenImages.checked = !!(m && m.generates_images);
     if (provModelGenVideo) provModelGenVideo.checked = !!(m && m.generates_video);
     if (provModelGenAudio) provModelGenAudio.checked = !!(m && m.generates_audio);
-    if (provModelDelegate) provModelDelegate.checked = !!(m && m.delegate);
     if (provModelTranscribes) provModelTranscribes.checked = !!(m && m.transcribes);
     if (provModelSpeaks) provModelSpeaks.checked = !!(m && m.speaks);
     if (provModelRealtime) provModelRealtime.checked = !!(m && m.realtime);

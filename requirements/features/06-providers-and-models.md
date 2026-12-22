@@ -253,11 +253,14 @@ Speech synthesis is only the purpose choice for now. How spoken output is produc
 ## Generation capabilities and delegate allow-list
 
 - Saved provider models carry `generates_images`, `generates_video`, and
-  `generates_audio` capability flags plus `delegate` (available to delegate).
-  Catalog prefill recognises image/video/audio output modalities, and Settings
-  lets the user correct or set the flags manually.
-- Only models marked `delegate` can be selected by the `delegate` tool's
-  `model` argument; regular chat models remain usable when enabled there.
+  `generates_audio` capability flags plus `delegate` (available to delegate;
+  older saved models without the field stay available, unchecking removes one).
+  Catalog prefill recognises image/video/audio/speech output modalities, and
+  Settings lets the user correct or set the flags manually. `speaks` is for
+  speech synthesis (TTS); `generates_audio` covers speech and music/audio
+  generators.
+- Only models available to delegate can be selected by the `delegate` tool's
+  `model` argument; errors list the currently enabled models.
 - `decision_model` is a normal purpose selector accepting any configured model
   (text or dedicated decision model), with fallback to `auxiliary_model` and
   then the chat model.

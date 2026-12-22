@@ -22,10 +22,10 @@ type providerModel struct {
 	Speaks          bool   `json:"speaks,omitempty"`
 	Realtime        bool   `json:"realtime,omitempty"`
 	// Generation capabilities and delegate allow-list opt-in.
-	GeneratesImages bool `json:"generates_images,omitempty"`
-	GeneratesVideo  bool `json:"generates_video,omitempty"`
-	GeneratesAudio  bool `json:"generates_audio,omitempty"`
-	Delegate        bool `json:"delegate,omitempty"`
+	GeneratesImages bool  `json:"generates_images,omitempty"`
+	GeneratesVideo  bool  `json:"generates_video,omitempty"`
+	GeneratesAudio  bool  `json:"generates_audio,omitempty"`
+	Delegate        *bool `json:"delegate,omitempty"`
 	// BaseURL overrides the provider endpoint for this model only. It also
 	// selects the wire format: ".../anthropic/v1" talks Messages, a
 	// ".../google/v1beta" URL talks Gemini, "/chat/completions" talks Chat
@@ -38,6 +38,12 @@ func (m providerModel) displayName() string {
 		return n
 	}
 	return strings.TrimSpace(m.ID)
+}
+
+// delegateAvailable keeps older saved models usable by delegate; only an
+// explicit false from Settings removes a model from the delegate allow-list.
+func (m providerModel) delegateAvailable() bool {
+	return m.Delegate == nil || *m.Delegate
 }
 
 func normalizeProviderModel(m providerModel) (providerModel, error) {

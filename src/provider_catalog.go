@@ -240,7 +240,13 @@ func parseModelCatalog(b []byte) ([]catalogModel, error) {
 				m.GeneratesImages = true
 			case "video":
 				m.GeneratesVideo = true
-			case "audio":
+			case "audio", "speech":
+				m.GeneratesAudio = true
+			}
+		}
+		for _, e := range endpoints {
+			lower := strings.ToLower(e)
+			if strings.Contains(lower, "/audio/speech") || strings.HasSuffix(lower, "/speech") || strings.Contains(lower, "/music") {
 				m.GeneratesAudio = true
 			}
 		}
@@ -368,7 +374,7 @@ func catalogCapabilities(inputs []string, modality string, outputs, endpoints []
 		switch strings.ToLower(strings.TrimSpace(s)) {
 		case "transcription":
 			transcribes = true
-		case "speech", "audio":
+		case "speech":
 			speaks = true
 		case "realtime":
 			realtime = true

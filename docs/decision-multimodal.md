@@ -179,12 +179,18 @@ to it.
   `decision_model` -> `auxiliary_model` -> chat model, and approval review
   routed through it (`auxiliary_model.go`, `main.go`, `appserver.go`, web UI).
 - Generation models: `generates_images`, `generates_video`, `generates_audio`,
-  and `delegate` (allow-list opt-in) flags on saved provider models, catalog
-  prefill, and Settings checkboxes.
+  and `delegate` (allow-list opt-out; an older model without the field stays
+  available) flags on saved provider models, catalog prefill, and Settings
+  checkboxes. `speaks` marks the speech-synthesis purpose, while
+  `generates_audio` covers speech and music/audio generators; a saved model
+  with only `speaks` still works for delegate audio generation.
 - Delegate: optional `model`, `modality`, `voice`, and `audio` arguments;
-  selected models must be enabled for delegate; generation calls save output
-  files under `<workspace>/generated/` and return the path
-  (`delegate.go`, `generation.go`).
+  selected models must be enabled for delegate; `modality`/`voice` without a
+  model is an error instead of a silent chat fallback; generation calls save
+  output files under `<workspace>/generated/` and return the path
+  (`delegate.go`, `generation.go`). An empty `voice` is omitted so
+  provider-specific voices (e.g. Bella for ElevenLabs) are not replaced by a
+  bogus default.
 - Providers: OpenAI-compatible and OpenRouter image endpoints, audio speech,
   and async video create/poll/content; exact OpenRouter/video response shapes
   should still be verified against live provider docs before relying on them.

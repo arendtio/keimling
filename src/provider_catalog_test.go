@@ -62,24 +62,26 @@ func TestParseModelCatalogGenerationCapabilities(t *testing.T) {
 		{"id":"img","architecture":{"input_modalities":["text"],"output_modalities":["image"]}},
 		{"id":"vid","architecture":{"input_modalities":["text"],"output_modalities":["video"]}},
 		{"id":"aud","architecture":{"input_modalities":["text"],"output_modalities":["audio"]}},
+		{"id":"tts","architecture":{"input_modalities":["text"],"output_modalities":["speech"]}},
 		{"id":"chat","architecture":{"input_modalities":["text"],"output_modalities":["text"]}}
 	]}`)
 	got, err := parseModelCatalog(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 4 {
+	if len(got) != 5 {
 		t.Fatalf("%#v", got)
 	}
 	want := map[string]catalogModel{
 		"img":  {GeneratesImages: true},
 		"vid":  {GeneratesVideo: true},
 		"aud":  {GeneratesAudio: true},
+		"tts":  {GeneratesAudio: true, Speaks: true},
 		"chat": {},
 	}
 	for _, m := range got {
 		w := want[m.ID]
-		if m.GeneratesImages != w.GeneratesImages || m.GeneratesVideo != w.GeneratesVideo || m.GeneratesAudio != w.GeneratesAudio {
+		if m.GeneratesImages != w.GeneratesImages || m.GeneratesVideo != w.GeneratesVideo || m.GeneratesAudio != w.GeneratesAudio || m.Speaks != w.Speaks {
 			t.Fatalf("%s %#v", m.ID, m)
 		}
 	}
