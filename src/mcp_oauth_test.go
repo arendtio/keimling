@@ -690,8 +690,10 @@ func TestRefreshRetriesWithoutScopeWhenRejected(t *testing.T) {
 	if scopes[0] != "https://graph.microsoft.com/default" || scopes[1] != "" {
 		t.Fatalf("scopes %v", scopes)
 	}
-	if resources[0] != "" || resources[1] != "" {
-		t.Fatalf("resource parameter sent on refresh: %v", resources)
+	// MCP requires the resource on every token request (Entra: see
+	// TestRefreshResourceParameter).
+	if resources[0] != cfg.OAuth.Resource || resources[1] != cfg.OAuth.Resource {
+		t.Fatalf("resource parameter on refresh: %v", resources)
 	}
 	if got.Headers["Authorization"] != "Bearer fresh" {
 		t.Fatalf("dial header %v", got.Headers)

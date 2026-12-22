@@ -293,18 +293,34 @@ func (m *MCPManager) connectOne(ctx context.Context, name string, cfg MCPServerC
 	sess.cfg = cfg
 	cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	cli, kind, instructions, err := dialMCP(cctx, cfg, m.serverLog(name))
+	var listed *mcp.ListToolsResult
+	connect := func() (cli *mcpclient.Client, kind, instructions string, err error) {
+		cli, kind, instructions, err = dialMCP(cctx, cfg, m.serverLog(name))
+		if err != nil {
+			return
+		}
+		if listed, err = cli.ListTools(cctx, mcp.ListToolsRequest{}); err != nil {
+			_ = cli.Close()
+			err = fmt.Errorf("list tools: %w", err)
+		}
+		return
+	}
+	cli, kind, instructions, err := connect()
+	// The server can reject a token before its stated expiry.
+	if mcpAuthRejected(err) && oauthCanRefresh(cfg.OAuth) {
+		renewed, rerr := prepareMCPConnectionMode(cctx, name, cfg, true)
+		if rerr != nil {
+			fail(rerr)
+			return
+		}
+		cfg, sess.cfg = renewed, renewed
+		cli, kind, instructions, err = connect()
+	}
 	if kind != "" {
 		sess.cfg.Type = kind
 	}
 	if err != nil {
 		fail(err)
-		return
-	}
-	listed, err := cli.ListTools(cctx, mcp.ListToolsRequest{})
-	if err != nil {
-		_ = cli.Close()
-		fail(fmt.Errorf("list tools: %w", err))
 		return
 	}
 	sess.client = cli
