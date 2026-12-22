@@ -2618,6 +2618,11 @@
       transcribes: !!m.transcribes,
       speaks: !!m.speaks,
       realtime: !!m.realtime,
+      generates_images: !!m.generates_images,
+      generates_video: !!m.generates_video,
+      generates_audio: !!m.generates_audio,
+      delegate: m.delegate !== false,
+      flags_set: !!m.flags_set,
     };
     if (m.sees_images) {
       model.sees_images = true;

@@ -85,7 +85,7 @@ func normalizeProviderModel(m providerModel) (providerModel, error) {
 			return m, errors.New("invalid model reasoning")
 		}
 	}
-	if m.GeneratesImages || m.GeneratesVideo || m.GeneratesAudio || m.Delegate != nil {
+	if m.GeneratesImages || m.GeneratesVideo || m.GeneratesAudio {
 		m.FlagsSet = true
 	}
 	return m, nil
