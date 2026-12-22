@@ -192,6 +192,9 @@ func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, err
 		}
 		return a.delegateOnModel(ctx, modelArg, effort, args)
 	}
+	if modelArg == "" && (strings.TrimSpace(args.Modality) != "" || strings.TrimSpace(args.Voice) != "") {
+		return "", errors.New("delegate modality and voice require model set to a generation model")
+	}
 	if strings.TrimSpace(args.Source) != "" {
 		if strings.TrimSpace(args.Image) != "" || strings.TrimSpace(args.Audio) != "" {
 			return "", errors.New("delegate takes a data source or media, not both")

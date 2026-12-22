@@ -88,7 +88,7 @@ func TestPublicModelProvidersIncludesModels(t *testing.T) {
 	out := publicModelProviders([]modelProvider{{
 		ID: "1", Name: "N", BaseURL: "https://openrouter.ai/api/v1", APIKey: "secret",
 		Kind: "auto", ActiveModelID: "m1",
-		Models: []providerModel{{ID: "m1", ContextLimit: 64000, PromptPrice: "0.1", GeneratesImages: true, Delegate: true}},
+		Models: []providerModel{{ID: "m1", ContextLimit: 64000, PromptPrice: "0.1", GeneratesImages: true, Delegate: boolPtr(true)}},
 	}})
 	if len(out) != 1 {
 		t.Fatal(out)

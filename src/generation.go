@@ -36,12 +36,39 @@ func (a *Agent) delegateModel(modelID string) (*modelProvider, *providerModel, e
 	}
 	p, m := findProviderModel(providers, modelID, active)
 	if p == nil || m == nil {
-		return nil, nil, fmt.Errorf("unknown model %q", modelID)
+		return nil, nil, unknownDelegateModelError(providers, active, modelID)
 	}
-	if !m.Delegate {
-		return nil, nil, fmt.Errorf("model %q is not enabled for delegate", modelID)
+	if !m.delegateAvailable() {
+		enabled := enabledDelegateModelIDs(providers, active)
+		if len(enabled) == 0 {
+			return nil, nil, fmt.Errorf("no model is enabled for delegate; enable one in Settings")
+		}
+		return nil, nil, fmt.Errorf("model %q is not enabled for delegate (enabled: %s)", modelID, strings.Join(enabled, ", "))
 	}
 	return p, m, nil
+}
+
+func unknownDelegateModelError(providers []modelProvider, active, modelID string) error {
+	enabled := enabledDelegateModelIDs(providers, active)
+	if len(enabled) == 0 {
+		return fmt.Errorf("unknown model %q; no model is enabled for delegate", modelID)
+	}
+	return fmt.Errorf("unknown model %q (enabled for delegate: %s)", modelID, strings.Join(enabled, ", "))
+}
+
+func enabledDelegateModelIDs(providers []modelProvider, active string) []string {
+	seen := map[string]bool{}
+	var ids []string
+	for _, p := range providers {
+		for _, m := range p.Models {
+			if !m.delegateAvailable() || seen[m.ID] {
+				continue
+			}
+			seen[m.ID] = true
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
 }
 
 func generationModality(m *providerModel, requested string) (string, error) {
@@ -83,7 +110,7 @@ func modelSupportsGeneration(m *providerModel, modality string) bool {
 	case "video":
 		return m.GeneratesVideo
 	case "audio":
-		return m.GeneratesAudio
+		return m.GeneratesAudio || m.Speaks
 	}
 	return false
 }
@@ -431,14 +458,13 @@ func generateImage(ctx context.Context, c *Client, kind, base, model, prompt str
 }
 
 func generateAudio(ctx context.Context, c *Client, base, model, prompt, voice string) (generationOut, error) {
-	if voice == "" {
-		voice = "alloy"
-	}
 	body := map[string]any{
 		"model":           model,
 		"input":           prompt,
-		"voice":           voice,
 		"response_format": "mp3",
+	}
+	if strings.TrimSpace(voice) != "" {
+		body["voice"] = strings.TrimSpace(voice)
 	}
 	raw, header, err := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/audio/speech"), body, true)
 	if err != nil {

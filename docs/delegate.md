@@ -11,16 +11,23 @@ task and context only; a source, media, or model belongs to the tool-less mode.
 
 ## Model selection and generation
 
-- `model` selects a configured model marked **Available to delegate** in
-  Settings. An omitted model keeps today's behavior (chat model, or the
-  image-analysis model when an image is passed).
+- `model` selects a configured model that is not removed from the delegate
+  allow-list in Settings. Older saved models without the field remain
+  available; unchecking **Available to delegate** removes a model. An omitted
+  model keeps today's behavior (chat model, or the image-analysis model when
+  an image is passed).
 - Generation models carry `generates_images`, `generates_video`, or
-  `generates_audio`. Delegate calls the matching provider endpoint and writes
-  the result to `<workspace>/generated/` with a unique filename, returning the
+  `generates_audio` (and legacy speech-synthesis `speaks` counts as audio
+  generation). Delegate calls the matching provider endpoint and writes the
+  result to `<workspace>/generated/` with a unique filename, returning the
   absolute path instead of binary bytes in the context.
-- `modality` resolves a model that declares several generation capabilities;
-  `voice` selects the audio voice (default `alloy`). Generation calls reject
+- `modality` resolves a model that declares several generation capabilities
+  and `voice` selects the audio voice; both require an explicit `model` and
+  are rejected otherwise. An empty `voice` is omitted from the request rather
+  than defaulting to a provider-specific value. Generation calls reject
   `source`, `image`, and `audio` inputs.
+- Errors for a disabled/unknown model list the models currently available to
+  delegate so the caller can retry with an enabled id.
 - Generated images and audio feed later calls through `image: <path>` and
   `audio: <path>` on a model that sees/hears them. Generated video is saved
   for now; model video input is a later step.

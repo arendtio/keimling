@@ -74,8 +74,8 @@ func TestDelegateImageGenerationSavesFileAndChainsToVisionModel(t *testing.T) {
 		ID: "p1", Name: "P1", BaseURL: srv.URL + "/v1", Kind: "openai", ActiveModelID: "chat-model",
 		Models: []providerModel{
 			{ID: "chat-model"},
-			{ID: "image-model", GeneratesImages: true, Delegate: true},
-			{ID: "vision-model", SeesImages: true, Delegate: true},
+			{ID: "image-model", GeneratesImages: true, Delegate: boolPtr(true)},
+			{ID: "vision-model", SeesImages: true, Delegate: boolPtr(true)},
 		},
 	}}
 	a := delegateAgentForTest(t, srv, providers)
@@ -132,8 +132,8 @@ func TestDelegateOpenRouterImageAndAllowList(t *testing.T) {
 		ID: "or", Name: "OpenRouter", BaseURL: srv.URL + "/api/v1", Kind: "openrouter", ActiveModelID: "chat-model",
 		Models: []providerModel{
 			{ID: "chat-model"},
-			{ID: "image-model", GeneratesImages: true, Delegate: true},
-			{ID: "hidden-image", GeneratesImages: true},
+			{ID: "image-model", GeneratesImages: true, Delegate: boolPtr(true)},
+			{ID: "hidden-image", GeneratesImages: true, Delegate: boolPtr(false)},
 		},
 	}}
 	a := delegateAgentForTest(t, srv, providers)
@@ -142,8 +142,8 @@ func TestDelegateOpenRouterImageAndAllowList(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Generated image saved to") {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
-	if _, err := a.runDelegate(ctx, DelegateArgs{Model: "hidden-image", Task: "a shape"}); err == nil || !strings.Contains(err.Error(), "not enabled for delegate") {
-		t.Fatalf("expected allow-list error, got %v", err)
+	if _, err := a.runDelegate(ctx, DelegateArgs{Model: "hidden-image", Task: "a shape"}); err == nil || !strings.Contains(err.Error(), "not enabled for delegate") || !strings.Contains(err.Error(), "image-model") {
+		t.Fatalf("expected allow-list error listing enabled models, got %v", err)
 	}
 }
 
@@ -159,8 +159,11 @@ func TestDelegateAudioAndVideoGeneration(t *testing.T) {
 				Voice string `json:"voice"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body.Model != "audio-model" || body.Input != "say hi" || body.Voice != "nova" {
+			if body.Model == "audio-model" && (body.Input != "say hi" || body.Voice != "nova") {
 				t.Errorf("audio request %+v", body)
+			}
+			if body.Model == "legacy-tts" && (body.Input != "say hi" || body.Voice != "Bella") {
+				t.Errorf("legacy tts request %+v", body)
 			}
 			w.Header().Set("Content-Type", "audio/mpeg")
 			_, _ = w.Write(audioBytes)
@@ -186,8 +189,9 @@ func TestDelegateAudioAndVideoGeneration(t *testing.T) {
 		ID: "p1", Name: "P1", BaseURL: srv.URL + "/v1", Kind: "openai", ActiveModelID: "chat-model",
 		Models: []providerModel{
 			{ID: "chat-model"},
-			{ID: "audio-model", GeneratesAudio: true, Delegate: true},
-			{ID: "video-model", GeneratesVideo: true, Delegate: true, HearsAudio: true},
+			{ID: "audio-model", GeneratesAudio: true, Delegate: boolPtr(true)},
+			{ID: "video-model", GeneratesVideo: true, Delegate: boolPtr(true), HearsAudio: true},
+			{ID: "legacy-tts", Speaks: true},
 		},
 	}}
 	a := delegateAgentForTest(t, srv, providers)
@@ -203,6 +207,15 @@ func TestDelegateAudioAndVideoGeneration(t *testing.T) {
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != string(audioBytes) {
 		t.Fatalf("audio file %q: %v %q", path, err, data)
+	}
+	// An older saved TTS model with speaks=true and no delegate field still works.
+	out, err = a.runDelegate(ctx, DelegateArgs{Model: "legacy-tts", Task: "say hi", Voice: "Bella", Profile: "fast"})
+	if err != nil || !strings.Contains(out, "Generated audio saved to") {
+		t.Fatalf("legacy tts out=%q err=%v", out, err)
+	}
+	// modality/voice without a generation model must not silently fall back to chat text.
+	if _, err := a.runDelegate(ctx, DelegateArgs{Modality: "audio", Voice: "Bella", Task: "say hi", Profile: "fast"}); err == nil || !strings.Contains(err.Error(), "require model") {
+		t.Fatalf("expected modality without model error, got %v", err)
 	}
 
 	out, err = a.runDelegate(ctx, DelegateArgs{Model: "video-model", Task: "a clip", Profile: "fast"})
@@ -238,7 +251,7 @@ func TestDelegateAudioInputIsSent(t *testing.T) {
 		ID: "p1", Name: "P1", BaseURL: srv.URL + "/v1", Kind: "openai", ActiveModelID: "chat-model",
 		Models: []providerModel{
 			{ID: "chat-model"},
-			{ID: "hearing-model", HearsAudio: true, Delegate: true},
+			{ID: "hearing-model", HearsAudio: true, Delegate: boolPtr(true)},
 		},
 	}}
 	a := delegateAgentForTest(t, srv, providers)
