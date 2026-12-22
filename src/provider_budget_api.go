@@ -84,14 +84,15 @@ func (s *appServer) handleProviderBudget(w http.ResponseWriter, r *http.Request)
 
 func (s *appServer) budgetSnapshot(ctx context.Context, refresh bool) map[string]any {
 	providers, activeID := s.loadModelProvidersForSettings()
-	p, active := s.budgetChatModel(providers, activeID)
-	spend := sessionSpendInfo{}
-	if s.agent != nil && s.agent.Client != nil {
-		spend.InputTokens, spend.OutputTokens = s.agent.Client.sessionTotals()
+	p, _ := s.budgetChatModel(providers, activeID)
+	threadID := ""
+	if s.agent != nil {
+		threadID = s.agent.Cfg.ThreadID
 	}
-	if usd, ok := estimateSessionUSD(spend.InputTokens, spend.OutputTokens, active); ok {
-		spend.EstimateUSD = usd
-		spend.Priced = true
+	input, output, usd, priced := threadSpend(spendDir(), threadID)
+	spend := sessionSpendInfo{InputTokens: input, OutputTokens: output, Priced: priced}
+	if priced {
+		spend.EstimateUSD = &usd
 	}
 	out := map[string]any{
 		"session": spend,
