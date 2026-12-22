@@ -32,6 +32,11 @@ task and context only; a source, media, or model belongs to the tool-less mode.
 - Generated images and audio feed later calls through `image: <path>` and
   `audio: <path>` on a model that sees/hears them. Generated video is saved
   for now; model video input is a later step.
+- In the chat transcript, generated images show as a column-width inline
+  preview; clicking opens a focus overlay with a top-right download button.
+  Generated audio and video show a small inline player with a Download link.
+  The UI reads them through the authenticated `/api/workspace-file` endpoint
+  (Range requests supported), so previews survive a reload.
 - Provider adapters currently use OpenAI-compatible `/images/generations`,
   `/audio/speech`, and `/videos` (create, poll, content). OpenRouter image
   generation first tries `/chat/completions` with `modalities: ["image","text"]`

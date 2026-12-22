@@ -1519,6 +1519,16 @@
     </form>
   </dialog>
 
+  <div id="media-overlay" class="media-overlay" hidden role="dialog" aria-modal="true" aria-label="Image preview">
+    <div class="media-overlay-stage">
+      <img id="media-overlay-image" alt="Generated image preview">
+    </div>
+    <div class="media-overlay-actions">
+      <a id="media-overlay-download" class="media-overlay-btn" download>Download</a>
+      <button type="button" id="media-overlay-close" class="media-overlay-btn" aria-label="Close preview">Close</button>
+    </div>
+  </div>
+
   <script src="/assets/ansi.js"></script>
   <script src="/assets/marked.min.js"></script>
   <script src="/assets/purify.min.js"></script>
