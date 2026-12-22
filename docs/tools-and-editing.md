@@ -48,6 +48,12 @@ honoured. `features` needs the devcontainer CLI; without it they are skipped
 with a notice. `dockerComposeFile` needs the CLI too — without it the command
 stays on the host with a notice.
 
+Linked git worktrees (`.git` is a file pointing outside the workspace root) get
+the git common dir and the directory holding the worktree mounted at the same
+absolute path, so git works inside the container. A running container that does
+not show those paths is not reused; keimling starts its own container with the
+mounts instead.
+
 Settings → "Run commands in the project's devcontainer"
 (`features.devcontainer`) turns the whole route off and keeps every command on
 the host; it is on by default.

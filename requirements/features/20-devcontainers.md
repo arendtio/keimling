@@ -48,3 +48,13 @@ A project that ships a devcontainer config runs its commands in that container.
 - **Fit criterion:** With the switch off, `exec` in a workspace with a devcontainer config runs on the host and starts no container. After a restart the switch still shows the saved state. The key is `features.devcontainer` in the config file.
 - **Priority:** shall
 - **Status:** confirmed
+
+## REQ-DC-6 Git works in a linked worktree
+
+- **Bin:** engineering judgement
+- **Statement:** When the workspace root is a linked git worktree whose `.git` file points outside the workspace (for example main repo → `worktrees/branch`), the container shall see the git common dir and the directory holding the worktree at the same absolute path.
+- **Origin:** User, 2026-12-20 (quote: "worktree quasi als Unterverzeichnis von dem Hauptrepo … führt alle Befehle in diesem Dev-Container aus. Aber er kann dann keine Git-Befehle mehr ausführen, weil das eigentliche Git-Repo ja zwei Verzeichnisse weiter oben stattfindet").
+- **Rationale:** Only the workspace root is mounted, so gitdir, commondir and `worktrees/` point at paths the container cannot see. Mounting at the same path keeps git's own pointers valid without rewriting them; no host `git` is needed (the `.git` file and `commondir` are read directly).
+- **Fit criterion:** In a project nested at `main/worktrees/wt`, `docker run` includes `-v <main>/.git:<main>/.git` and `-v <main>/worktrees:<main>/worktrees`; git commands work inside that container, and `git worktree add <main>/worktrees/<name>` lands on the host. A running container without those mounts is not reused for a worktree; keimling starts its own container from the config, or stays on the host with a notice when the config cannot be built by keimling.
+- **Priority:** shall
+- **Status:** confirmed
