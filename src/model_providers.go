@@ -168,6 +168,16 @@ func publicModelProviders(list []modelProvider) []map[string]any {
 				"transcribes":      m.Transcribes,
 				"speaks":           m.Speaks,
 				"realtime":         m.Realtime,
+				"delegate":         m.Delegate,
+			}
+			if m.GeneratesImages {
+				row["generates_images"] = true
+			}
+			if m.GeneratesVideo {
+				row["generates_video"] = true
+			}
+			if m.GeneratesAudio {
+				row["generates_audio"] = true
 			}
 			if m.BaseURL != "" {
 				row["base_url"] = m.BaseURL

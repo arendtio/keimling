@@ -290,6 +290,7 @@
   var setContextLimit = document.getElementById("set-context-limit");
   var setVoiceModel = document.getElementById("set-voice-model");
   var setAuxiliaryModel = document.getElementById("set-auxiliary-model");
+  var setDecisionModel = document.getElementById("set-decision-model");
   var setMainModel = document.getElementById("set-main-model");
   var setVisionModel = document.getElementById("set-vision-model");
   var setImageInput = document.getElementById("set-image-input");
@@ -385,6 +386,10 @@
   var provModelRealtime = document.getElementById("prov-model-realtime");
   var provModelImages = document.getElementById("prov-model-images");
   var provModelAudio = document.getElementById("prov-model-audio");
+  var provModelGenImages = document.getElementById("prov-model-gen-images");
+  var provModelGenVideo = document.getElementById("prov-model-gen-video");
+  var provModelGenAudio = document.getElementById("prov-model-gen-audio");
+  var provModelDelegate = document.getElementById("prov-model-delegate");
   var attachRow = document.getElementById("attach-row");
   var attachFileBtn = document.getElementById("attach-file");
   var attachInput = document.getElementById("attach-input");
@@ -2015,6 +2020,10 @@
       realtime: !!(provModelRealtime && provModelRealtime.checked),
       sees_images: !!(provModelImages && provModelImages.checked),
       hears_audio: !!(provModelAudio && provModelAudio.checked),
+      generates_images: !!(provModelGenImages && provModelGenImages.checked),
+      generates_video: !!(provModelGenVideo && provModelGenVideo.checked),
+      generates_audio: !!(provModelGenAudio && provModelGenAudio.checked),
+      delegate: !!(provModelDelegate && provModelDelegate.checked),
     };
     if (row.sees_images) row.use_images = true;
     if (row.hears_audio) row.use_audio = true;
@@ -2091,6 +2100,10 @@
   function setModelCapabilities(m) {
     if (provModelImages) provModelImages.checked = !!(m && m.sees_images && m.use_images !== false);
     if (provModelAudio) provModelAudio.checked = !!(m && m.hears_audio && m.use_audio !== false);
+    if (provModelGenImages) provModelGenImages.checked = !!(m && m.generates_images);
+    if (provModelGenVideo) provModelGenVideo.checked = !!(m && m.generates_video);
+    if (provModelGenAudio) provModelGenAudio.checked = !!(m && m.generates_audio);
+    if (provModelDelegate) provModelDelegate.checked = !!(m && m.delegate);
     if (provModelTranscribes) provModelTranscribes.checked = !!(m && m.transcribes);
     if (provModelSpeaks) provModelSpeaks.checked = !!(m && m.speaks);
     if (provModelRealtime) provModelRealtime.checked = !!(m && m.realtime);
@@ -2363,9 +2376,30 @@
     if (setAuxiliaryModel.value !== wanted) setAuxiliaryModel.value = "";
   }
 
+  // fillDecisionModel accepts any configured model, including normal text models.
+  function fillDecisionModel(j) {
+    if (!setDecisionModel) return;
+    var wanted = (j && j.decision_model) || "";
+    setDecisionModel.innerHTML = '<option value="">Use the auxiliary model</option>';
+    providersCache.forEach(function (p) {
+      (p.models || []).forEach(function (m) {
+        var opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = (p.name || p.id) + " · " + (m.name || m.id);
+        setDecisionModel.appendChild(opt);
+      });
+    });
+    setDecisionModel.value = wanted;
+    if (setDecisionModel.value !== wanted) setDecisionModel.value = "";
+  }
+
   // auxiliaryModelPayload is the saved value. Empty means the chat model.
   function auxiliaryModelPayload() {
     return setAuxiliaryModel ? String(setAuxiliaryModel.value || "").trim() : "";
+  }
+
+  function decisionModelPayload() {
+    return setDecisionModel ? String(setDecisionModel.value || "").trim() : "";
   }
 
   function fillVoiceModels(selected) {
@@ -2507,6 +2541,7 @@
     fillVoiceAndSearch(j);
     fillRealtime(j);
     fillAuxiliaryModel(j);
+    fillDecisionModel(j);
     fillPurposeChoices(j);
     setWeb.checked = !!j.web;
     setAutopilot.checked = !!j.autopilot;
@@ -2648,6 +2683,7 @@
     if (status) status.textContent = "Saving purposes…";
     putSettings({
       auxiliary_model: auxiliaryModelPayload(),
+      decision_model: decisionModelPayload(),
       voice_model: voice.model,
       voice_provider_id: voice.provider,
       vision_model: vision.model,

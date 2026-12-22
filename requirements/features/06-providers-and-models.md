@@ -249,3 +249,15 @@ Speech synthesis is only the purpose choice for now. How spoken output is produc
 - **Fit criterion:** A model saved with the sentence "Answer in one sentence" receives that sentence on its next reply, and a second model with empty instructions does not. The agent's own instructions are still sent. Clearing the field and saving leaves the next reply without that sentence.
 - **Priority:** shall
 - **Status:** confirmed
+
+## Generation capabilities and delegate allow-list
+
+- Saved provider models carry `generates_images`, `generates_video`, and
+  `generates_audio` capability flags plus `delegate` (available to delegate).
+  Catalog prefill recognises image/video/audio output modalities, and Settings
+  lets the user correct or set the flags manually.
+- Only models marked `delegate` can be selected by the `delegate` tool's
+  `model` argument; regular chat models remain usable when enabled there.
+- `decision_model` is a normal purpose selector accepting any configured model
+  (text or dedicated decision model), with fallback to `auxiliary_model` and
+  then the chat model.

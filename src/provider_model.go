@@ -21,6 +21,11 @@ type providerModel struct {
 	Transcribes     bool   `json:"transcribes,omitempty"`
 	Speaks          bool   `json:"speaks,omitempty"`
 	Realtime        bool   `json:"realtime,omitempty"`
+	// Generation capabilities and delegate allow-list opt-in.
+	GeneratesImages bool `json:"generates_images,omitempty"`
+	GeneratesVideo  bool `json:"generates_video,omitempty"`
+	GeneratesAudio  bool `json:"generates_audio,omitempty"`
+	Delegate        bool `json:"delegate,omitempty"`
 	// BaseURL overrides the provider endpoint for this model only. It also
 	// selects the wire format: ".../anthropic/v1" talks Messages, a
 	// ".../google/v1beta" URL talks Gemini, "/chat/completions" talks Chat

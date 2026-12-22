@@ -186,6 +186,10 @@ func messagesTurns(turns []chatTurn) []map[string]any {
 				blocks = append(blocks, map[string]any{"type": "text", "text": turn.Text})
 			}
 			for _, p := range turn.Parts {
+				if p.AudioData != "" {
+					// Messages has no audio input block; keep the text request valid.
+					continue
+				}
 				if p.ImageData != "" {
 					blocks = append(blocks, map[string]any{
 						"type":   "image",

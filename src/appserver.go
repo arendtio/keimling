@@ -2336,6 +2336,7 @@ type agentSettings struct {
 	ContextLimit               *int            `json:"context_limit,omitempty"`
 	VoiceModel                 string          `json:"voice_model,omitempty"`
 	AuxiliaryModel             *string         `json:"auxiliary_model,omitempty"`
+	DecisionModel              *string         `json:"decision_model,omitempty"`
 	VoiceProviderID            *string         `json:"voice_provider_id,omitempty"`
 	VisionModel                *string         `json:"vision_model,omitempty"`
 	VisionProviderID           *string         `json:"vision_provider_id,omitempty"`
@@ -2413,6 +2414,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"context_limit":                 limit,
 		"voice_model":                   s.agent.Cfg.VoiceModel,
 		"auxiliary_model":               s.agent.Cfg.AuxiliaryModel,
+		"decision_model":                s.agent.Cfg.DecisionModel,
 		"voice_provider_id":             s.agent.Cfg.VoiceProviderID,
 		"vision_model":                  s.agent.Cfg.VisionModel,
 		"vision_provider_id":            s.agent.Cfg.VisionProviderID,
@@ -2633,6 +2635,9 @@ func (s *appServer) applySettings(body agentSettings) error {
 	}
 	if body.AuxiliaryModel != nil {
 		cfg.AuxiliaryModel = strings.TrimSpace(*body.AuxiliaryModel)
+	}
+	if body.DecisionModel != nil {
+		cfg.DecisionModel = strings.TrimSpace(*body.DecisionModel)
 	}
 	if body.VisionProviderID != nil {
 		cfg.VisionProviderID = strings.TrimSpace(*body.VisionProviderID)
@@ -3180,6 +3185,7 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.Reasoning = cfg.Reasoning
 		fc.VoiceModel = cfg.VoiceModel
 		fc.AuxiliaryModel = cfg.AuxiliaryModel
+		fc.DecisionModel = cfg.DecisionModel
 		fc.VoiceProviderID = cfg.VoiceProviderID
 		fc.VisionModel = cfg.VisionModel
 		fc.VisionProviderID = cfg.VisionProviderID

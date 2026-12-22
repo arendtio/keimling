@@ -22,6 +22,10 @@ type Config struct {
 	// and autopilot supervision. Delegates use the chat model. Empty means
 	// those three tasks use the chat model of the run.
 	AuxiliaryModel string
+	// DecisionModel handles small verdict calls such as the automatic approval
+	// review. Any configured model can be selected; empty falls back to the
+	// auxiliary model and then the chat model.
+	DecisionModel string
 	// VisionModel looks at images when a delegate carries one. Empty uses the chat model.
 	VisionModel, VisionProviderID string
 	// ImageInput is "delegate" to send pictures through delegate even when the
@@ -141,6 +145,7 @@ type fileConfig struct {
 	Reasoning             string                     `json:"reasoning,omitempty"`
 	VoiceModel            string                     `json:"voice_model,omitempty"`
 	AuxiliaryModel        string                     `json:"auxiliary_model,omitempty"`
+	DecisionModel         string                     `json:"decision_model,omitempty"`
 	VoiceProviderID       string                     `json:"voice_provider_id,omitempty"`
 	VisionModel           string                     `json:"vision_model,omitempty"`
 	VisionProviderID      string                     `json:"vision_provider_id,omitempty"`
@@ -259,6 +264,7 @@ func main() {
 	model := flag.String("model", "gpt-6-luna", "OpenAI model (Responses API)")
 	compactionModel := flag.String("compaction-model", "", "Optional model for compaction (uses same API endpoint and credentials)")
 	auxiliaryModel := flag.String("auxiliary-model", "", "Model for approval review, output filter, and autopilot supervision (empty: the chat model)")
+	decisionModel := flag.String("decision-model", "", "Model for small decisions such as automatic approval review (empty: the auxiliary model, else the chat model)")
 	reviewModel := flag.String("review-model", "", "Model for automatic approval review (empty: the auxiliary model, else the chat model)")
 	approvalPolicy := flag.String("approval-policy", "", "Optional path to additional approval policy text")
 	reasoning := flag.String("reasoning", "high", "Reasoning effort: low, medium, high, xhigh, max")
@@ -455,6 +461,9 @@ func main() {
 	}
 	if !changed["auxiliary-model"] && strings.TrimSpace(fc.AuxiliaryModel) != "" {
 		*auxiliaryModel = strings.TrimSpace(fc.AuxiliaryModel)
+	}
+	if !changed["decision-model"] && strings.TrimSpace(fc.DecisionModel) != "" {
+		*decisionModel = strings.TrimSpace(fc.DecisionModel)
 	}
 	if !changed["max-steps"] && fc.MaxSteps > 0 {
 		*steps = fc.MaxSteps
@@ -656,6 +665,7 @@ func main() {
 	a.Client.Spend = agentSpendHook(a)
 	a.Cfg.ConversationMode = a.Cfg.Mode
 	a.Cfg.AuxiliaryModel = strings.TrimSpace(*auxiliaryModel)
+	a.Cfg.DecisionModel = strings.TrimSpace(*decisionModel)
 	a.Cfg.VisionModel = strings.TrimSpace(fc.VisionModel)
 	a.Cfg.VisionProviderID = strings.TrimSpace(fc.VisionProviderID)
 	a.Cfg.ImageInput = strings.TrimSpace(fc.ImageInput)

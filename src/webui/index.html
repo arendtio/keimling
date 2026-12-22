@@ -215,6 +215,10 @@
             <label class="check"><input id="prov-model-transcribes" type="checkbox"> Transcribes speech</label>
             <label class="check"><input id="prov-model-speaks" type="checkbox"> Speaks</label>
             <label class="check"><input id="prov-model-realtime" type="checkbox"> Realtime voice</label>
+            <label class="check"><input id="prov-model-gen-images" type="checkbox"> Generates images</label>
+            <label class="check"><input id="prov-model-gen-video" type="checkbox"> Generates video</label>
+            <label class="check"><input id="prov-model-gen-audio" type="checkbox"> Generates audio</label>
+            <label class="check"><input id="prov-model-delegate" type="checkbox"> Available to delegate</label>
             <p class="hint">Prefill checks what that provider’s catalog reports. A catalog with no capability fields, such as OpenAI’s model list, leaves the boxes as they are.</p>
             <label>Instructions
               <textarea id="prov-model-instructions" rows="3" placeholder="Optional. Added when this model answers."></textarea>
@@ -258,12 +262,18 @@
           </select>
         </label>
         <p class="hint">Into the chat sends the newest picture with the message when the chat model can see. Through delegate always sends it to the image analysis model, and the chat keeps the path.</p>
+        <label>Decision
+          <select id="set-decision-model">
+            <option value="">Use the auxiliary model</option>
+          </select>
+        </label>
+        <p class="hint">Any configured model, including a normal text model. Used for automatic approval decisions. Empty falls back to the auxiliary model, then the chat model.</p>
         <label>Side task
           <select id="set-auxiliary-model">
             <option value="">Use the chat model</option>
           </select>
         </label>
-        <p class="hint">Approval review, output filtering, and autopilot share this model. Delegates use the main chat model.</p>
+        <p class="hint">Output filtering and autopilot share this model. Delegates use the selected delegate model or the main chat model.</p>
 
         <p class="settings-section-title">Voice</p>
         <p class="hint">Transcription stays off until a saved transcription model is chosen.</p>

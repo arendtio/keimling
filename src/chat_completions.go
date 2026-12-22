@@ -106,6 +106,16 @@ func chatCompletionsMessages(turns []chatTurn) []map[string]any {
 				parts = append(parts, map[string]any{"type": "text", "text": turn.Text})
 			}
 			for _, p := range turn.Parts {
+				if p.AudioData != "" {
+					parts = append(parts, map[string]any{
+						"type": "input_audio",
+						"input_audio": map[string]any{
+							"data":   p.AudioData,
+							"format": p.AudioFormat,
+						},
+					})
+					continue
+				}
 				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": chatImageURL(p)}})
 			}
 			out = append(out, map[string]any{"role": "user", "content": parts})
