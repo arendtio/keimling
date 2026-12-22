@@ -210,12 +210,16 @@ func loadMCPServers(configPath string) (map[string]MCPServerConfig, map[string]s
 			}
 		}
 	}
+	var user map[string]MCPServerConfig
 	for _, p := range mcpConfigPaths(configPath) {
 		m, err := readMCPFile(p)
 		if err != nil || len(m) == 0 {
 			continue
 		}
 		source := mcpFileSource(p, configPath)
+		if p == defaultUserMCPPath() {
+			user = m
+		}
 		for name, cfg := range m {
 			put(name, source, "", cfg)
 		}
@@ -231,10 +235,24 @@ func loadMCPServers(configPath string) (map[string]MCPServerConfig, map[string]s
 		}
 		put(name, "plugin", labels[name], cfg)
 	}
+	keepUserSignIn(configs, user)
 	applyPluginAllow(configs, sources)
 	applyMCPBefore(configs, sources)
 	applyMCPPrefs(configs, readMCPPrefs(configPath))
 	return configs, sources, names
+}
+
+// keepUserSignIn carries the tokens over when a plugin or project entry wins
+// over the user entry. Sign-in and refresh only ever write the user's file.
+func keepUserSignIn(configs, user map[string]MCPServerConfig) {
+	for name, stored := range user {
+		cfg, ok := configs[name]
+		if !ok || stored.OAuth == nil || cfg.URL != stored.URL || cfg.Headers["Authorization"] != "" {
+			continue
+		}
+		cfg.OAuth = stored.OAuth
+		configs[name] = cfg
+	}
 }
 
 func mcpAllowPath() string {
@@ -312,6 +330,15 @@ func mcpFileSource(path, configPath string) string {
 }
 
 func UpsertUserMCPServer(name string, cfg MCPServerConfig) error {
+	unlock, err := lockUserMCP()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return upsertUserMCPServerLocked(name, cfg)
+}
+
+func upsertUserMCPServerLocked(name string, cfg MCPServerConfig) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return fmt.Errorf("server name required")
@@ -390,6 +417,11 @@ func keepUserMCPFields(name string, cfg MCPServerConfig, replaceEnv, replaceHead
 
 // setMCPToolAllow marks or clears one exposed tool name on the file that actually supplies the server.
 func setMCPToolAllow(server, tool string, allow bool, configPath string) ([]string, error) {
+	unlock, err := lockUserMCP()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	server = strings.TrimSpace(server)
 	tool = strings.TrimSpace(tool)
 	if server == "" || tool == "" {
@@ -549,6 +581,11 @@ func removeMCPFromConfig(configPath, name string) (bool, error) {
 }
 
 func deleteMCPServerKey(path, name string) (bool, error) {
+	unlock, err := lockUserMCP()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	doc, servers, err := readMCPDocument(path)
 	if err != nil || doc == nil {
 		return false, err

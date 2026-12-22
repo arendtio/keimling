@@ -530,6 +530,10 @@ func mcpAuthorizeURL(as mcpAuthServer, clientID, redirect, challenge, state, res
 	if scope != "" {
 		q.Set("scope", scope)
 	}
+	// OpenID Connect Core 11: offline_access is ignored without consent.
+	if containsString(strings.Fields(scope), "offline_access") {
+		q.Set("prompt", "consent")
+	}
 	return as.AuthorizationEndpoint + "?" + q.Encode()
 }
 
@@ -555,17 +559,37 @@ func mcpExchangeCode(ctx context.Context, client *http.Client, tokenURL, clientI
 	return mcpTokenPOST(ctx, client, tokenURL, form)
 }
 
-func mcpRefreshAccess(ctx context.Context, client *http.Client, tokenURL, clientID, refresh, scope string) (mcpTokenSet, error) {
+// mcpRefreshResource is the RFC 8707 resource of a refresh request. MCP wants
+// it on every token request; Microsoft Entra v2 rejects it.
+func mcpRefreshResource(tokenURL, resource string) string {
+	if u, err := url.Parse(tokenURL); err == nil {
+		switch u.Hostname() {
+		case "login.microsoftonline.com", "login.microsoftonline.us", "login.partner.microsoftonline.cn":
+			return ""
+		}
+		if strings.HasSuffix(u.Hostname(), ".ciamlogin.com") {
+			return ""
+		}
+	}
+	return resource
+}
+
+func mcpRefreshAccess(ctx context.Context, client *http.Client, tokenURL, clientID, refresh, scope, resource string) (mcpTokenSet, error) {
 	form := url.Values{}
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", refresh)
 	form.Set("client_id", clientID)
-	// No resource on refresh: the refresh token already belongs to the original
-	// resource, and Microsoft Entra v2 rejects the RFC 8707 resource parameter.
+	if r := mcpRefreshResource(tokenURL, resource); r != "" {
+		form.Set("resource", r)
+	}
 	if scope != "" {
 		form.Set("scope", scope)
 	}
 	set, err := mcpTokenPOST(ctx, client, tokenURL, form)
+	if err != nil && form.Has("resource") && strings.Contains(err.Error(), "invalid_target") {
+		form.Del("resource")
+		set, err = mcpTokenPOST(ctx, client, tokenURL, form)
+	}
 	if err != nil && scope != "" && mcpRefreshScopeRejected(err) {
 		// A stored scope can be stale or differ from the granted scope. RFC 6749
 		// allows omitting it, which asks for the original grant's scopes.
@@ -616,6 +640,11 @@ func applyTokenSet(oauth *MCPOAuth, set mcpTokenSet, now time.Time) {
 		oauth.RefreshToken = set.RefreshToken
 	}
 	if s := strings.TrimSpace(set.Scope); s != "" {
+		// offline_access asks for the refresh token and is often not echoed.
+		// Leaving it out of the next refresh can end the rotation.
+		if containsString(strings.Fields(oauth.Scope), "offline_access") && !containsString(strings.Fields(s), "offline_access") {
+			s += " offline_access"
+		}
 		oauth.Scope = s
 	}
 	// No lifetime in the answer means unknown: use the token until a call is
@@ -673,24 +702,71 @@ func prepareMCPConnectionMode(ctx context.Context, name string, cfg MCPServerCon
 	if cfg.OAuth == nil || (cfg.OAuth.AccessToken == "" && cfg.OAuth.RefreshToken == "") {
 		return cfg, nil
 	}
-	now := time.Now()
-	if (force || oauthAccessDue(cfg.OAuth, now)) && oauthCanRefresh(cfg.OAuth) {
-		set, err := mcpRefreshAccess(ctx, http.DefaultClient, cfg.OAuth.TokenURL, cfg.OAuth.ClientID, cfg.OAuth.RefreshToken, cfg.OAuth.Scope)
+	if (force || oauthAccessDue(cfg.OAuth, time.Now())) && oauthCanRefresh(cfg.OAuth) {
+		renewed, err := refreshMCPSignIn(ctx, name, cfg)
 		if err != nil {
-			return cfg, fmt.Errorf("sign-in expired: %w", err)
+			return renewed, err
 		}
-		applyTokenSet(cfg.OAuth, set, now)
-		stored := cfg
-		if stored.Headers != nil {
-			stored.Headers = cloneHeaderMap(stored.Headers)
-			delete(stored.Headers, "Authorization")
-		}
-		if err := UpsertUserMCPServer(name, stored); err != nil {
-			return cfg, err
-		}
-		cfg = stored
+		cfg = renewed
 	}
 	return dialMCPConfig(cfg), nil
+}
+
+// refreshMCPSignIn renews the tokens under the file lock. The caller's config
+// may be older than the file: the stored tokens win, and a token that someone
+// else just renewed is used as it is.
+func refreshMCPSignIn(ctx context.Context, name string, cfg MCPServerConfig) (MCPServerConfig, error) {
+	unlock, err := lockUserMCP()
+	if err != nil {
+		return cfg, err
+	}
+	defer unlock()
+	servers, err := readMCPFile(defaultUserMCPPath())
+	if err != nil {
+		return cfg, err
+	}
+	stored, found := servers[name]
+	found = found && stored.URL == cfg.URL
+	had := *cfg.OAuth
+	if found {
+		if stored.OAuth == nil {
+			cfg.OAuth = nil // signed out meanwhile
+			return cfg, nil
+		}
+		had = *stored.OAuth
+	}
+	now := time.Now()
+	newer := had.AccessToken != cfg.OAuth.AccessToken || had.RefreshToken != cfg.OAuth.RefreshToken
+	oauth := had
+	cfg.OAuth = &oauth
+	if newer && !oauthAccessDue(&oauth, now) {
+		return cfg, nil
+	}
+	if !oauthCanRefresh(&oauth) {
+		return cfg, fmt.Errorf("sign-in expired")
+	}
+	// A cancelled request must not drop the answer: the provider has already
+	// replaced the refresh token by then.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mcpRefreshTimeout)
+	defer cancel()
+	set, err := mcpRefreshAccess(rctx, http.DefaultClient, oauth.TokenURL, oauth.ClientID, oauth.RefreshToken, oauth.Scope, oauth.Resource)
+	if err != nil {
+		return cfg, fmt.Errorf("sign-in expired: %w", err)
+	}
+	applyTokenSet(&oauth, set, now)
+	save := cfg
+	if found {
+		save = stored
+		save.OAuth = &oauth
+	}
+	if save.Headers != nil {
+		save.Headers = cloneHeaderMap(save.Headers)
+		delete(save.Headers, "Authorization")
+	}
+	if err := upsertUserMCPServerLocked(name, save); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
 }
 
 func containsString(list []string, want string) bool {
