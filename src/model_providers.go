@@ -169,6 +169,7 @@ func publicModelProviders(list []modelProvider) []map[string]any {
 				"speaks":           m.Speaks,
 				"realtime":         m.Realtime,
 				"delegate":         m.delegateAvailable(),
+				"flags_set":        m.FlagsSet,
 			}
 			if m.GeneratesImages {
 				row["generates_images"] = true

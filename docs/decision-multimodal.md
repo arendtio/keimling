@@ -182,8 +182,9 @@ to it.
   and `delegate` (allow-list opt-out; an older model without the field stays
   available) flags on saved provider models, catalog prefill, and Settings
   checkboxes. `speaks` marks the speech-synthesis purpose, while
-  `generates_audio` covers speech and music/audio generators; a saved model
-  with only `speaks` still works for delegate audio generation.
+  `generates_audio` covers speech and music/audio generators; they are
+  separate flags, and a saved model without explicit generation flags gets a
+  warning in Settings instead of a guessed fallback.
 - Delegate: optional `model`, `modality`, `voice`, and `audio` arguments;
   selected models must be enabled for delegate; `modality`/`voice` without a
   model is an error instead of a silent chat fallback; generation calls save
@@ -196,10 +197,13 @@ to it.
   `/chat/completions` with `modalities: ["image","text"]` (falling back to
   `/images`). Exact OpenRouter/video response shapes should still be verified
   against live provider docs before relying on them.
-- Older saved models without the new generation flags are recognized by common
-  model-id families (e.g. `nano-banana`, `gpt-image`, `elevenlabs`), so
-  delegation works before a Settings round-trip; explicit Settings flags remain
-  authoritative and can correct the guess.
+- OpenRouter routing variants such as `:floor` and `:nitro` are suffixes on
+  the model id, not separate catalog entries. Model lookup and catalog prefill
+  match the base id against a saved variant, and the configured variant id is
+  sent to the provider.
+- Older saved models without the new capability flags are not guessed from
+  their names; Settings shows a warning and the delegate error names the missing
+  flags so the user can set them there.
 - Chaining: generated images work as delegate image input; generated audio
   works as delegate audio input for models with `hears_audio` (converted for
   Responses, Chat Completions, and Gemini; Anthropic Messages skips audio).

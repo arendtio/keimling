@@ -45,11 +45,12 @@
 - `delegate` accepts optional `model`, `modality`, `voice`, and `audio` fields.
   `model` must name a configured model available to delegate; `modality` and
   `voice` require `model`.
-- A generation model (`generates_images`, `generates_video`,
-  `generates_audio`, or legacy `speaks`) writes its result to
-  `<workspace>/generated/` and returns the saved path plus metadata; binary
-  data does not enter the chat context. Image, video, and audio generation are
-  supported in the first slice.
+- A generation model (`generates_images`, `generates_video`, or
+  `generates_audio`) writes its result to `<workspace>/generated/` and returns
+  the saved path plus metadata; binary data does not enter the chat context.
+  Missing capability flags are a clear error (and a Settings warning), not a
+  guessed fallback. Image, video, and audio generation are supported in the
+  first slice.
 - Generated images and audio can be passed to later delegate calls via `image`
   and `audio` on models with `sees_images` / `hears_audio`; generated video
   model input remains a later step.

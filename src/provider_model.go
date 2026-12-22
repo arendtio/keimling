@@ -26,6 +26,9 @@ type providerModel struct {
 	GeneratesVideo  bool  `json:"generates_video,omitempty"`
 	GeneratesAudio  bool  `json:"generates_audio,omitempty"`
 	Delegate        *bool `json:"delegate,omitempty"`
+	// FlagsSet marks a model saved with the capability checkboxes. Older saved
+	// models lack it, so Settings can warn instead of guessing from the id.
+	FlagsSet bool `json:"flags_set,omitempty"`
 	// BaseURL overrides the provider endpoint for this model only. It also
 	// selects the wire format: ".../anthropic/v1" talks Messages, a
 	// ".../google/v1beta" URL talks Gemini, "/chat/completions" talks Chat
@@ -44,6 +47,21 @@ func (m providerModel) displayName() string {
 // explicit false from Settings removes a model from the delegate allow-list.
 func (m providerModel) delegateAvailable() bool {
 	return m.Delegate == nil || *m.Delegate
+}
+
+// stripModelVariant removes an OpenRouter routing suffix such as :floor or
+// :nitro. The suffix selects priority/price routing, not a distinct model.
+func stripModelVariant(id string) string {
+	id = strings.TrimSpace(id)
+	i := strings.LastIndex(id, ":")
+	if i <= 0 {
+		return id
+	}
+	switch strings.ToLower(strings.TrimSpace(id[i+1:])) {
+	case "floor", "nitro", "free", "online", "exacto", "extended", "thinking":
+		return id[:i]
+	}
+	return id
 }
 
 func normalizeProviderModel(m providerModel) (providerModel, error) {
@@ -66,6 +84,9 @@ func normalizeProviderModel(m providerModel) (providerModel, error) {
 		default:
 			return m, errors.New("invalid model reasoning")
 		}
+	}
+	if m.GeneratesImages || m.GeneratesVideo || m.GeneratesAudio || m.Delegate != nil {
+		m.FlagsSet = true
 	}
 	return m, nil
 }
