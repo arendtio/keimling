@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,7 +60,6 @@ func killTrackedCommands() {
 	}
 }
 
-func hashBytes(b []byte) string { h := sha256.Sum256(b); return "sha256:" + hex.EncodeToString(h[:]) }
 func readFilePreview(path string, st os.FileInfo) string {
 	const preview = 1024
 	if st.Size() > 8<<20 {
@@ -313,7 +310,7 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 		if len(raw) > 64<<10 {
 			return "selected range exceeds 64 KiB; select fewer lines"
 		}
-		return fmt.Sprintf("%s:%d-%d\nhash: %s\n%s", label, x.StartLine, x.EndLine, hashBytes(raw), string(raw))
+		return fmt.Sprintf("%s:%d-%d\n%s", label, x.StartLine, x.EndLine, string(raw))
 	case "edit_file":
 		var x struct {
 			Path       string `json:"path"`
