@@ -25,9 +25,11 @@ type AgentWatch struct {
 	Steps     []WatchStep   `json:"steps,omitempty"`
 	Path      string        `json:"path,omitempty"`
 	Command   string        `json:"command,omitempty"`
-	Last      string        `json:"last,omitempty"`
-	Seen      bool          `json:"seen,omitempty"`
-	Exited    string        `json:"exited,omitempty"`
+	// JobID is the background exec job a job watch waits for.
+	JobID  string `json:"job_id,omitempty"`
+	Last   string `json:"last,omitempty"`
+	Seen   bool   `json:"seen,omitempty"`
+	Exited string `json:"exited,omitempty"`
 	// Disabled is a watch the user switched off. It stays in the file so it can
 	// be switched on again, but no runner arms it.
 	Disabled bool `json:"disabled,omitempty"`

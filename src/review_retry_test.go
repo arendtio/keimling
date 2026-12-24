@@ -40,7 +40,7 @@ func reviewTestServer(t *testing.T, handler func(w http.ResponseWriter, r *http.
 }
 
 func askReview(c *Client, ctx context.Context) (Verdict, error) {
-	return c.Review(ctx, "review-model", "", "exec", `{"command":"ls"}`, "/work", "", nil, false)
+	return c.Review(ctx, "review-model", "", "exec", `{"command":"ls"}`, "/work", "", "", nil, false)
 }
 
 // A short reviewer outage is retried, so a hiccup no longer ends the plan.

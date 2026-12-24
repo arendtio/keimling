@@ -192,6 +192,13 @@
   var overviewLoadTimer = 0;
   var overviewDrawnSig = "";
   var overviewOrder = { groups: [], items: [] };
+  var overviewSearchForm = document.getElementById("overview-search-form");
+  var overviewSearchInput = document.getElementById("overview-search-input");
+  var overviewSearchClear = document.getElementById("overview-search-clear");
+  var overviewSearchQuestion = "";
+  var overviewSearchJobId = "";
+  var overviewSearchSeq = 0;
+  var overviewSearchPollTimer = 0;
   var definitionsCache = [];
   var teamsCache = [];
   var teamSelectIDs = {};
@@ -4950,7 +4957,7 @@
       if (sideTab === "agents" || sideTab === "now") loadAgentBoard();
       if (sideTab === "now") loadNowWatches();
       loadApprovals();
-      if (overviewIsOpen()) loadOverview();
+      if (overviewIsOpen() && !overviewSearchActive()) loadOverview();
       if (artifactPane && !artifactPane.hidden) {
         if (sideTab === "gateways") loadGateways();
         if (sideTab === "escalations") loadEscalations();
@@ -11560,17 +11567,39 @@
   if (overviewRange) {
     syncOverviewRange();
     overviewRange.addEventListener("input", function () {
+      if (overviewSearchActive()) return;
       readOverviewRange();
       scheduleOverviewLoad();
     });
     overviewRange.addEventListener("change", function () {
+      if (overviewSearchActive()) return;
       readOverviewRange();
       flushOverviewLoad();
+    });
+  }
+  if (overviewSearchForm) {
+    overviewSearchForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      startOverviewSearch();
+    });
+  }
+  if (overviewSearchInput) {
+    overviewSearchInput.addEventListener("input", function () {
+      if (!String(overviewSearchInput.value || "").trim() && overviewSearchActive()) resetOverviewSearch(true);
+    });
+  }
+  if (overviewSearchClear) {
+    overviewSearchClear.addEventListener("click", function () {
+      resetOverviewSearch(true);
+      if (overviewSearchInput) overviewSearchInput.focus();
     });
   }
   if (overviewDialog) {
     overviewDialog.addEventListener("click", function (e) {
       if (e.target === overviewDialog) closeOverview();
+    });
+    overviewDialog.addEventListener("close", function () {
+      resetOverviewSearch(false);
     });
   }
   if (artifactBackdrop) {
@@ -12314,6 +12343,15 @@
     return result;
   }
 
+  function overviewScorePct(score) {
+    var n = Number(score);
+    if (!isFinite(n)) return 0;
+    n = Math.round(n * 100);
+    if (n < 0) return 0;
+    if (n > 100) return 100;
+    return n;
+  }
+
   function renderOverview(data) {
     if (!overviewBody) return;
     var sig = JSON.stringify([
@@ -12411,7 +12449,7 @@
   }
 
   function loadOverview() {
-    if (!connected) return Promise.resolve();
+    if (!connected || overviewSearchActive()) return Promise.resolve();
     var seq = ++overviewRequestSeq;
     return fetch(apiURL("/api/overview?minutes=" + encodeURIComponent(overviewMinutes)), { headers: headers() })
       .then(function (r) {
@@ -12448,6 +12486,7 @@
       overviewLoadTimer = 0;
     }
     overviewRequestSeq++;
+    resetOverviewSearch(false);
     if (!overviewDialog) return;
     if (overviewDialog.open && overviewDialog.close) overviewDialog.close();
     else overviewDialog.removeAttribute("open");
@@ -12468,6 +12507,235 @@
       return;
     }
     goThread();
+  }
+
+  // Agentic overview search: the server runs a short ephemeral tool loop and
+  // this UI only shows progress and ranked results. Nothing becomes a chat.
+  function overviewSearchActive() {
+    return overviewSearchQuestion !== "";
+  }
+
+  function cancelOverviewSearchJob() {
+    if (overviewSearchPollTimer) {
+      clearTimeout(overviewSearchPollTimer);
+      overviewSearchPollTimer = 0;
+    }
+    overviewSearchSeq++;
+    overviewSearchJobId = "";
+  }
+
+  function setOverviewSearchMode(on) {
+    if (overviewDialog) overviewDialog.classList.toggle("searching", !!on);
+    if (overviewRange) overviewRange.disabled = !!on;
+    if (overviewSearchClear) overviewSearchClear.hidden = !on;
+  }
+
+  function resetOverviewSearch(refresh) {
+    cancelOverviewSearchJob();
+    overviewSearchQuestion = "";
+    if (overviewSearchInput) overviewSearchInput.value = "";
+    setOverviewSearchMode(false);
+    if (!refresh) return;
+    overviewOrder = { groups: [], items: [] };
+    overviewDrawnSig = "";
+    if (overviewDialog && overviewDialog.open) loadOverview();
+  }
+
+  function overviewSearchError(message) {
+    if (!overviewBody) return;
+    overviewDrawnSig = "";
+    overviewBody.scrollTop = 0;
+    overviewBody.textContent = "";
+    var p = document.createElement("p");
+    p.className = "overview-search-error";
+    p.textContent = message || "Search failed.";
+    overviewBody.appendChild(p);
+    var hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent = "Try rephrasing the question or run the search again.";
+    overviewBody.appendChild(hint);
+  }
+
+  function showOverviewSearchProgress(job) {
+    if (!overviewBody) return;
+    var wrap = document.getElementById("overview-progress");
+    if (!wrap) {
+      overviewDrawnSig = "";
+      overviewBody.scrollTop = 0;
+      overviewBody.textContent = "";
+      wrap = document.createElement("div");
+      wrap.id = "overview-progress";
+      wrap.className = "overview-search-progress";
+      var stage = document.createElement("p");
+      stage.id = "overview-progress-stage";
+      stage.className = "overview-progress-stage";
+      stage.setAttribute("role", "status");
+      stage.setAttribute("aria-live", "polite");
+      wrap.appendChild(stage);
+      var bar = document.createElement("div");
+      bar.className = "overview-progress-bar";
+      bar.setAttribute("aria-hidden", "true");
+      wrap.appendChild(bar);
+      var steps = document.createElement("ol");
+      steps.id = "overview-progress-steps";
+      steps.className = "overview-progress-steps";
+      wrap.appendChild(steps);
+      overviewBody.appendChild(wrap);
+    }
+    var stageEl = document.getElementById("overview-progress-stage");
+    if (stageEl) stageEl.textContent = (job && job.stage) || "Searching…";
+    var stepsEl = document.getElementById("overview-progress-steps");
+    var steps = (job && job.steps) || [];
+    var sig = steps.join("\n");
+    if (stepsEl && stepsEl.getAttribute("data-sig") !== sig) {
+      stepsEl.setAttribute("data-sig", sig);
+      stepsEl.textContent = "";
+      steps.forEach(function (s) {
+        var li = document.createElement("li");
+        li.textContent = s;
+        stepsEl.appendChild(li);
+      });
+    }
+  }
+
+  function renderOverviewSearchResults(job) {
+    if (!overviewBody) return;
+    var results = ((job && job.results) || []).slice().sort(function (a, b) {
+      return (Number(b.score) || 0) - (Number(a.score) || 0);
+    });
+    var question = (job && job.question) || overviewSearchQuestion;
+    var sig = JSON.stringify(["search", question, results]);
+    if (sig === overviewDrawnSig && overviewBody.childElementCount) return;
+    overviewDrawnSig = sig;
+    var frag = document.createDocumentFragment();
+    var section = document.createElement("section");
+    section.className = "overview-group overview-results";
+    var head = document.createElement("h3");
+    head.textContent = results.length ? "Results for “" + question + "”" : "No results for “" + question + "”";
+    section.appendChild(head);
+    if (!results.length) {
+      var empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "No chat matched that question. Try a different wording or more specific terms.";
+      section.appendChild(empty);
+    }
+    results.forEach(function (r) {
+      var pct = overviewScorePct(r.score);
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "overview-row overview-result";
+      btn.title = (r.workspace_id || "") + " / " + (r.thread_id || "");
+      var score = document.createElement("span");
+      score.className = "overview-score";
+      score.title = "Estimated match " + pct + "%";
+      var scoreText = document.createElement("span");
+      scoreText.textContent = pct + "%";
+      var scoreBar = document.createElement("span");
+      scoreBar.className = "overview-score-bar";
+      var fill = document.createElement("span");
+      fill.style.width = pct + "%";
+      scoreBar.appendChild(fill);
+      score.appendChild(scoreText);
+      score.appendChild(scoreBar);
+      var main = document.createElement("span");
+      main.className = "overview-main";
+      var title = document.createElement("span");
+      title.className = "overview-title";
+      title.textContent = r.title || r.thread_id || "Chat";
+      var meta = document.createElement("span");
+      meta.className = "overview-meta";
+      var bits = [r.workspace_name || r.workspace_id || "Workspace", "Chat"];
+      if (r.reason) bits.push(r.reason);
+      meta.textContent = bits.join(" · ");
+      main.appendChild(title);
+      main.appendChild(meta);
+      if (r.excerpt) {
+        var excerpt = document.createElement("span");
+        excerpt.className = "overview-excerpt";
+        excerpt.textContent = r.excerpt;
+        main.appendChild(excerpt);
+      }
+      btn.appendChild(score);
+      btn.appendChild(main);
+      btn.addEventListener("click", function () {
+        openOverviewItem({ kind: "thread", id: r.thread_id, workspace_id: r.workspace_id });
+      });
+      section.appendChild(btn);
+    });
+    frag.appendChild(section);
+    overviewBody.textContent = "";
+    overviewBody.appendChild(frag);
+  }
+
+  function pollOverviewSearch(seq, id) {
+    if (seq !== overviewSearchSeq || !overviewDialog || !overviewDialog.open) return;
+    fetch(apiURL("/api/overview/search?id=" + encodeURIComponent(id)), { headers: headers() })
+      .then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error((j && j.error) || r.status);
+          return j;
+        });
+      })
+      .then(function (job) {
+        if (seq !== overviewSearchSeq) return;
+        if (job.status === "running") {
+          showOverviewSearchProgress(job);
+          overviewSearchPollTimer = setTimeout(function () { pollOverviewSearch(seq, id); }, 300);
+          return;
+        }
+        if (job.status === "error") {
+          overviewSearchError(job.error || "Search failed.");
+          return;
+        }
+        renderOverviewSearchResults(job);
+      })
+      .catch(function (err) {
+        if (seq !== overviewSearchSeq) return;
+        overviewSearchError(String((err && err.message) || err || "Search failed."));
+      });
+  }
+
+  function startOverviewSearch() {
+    if (!overviewSearchInput) return;
+    var question = String(overviewSearchInput.value || "").trim();
+    if (!question) {
+      resetOverviewSearch(true);
+      return;
+    }
+    cancelOverviewSearchJob();
+    var seq = ++overviewSearchSeq;
+    overviewSearchQuestion = question;
+    overviewSearchJobId = "";
+    setOverviewSearchMode(true);
+    overviewDrawnSig = "";
+    overviewOrder = { groups: [], items: [] };
+    if (overviewBody) overviewBody.scrollTop = 0;
+    showOverviewSearchProgress({ stage: "Starting search…" });
+    fetch(apiURL("/api/overview/search"), {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ question: question }),
+    })
+      .then(readAPIResult)
+      .then(function (job) {
+        if (seq !== overviewSearchSeq) return;
+        if (!job || !job.id) throw new Error("search did not start");
+        overviewSearchJobId = job.id;
+        if (job.status === "done") {
+          renderOverviewSearchResults(job);
+          return;
+        }
+        if (job.status === "error") {
+          overviewSearchError(job.error || "Search failed.");
+          return;
+        }
+        showOverviewSearchProgress(job);
+        overviewSearchPollTimer = setTimeout(function () { pollOverviewSearch(seq, job.id); }, 250);
+      })
+      .catch(function (err) {
+        if (seq !== overviewSearchSeq) return;
+        overviewSearchError(String((err && err.message) || err || "Search failed."));
+      });
   }
 
   function renderGateways(j) {

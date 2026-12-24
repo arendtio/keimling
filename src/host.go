@@ -73,6 +73,8 @@ type Host struct {
 	focusWorkspace string // sidebar workspace; kept when an agent instance is attached
 	prefsWorkspace string // last workspace written to gui-prefs.json
 	baseURL        string // http://127.0.0.1:port this process serves
+	searchMu       sync.Mutex
+	searchJobs     map[string]*overviewSearchJob
 }
 
 func newHost(secret, configPath string) (*Host, error) {
@@ -87,9 +89,10 @@ func newHost(secret, configPath string) (*Host, error) {
 	// before a resumed watch starts a second copy of the same command.
 	reapStaleWatches()
 	return &Host{
-		secret:  secret,
-		config:  configPath,
-		workers: map[string]*hostWorker{},
+		secret:     secret,
+		config:     configPath,
+		workers:    map[string]*hostWorker{},
+		searchJobs: map[string]*overviewSearchJob{},
 	}, nil
 }
 
@@ -533,6 +536,7 @@ func (h *Host) Handler() http.Handler {
 	mux.Handle("/api/agents/recipes/tests/run", auth(h.handleDefinitionTestRun))
 	mux.Handle("/api/agents/instances", auth(h.handleAgentInstances))
 	mux.Handle("/api/overview", auth(h.handleOverview))
+	mux.Handle("/api/overview/search", auth(h.handleOverviewSearch))
 	mux.Handle("/api/agents/instances/attach", auth(h.handleAgentAttach))
 	mux.Handle("/api/agents/instances/stop", auth(h.handleAgentStop))
 	mux.Handle("/api/agents/instances/reset", auth(h.handleAgentReset))

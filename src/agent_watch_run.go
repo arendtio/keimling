@@ -18,11 +18,12 @@ import (
 // watchHub keeps the processes and file watches of one watch place: an agent
 // instance or a workspace chat. Both use the same rules.
 type watchHub struct {
-	mu    sync.Mutex
-	place watchPlace
-	busy  map[string]bool
-	cmds  map[string]*exec.Cmd
-	files map[string]*fsnotify.Watcher
+	mu       sync.Mutex
+	place    watchPlace
+	busy     map[string]bool
+	cmds     map[string]*exec.Cmd
+	files    map[string]*fsnotify.Watcher
+	jobStops map[string]chan struct{}
 }
 
 var watchHubs sync.Map
@@ -70,9 +71,11 @@ func (h *watchHub) stop(id string) {
 	h.mu.Lock()
 	cmd := h.cmds[id]
 	watcher := h.files[id]
+	jobStop := h.jobStops[id]
 	place := h.place
 	delete(h.cmds, id)
 	delete(h.files, id)
+	delete(h.jobStops, id)
 	h.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
 		killProcessGroup(cmd.Process.Pid)
@@ -81,17 +84,26 @@ func (h *watchHub) stop(id string) {
 	if watcher != nil {
 		_ = watcher.Close()
 	}
+	if jobStop != nil {
+		close(jobStop)
+	}
 }
 
 func (h *watchHub) stopAll() {
 	h.mu.Lock()
-	ids := make([]string, 0, len(h.cmds)+len(h.files))
+	ids := make([]string, 0, len(h.cmds)+len(h.files)+len(h.jobStops))
 	seen := map[string]bool{}
 	for id := range h.cmds {
 		seen[id] = true
 		ids = append(ids, id)
 	}
 	for id := range h.files {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for id := range h.jobStops {
 		if !seen[id] {
 			ids = append(ids, id)
 		}
@@ -273,6 +285,9 @@ func (a *Agent) ensureLiveWatchesAt(p watchPlace) {
 		case "command":
 			live[w.ID] = true
 			hub.ensureCommand(a, p, w)
+		case "job":
+			live[w.ID] = true
+			hub.ensureJob(a, p, w)
 		}
 	}
 	hub.stopMissing(live)
@@ -287,6 +302,11 @@ func (h *watchHub) stopMissing(live map[string]bool) {
 		}
 	}
 	for id := range h.files {
+		if !live[id] {
+			gone = append(gone, id)
+		}
+	}
+	for id := range h.jobStops {
 		if !live[id] {
 			gone = append(gone, id)
 		}
@@ -425,4 +445,59 @@ func (h *watchHub) onSource(a *Agent, p watchPlace, id, text string) {
 		result = watchChainResult{check: text, shown: text}
 	}
 	deliverWatchResult(a, p, id, result)
+}
+
+// ensureJob waits for one background exec job and delivers its final status. A
+// job watch fires once: the watch is removed when the job has reported or when
+// the job no longer exists (a restart forgets in-memory jobs).
+func (h *watchHub) ensureJob(a *Agent, p watchPlace, w AgentWatch) {
+	if a == nil {
+		return
+	}
+	store := a.jobStore()
+	if store == nil {
+		return
+	}
+	stop := make(chan struct{})
+	h.mu.Lock()
+	if h.jobStops == nil {
+		h.jobStops = map[string]chan struct{}{}
+	}
+	if _, ok := h.jobStops[w.ID]; ok {
+		h.mu.Unlock()
+		return
+	}
+	h.jobStops[w.ID] = stop
+	h.place = p
+	h.mu.Unlock()
+	store.mu.Lock()
+	job := store.jobs[strings.TrimSpace(w.JobID)]
+	running := job != nil && job.running
+	store.mu.Unlock()
+	if job == nil {
+		deliverWatchResult(a, p, w.ID, watchChainResult{check: "background job is no longer known", shown: "background job " + w.JobID + " is no longer known"})
+		_ = cancelWatchAt(p.path, w.ID)
+		return
+	}
+	go func() {
+		if running {
+			select {
+			case <-job.done:
+			case <-stop:
+				return
+			}
+		}
+		h.mu.Lock()
+		same := h.jobStops[w.ID] == stop
+		if same {
+			delete(h.jobStops, w.ID)
+		}
+		h.mu.Unlock()
+		if !same {
+			return
+		}
+		status := formatJobStatus(job, true)
+		deliverWatchResult(a, p, w.ID, watchChainResult{check: status, shown: status})
+		_ = cancelWatchAt(p.path, w.ID)
+	}()
 }

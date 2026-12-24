@@ -34,6 +34,8 @@ type Agent struct {
 	CompactionRetryAfter time.Time
 	LastTaskMessage      string
 	ResumeAvailable      bool
+	// wakeWatchID is the watch that queued the current run's wake, if any.
+	wakeWatchID string
 	// Emit, when set, receives UI events (kind "line" or "status") for HTTP/SSE clients.
 	Emit func(kind, text string)
 	// ApprovalCh, when non-nil, receives approval decisions instead of reading stdin.
@@ -88,6 +90,10 @@ type Agent struct {
 	builtinMu       sync.Mutex
 	builtinByThread map[string]map[string]struct{}
 	mcpByThread     map[string]map[string]struct{}
+	// mcpSeen is the last MCP server/tool snapshot announced per thread, so a
+	// later request tells the model what changed while the chat was idle.
+	mcpSeenMu sync.Mutex
+	mcpSeen   map[string]string
 	// execJobs stores background exec jobs of this thread/agent.
 	jobsOnce sync.Once
 	execJobs *execJobStore

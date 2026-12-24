@@ -101,3 +101,40 @@ func TestExecForegroundWithStore(t *testing.T) {
 	}
 	_ = os.Getenv("PATH")
 }
+
+func TestBackgroundJobArmsAFinishWatch(t *testing.T) {
+	old := execForegroundGrace
+	execForegroundGrace = 50 * time.Millisecond
+	t.Cleanup(func() { execForegroundGrace = old })
+
+	withTempAgentHomes(t)
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, _, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: th.ID, WorkspaceRoot: ws.Root, WatchesLive: true}}
+	t.Cleanup(func() { stopThreadWatches(ws.ID, th.ID) })
+	ctx := a.bindDirs(context.Background())
+	got := executeTool(ctx, "exec", `{"command":"printf 'started\n'; sleep 0.3; printf 'done\n'","timeout_seconds":5,"interactive":false}`)
+	if !strings.Contains(got, "background_job=job-1") {
+		t.Fatalf("exec result: %s", got)
+	}
+	if list := a.listWatchesTool(""); !strings.Contains(list, "job job-1") {
+		t.Fatalf("job watch not listed: %s", list)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		items, _ := peekThreadMessages(ws.ID, th.ID)
+		for _, item := range items {
+			if strings.Contains(item.Text, "Background job job-1 finished") && strings.Contains(item.Text, "done") {
+				return
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("job finish wake did not arrive")
+}
