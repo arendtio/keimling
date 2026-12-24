@@ -1,0 +1,379 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+)
+
+// execForegroundGrace is how long a non-interactive exec may block its tool
+// call before it moves to the background. Tests shorten it.
+var execForegroundGrace = 30 * time.Second
+
+type execJobsKey struct{}
+type execSecretsKey struct{}
+
+func withExecJobs(ctx context.Context, store *execJobStore) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, execJobsKey{}, store)
+}
+
+func execJobsFrom(ctx context.Context) *execJobStore {
+	if ctx == nil {
+		return nil
+	}
+	store, _ := ctx.Value(execJobsKey{}).(*execJobStore)
+	return store
+}
+
+func withExecSecrets(ctx context.Context, secrets []string) context.Context {
+	if len(secrets) == 0 {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, execSecretsKey{}, append([]string(nil), secrets...))
+}
+
+func execSecretsFrom(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	secrets, _ := ctx.Value(execSecretsKey{}).([]string)
+	if len(secrets) == 0 {
+		return nil
+	}
+	return append([]string(nil), secrets...)
+}
+
+type execJobStore struct {
+	mu   sync.Mutex
+	seq  int
+	jobs map[string]*execJob
+	ids  []string
+}
+
+type execJob struct {
+	ID       string
+	Command  string
+	Dir      string
+	Started  time.Time
+	Timeout  time.Duration
+	pgid     int
+	output   *execSink
+	secrets  []string
+	done     chan struct{}
+	running  bool
+	timedOut bool
+	exitCode int
+	errText  string
+	finished time.Time
+	store    *execJobStore
+}
+
+func (a *Agent) jobStore() *execJobStore {
+	if a == nil {
+		return nil
+	}
+	a.jobsOnce.Do(func() {
+		a.execJobs = &execJobStore{jobs: map[string]*execJob{}}
+	})
+	return a.execJobs
+}
+
+func (s *execJobStore) add(pgid int, command, dir string, started time.Time, timeout time.Duration, output *execSink, secrets []string) *execJob {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seq++
+	id := fmt.Sprintf("job-%d", s.seq)
+	job := &execJob{
+		ID:      id,
+		Command: command,
+		Dir:     dir,
+		Started: started,
+		Timeout: timeout,
+		pgid:    pgid,
+		output:  output,
+		secrets: secrets,
+		done:    make(chan struct{}),
+		running: true,
+		store:   s,
+	}
+	s.jobs[id] = job
+	s.ids = append(s.ids, id)
+	return job
+}
+
+func (s *execJobStore) supervise(job *execJob, done <-chan error, remaining time.Duration) {
+	if remaining < 0 {
+		remaining = 0
+	}
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	var err error
+	timedOut := false
+	select {
+	case err = <-done:
+	case <-timer.C:
+		timedOut = true
+		killProcessGroup(job.pgid)
+		err = <-done
+	}
+	releaseCommandGroup(job.pgid)
+	exit, errText := execExitResult(err)
+	s.mu.Lock()
+	job.running = false
+	job.timedOut = timedOut
+	job.exitCode = exit
+	job.errText = errText
+	job.finished = time.Now()
+	close(job.done)
+	s.mu.Unlock()
+}
+
+func execExitResult(err error) (int, string) {
+	if err == nil {
+		return 0, ""
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), ""
+	}
+	return -1, err.Error()
+}
+
+func backgroundJobNotice(job *execJob) string {
+	return "background_job=" + job.ID + "\n" +
+		"The command is still running after " + execForegroundGrace.String() + " and continues in the background. Do not repeat it. " +
+		"Call job_status with job_id=\"" + job.ID + "\" (wait_seconds 0-30) to inspect status/output, or job_stop to cancel.\n" +
+		formatJobStatus(job, true)
+}
+
+func (s *execJobStore) status(jobID string, wait time.Duration) string {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return s.list()
+	}
+	s.mu.Lock()
+	job := s.jobs[jobID]
+	s.mu.Unlock()
+	if job == nil {
+		return fmt.Sprintf("unknown job %q", jobID)
+	}
+	if wait > 30*time.Second {
+		wait = 30 * time.Second
+	}
+	if wait > 0 {
+		s.mu.Lock()
+		running := job.running
+		done := job.done
+		s.mu.Unlock()
+		if running {
+			timer := time.NewTimer(wait)
+			select {
+			case <-done:
+			case <-timer.C:
+			}
+			timer.Stop()
+		}
+	}
+	return formatJobStatus(job, true)
+}
+
+func (s *execJobStore) list() string {
+	s.mu.Lock()
+	ids := append([]string(nil), s.ids...)
+	s.mu.Unlock()
+	if len(ids) == 0 {
+		return "no background jobs"
+	}
+	var b strings.Builder
+	for _, id := range ids {
+		s.mu.Lock()
+		job := s.jobs[id]
+		if job == nil {
+			s.mu.Unlock()
+			continue
+		}
+		state := "running"
+		if !job.running {
+			switch {
+			case job.timedOut:
+				state = "timed_out"
+			case job.errText != "":
+				state = "error"
+			default:
+				state = "exited"
+			}
+		}
+		exit := job.exitCode
+		started := job.Started
+		finished := job.finished
+		command := job.Command
+		e := job.errText
+		secrets := job.secrets
+		s.mu.Unlock()
+		command = redactAllSecrets(command, secrets)
+		e = redactAllSecrets(e, secrets)
+		elapsed := time.Since(started)
+		if !finished.IsZero() {
+			elapsed = finished.Sub(started)
+		}
+		fmt.Fprintf(&b, "%s state=%s", id, state)
+		if state != "running" && state != "timed_out" && state != "error" {
+			fmt.Fprintf(&b, " exit_code=%d", exit)
+		}
+		if e != "" {
+			fmt.Fprintf(&b, " error=%q", e)
+		}
+		fmt.Fprintf(&b, " elapsed=%s command=%s\n", elapsed.Round(time.Millisecond), command)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func formatJobStatus(job *execJob, includeOutput bool) string {
+	if job == nil || job.store == nil {
+		return "unknown job"
+	}
+	s := job.store
+	s.mu.Lock()
+	running := job.running
+	state := "running"
+	if !running {
+		switch {
+		case job.timedOut:
+			state = "timed_out"
+		case job.errText != "":
+			state = "error"
+		default:
+			state = "exited"
+		}
+	}
+	exit := job.exitCode
+	timedOut := job.timedOut
+	started := job.Started
+	finished := job.finished
+	timeout := job.Timeout
+	command := job.Command
+	dir := job.Dir
+	errText := job.errText
+	secrets := job.secrets
+	s.mu.Unlock()
+	command = redactAllSecrets(command, secrets)
+	errText = redactAllSecrets(errText, secrets)
+	elapsed := time.Since(started)
+	if !finished.IsZero() {
+		elapsed = finished.Sub(started)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "job_id=%s state=%s\n", job.ID, state)
+	fmt.Fprintf(&b, "command=%s\n", command)
+	if dir != "" {
+		fmt.Fprintf(&b, "dir=%s\n", dir)
+	}
+	fmt.Fprintf(&b, "elapsed=%s timeout=%s", elapsed.Round(time.Millisecond), timeout)
+	if !finished.IsZero() {
+		fmt.Fprintf(&b, " finished=%s", finished.Format(time.RFC3339))
+	}
+	b.WriteByte('\n')
+	if !running {
+		if timedOut {
+			fmt.Fprintf(&b, "exit_code=%d (timed out after %s)\n", exit, timeout)
+		} else {
+			fmt.Fprintf(&b, "exit_code=%d\n", exit)
+		}
+		if errText != "" {
+			fmt.Fprintf(&b, "error=%s\n", errText)
+		}
+	}
+	if includeOutput {
+		out := job.output.Snapshot()
+		out = redactAllSecrets(out, secrets)
+		if out == "" {
+			b.WriteString("output: (empty)\n")
+		} else {
+			b.WriteString("output:\n")
+			b.WriteString(out)
+			if !strings.HasSuffix(out, "\n") {
+				b.WriteByte('\n')
+			}
+		}
+	}
+	return b.String()
+}
+
+func (a *Agent) jobStatusTool(args string) string {
+	var x struct {
+		JobID       string `json:"job_id"`
+		WaitSeconds int    `json:"wait_seconds"`
+	}
+	if err := decodeArgs(args, &x); err != nil {
+		return err.Error()
+	}
+	store := a.jobStore()
+	if store == nil {
+		return "no background jobs"
+	}
+	wait := time.Duration(x.WaitSeconds) * time.Second
+	if wait < 0 {
+		wait = 0
+	}
+	if wait > 30*time.Second {
+		wait = 30 * time.Second
+	}
+	return store.status(x.JobID, wait)
+}
+
+func (a *Agent) jobStopTool(args string) string {
+	var x struct {
+		JobID string `json:"job_id"`
+	}
+	if err := decodeArgs(args, &x); err != nil {
+		return err.Error()
+	}
+	id := strings.TrimSpace(x.JobID)
+	if id == "" {
+		return "job_id required"
+	}
+	store := a.jobStore()
+	if store == nil {
+		return "no background jobs"
+	}
+	store.mu.Lock()
+	job := store.jobs[id]
+	running := job != nil && job.running
+	store.mu.Unlock()
+	if job == nil {
+		return fmt.Sprintf("unknown job %q", id)
+	}
+	if running {
+		killProcessGroup(job.pgid)
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-job.done:
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+	return formatJobStatus(job, true)
+}
+
+func jobToolDefs() []map[string]any {
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	return []map[string]any{
+		toolDef("job_status", "Inspect a background exec job started by the exec tool. Returns state (running/exited/timed_out/error), exit code, timing, and output. Pass an empty job_id to list jobs. wait_seconds 0 returns immediately; 1-30 waits for a running job to finish.", map[string]any{
+			"job_id":       str("Job id from the exec result, or empty to list jobs"),
+			"wait_seconds": map[string]any{"type": "integer", "description": "0 for immediate, or 1-30 to wait for a running job to finish"},
+		}, "job_id", "wait_seconds"),
+		toolDef("job_stop", "Stop a background exec job and its process group.", map[string]any{
+			"job_id": str("Job id from the exec result"),
+		}, "job_id"),
+	}
+}

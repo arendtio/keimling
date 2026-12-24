@@ -381,6 +381,10 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 		return a.listWatchesTool(item.Arguments), ""
 	case "cancel_watch":
 		return a.cancelWatch(item.Arguments), ""
+	case "job_status":
+		return a.jobStatusTool(item.Arguments), ""
+	case "job_stop":
+		return a.jobStopTool(item.Arguments), ""
 	case "list_agents":
 		return a.listAgentsTool(item.Arguments), ""
 	case "allow_peer":

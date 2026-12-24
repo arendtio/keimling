@@ -74,3 +74,24 @@ func TestForkedAgentKeepsTheThreadDirectory(t *testing.T) {
 		t.Fatalf("other thread directory %q", other.threadDir())
 	}
 }
+
+func TestThreadDirectoryStaysInItsWorkspace(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "cwd")
+	slot := &threadCwd{dir: "/work/ws"}
+	if err := os.WriteFile(marker, []byte("/etc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noteThreadDir(slot, marker, "/work/ws")
+	if filepath.Clean(slot.get()) != "/work/ws" {
+		t.Fatalf("directory escaped workspace: %q", slot.get())
+	}
+
+	inside := t.TempDir()
+	if err := os.WriteFile(marker, []byte(inside+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noteThreadDir(slot, marker, "/work/ws")
+	if filepath.Clean(slot.get()) != filepath.Clean(inside) {
+		t.Fatalf("directory inside workspace was rejected: %q", slot.get())
+	}
+}

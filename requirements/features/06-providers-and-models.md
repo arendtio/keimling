@@ -64,8 +64,11 @@ subscription.
   (or one model-level override, below): a URL ending in `/chat/completions`
   talks Chat Completions, one containing `/anthropic/` (or ending `/messages`)
   talks Anthropic Messages, one containing `/google/` or
-  `generativelanguage` talks Gemini `streamGenerateContent`, anything else is
-  the OpenAI Responses API.
+  `generativelanguage` talks Gemini `streamGenerateContent`, one ending in
+  `/decisions` or `/systemone` talks a decision model (OpenAI Decisions API or
+  LiteLLM System One, which together cover OpenAI, Gemini Decision, Microsoft
+  Decision / Foundry, TypeSafe Jev, and the other decision providers through
+  LiteLLM), anything else is the OpenAI Responses API.
 - A model may carry its own `base_url`, which wins over the provider's. This is
   how one provider (for example opencode.ai, whose families live under
   `/inference/openai/v1`, `/inference/anthropic/v1`, `/inference/google/v1beta`)
@@ -79,6 +82,14 @@ subscription.
   base URL, so a side call cannot move the shared client. Compaction, filtering
   and one-shot asks translate their request to the family the endpoint speaks;
   the model's stored `base_url` therefore decides where its work runs.
+- Decision models have no chat or text-generation route: they answer typed
+  questions with probabilities or choices. The approval gate sends one `choice`
+  question (`approve` or `ask`) with the review rules as instructions and the
+  tool call as evidence, on `/decisions` (OpenAI format) or `/systemone`
+  (System One format). A model selected for the `decision` purpose uses
+  `/decisions` on a plain provider root. Approval review is their only use;
+  Settings offers only models whose effective base URL ends in `/decisions` or
+  `/systemone` for that purpose.
 
 ## Budget / spend
 
@@ -221,7 +232,7 @@ REQ-PM-12 replaces this single choice. Review, the output filter, and autopilot 
 ## REQ-PM-12 A purpose names the model that does that job
 
 - **Bin:** explicit requirement
-- **Statement:** Settings shall list purposes, and for each purpose the user shall choose a saved model. A purpose shall not accept a model id that is not saved. The choice shall offer only models that have the capability that purpose needs. Image analysis shall offer only models that can see images. A live call shall offer only models that speak the Realtime API. Transcription shall offer only models saved for transcription, and transcription shall stay off until one is chosen. Speech synthesis shall offer only models saved as able to speak. Approval review, the output filter, and autopilot supervision shall be one side-task purpose and shall share one model. A delegate, including the fast delegate, shall use the main chat model. That main chat model shall itself be a purpose. The model list shall not offer a separate control that marks a model as the default. Web search shall stay a service of its own, as REQ-PM-4 says.
+- **Statement:** Settings shall list purposes, and for each purpose the user shall choose a saved model. A purpose shall not accept a model id that is not saved. The choice shall offer only models that have the capability that purpose needs. Image analysis shall offer only models that can see images. A live call shall offer only models that speak the Realtime API. Transcription shall offer only models saved for transcription, and transcription shall stay off until one is chosen. Speech synthesis shall offer only models saved as able to speak. Decision shall offer only models whose effective base URL ends in `/decisions` or `/systemone`, and shall be the approval-gate model, falling back to the side-task model when empty. Approval review, the output filter, and autopilot supervision shall be one side-task purpose and shall share one model. A delegate, including the fast delegate, shall use the main chat model. That main chat model shall itself be a purpose. The model list shall not offer a separate control that marks a model as the default. Web search shall stay a service of its own, as REQ-PM-4 says.
 - **Origin:** User, 2026-11-25 (quote: "für die verschiedenen Zwecke immer festlegen kann, welches Modell genau dafür verwendet werden soll" and "nur Modelle auswählbar sein, die auch Vision Capability haben" and "Websearch, wobei das ist eher 'n Service"). Same day, later (quote: "Review, Filter, Autopilot sind … alle so in etwa der gleiche Service" and "bei den Delegate-Varianten immer das Hauptmodell" and "das Hauptmodel könnte ein Service sein" and "Zwecke sollten eigentlich immer auf eine gespeicherte Model-ID gehen" and "für Transkription muss noch 'n Model angelegt werden, also bevor man das nutzen kann" and "ein Purpose könnte auch noch sein … Sprachsynthese"). Same day, later (quote: "das Default-Setzen komplett wegnehmen, weil das macht dann aus meiner Sicht ja jetzt ein Main-Chat-Modell" and "bei Model gibt's ja diese Remove-Button gleich auf der Übersicht. Das hätte ich gerne bei den Providern auch" and "Prefill from API … ganz oben rechts … das, was ich ganz am Anfang machen muss").
 - **Rationale:** Several models can see, transcribe, or speak. One shared side-task field does not say which job it is for. A transcription id that is only a leftover key never appears in the list the user can check. A delegate is a subagent of the chat and should use the model the chat is using.
 - **Fit criterion:** The purpose list shows a model choice for the main chat model, image analysis, transcription, speech synthesis, a live call, and side tasks. Each choice is one list of saved models across every provider, limited to models with that capability. With no transcription model saved, transcription sends nothing. Saving a transcription model and choosing it makes the next transcription call that model. Review, the output filter, and autopilot supervision call the side-task model. A fast delegate and a normal delegate call the main chat model. The model list has Edit and Remove and no Default control. A provider row has Edit and Remove in the same places; confirming Remove names that provider and drops it together with its models. Opening Add model or Edit model shows Prefill from API at the top of that form, before the fields. Web search is still Brave, a URL, or off. The choices survive a restart.

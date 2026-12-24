@@ -190,7 +190,7 @@
             <label>API base URL for this model
               <input id="prov-model-base-url" type="url" autocomplete="off" placeholder="optional, e.g. https://opencode.ai/inference/anthropic/v1">
             </label>
-            <p class="hint" id="prov-model-base-url-hint">Optional. The URL picks the wire format: <code>/chat/completions</code> Chat Completions, <code>/anthropic/</code> Messages, <code>/google/</code> Gemini, otherwise the Responses API.</p>
+            <p class="hint" id="prov-model-base-url-hint">Optional. The URL picks the wire format: <code>/chat/completions</code> Chat Completions, <code>/anthropic/</code> Messages, <code>/google/</code> Gemini, <code>/decisions</code> or <code>/systemone</code> a decision model (approval gate), otherwise the Responses API.</p>
             <label>Context limit
               <input id="prov-model-context" type="number" min="0" step="1000" placeholder="e.g. 128000">
             </label>
@@ -258,12 +258,18 @@
           </select>
         </label>
         <p class="hint">Into the chat sends the newest picture with the message when the chat model can see. Through delegate always sends it to the image analysis model, and the chat keeps the path.</p>
+        <label>Decision (approval gate)
+          <select id="set-decision-model">
+            <option value="">Use the side task model</option>
+          </select>
+        </label>
+        <p class="hint">Only saved models whose base URL ends in <code>/decisions</code> or <code>/systemone</code>, such as a LiteLLM decision model.</p>
         <label>Side task
           <select id="set-auxiliary-model">
             <option value="">Use the chat model</option>
           </select>
         </label>
-        <p class="hint">Approval review, output filtering, and autopilot share this model. Delegates use the main chat model.</p>
+        <p class="hint">Approval review (unless a Decision model is chosen), output filtering, and autopilot share this model. Delegates use the main chat model.</p>
 
         <p class="settings-section-title">Voice</p>
         <p class="hint">Transcription stays off until a saved transcription model is chosen.</p>

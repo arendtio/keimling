@@ -47,6 +47,8 @@ func agentToolCatalog() []agentTool {
 		{Name: "create_watch", Label: "Create a watch"},
 		{Name: "list_watches", Label: "List watches"},
 		{Name: "cancel_watch", Label: "Cancel a watch"},
+		{Name: "job_status", Label: "Check background jobs"},
+		{Name: "job_stop", Label: "Stop a background job"},
 		{Name: "list_agents", Label: "List agents"},
 		{Name: "escalate", Label: "Raise an escalation"},
 		{Name: "message_agent", Label: "Message an agent"},
@@ -74,7 +76,7 @@ func agentToolGroups() []agentToolGroup {
 	return []agentToolGroup{
 		{ID: "files", Label: "Files", Read: []string{"read_file"}, Write: []string{"edit_file", "write_file"}},
 		{ID: "share", Label: "Share", Read: []string{}, Write: []string{"share_file", "show_artifact"}},
-		{ID: "commands", Label: "Commands", Read: []string{}, Write: []string{"exec"}},
+		{ID: "commands", Label: "Commands", Read: []string{"job_status"}, Write: []string{"exec", "job_stop"}},
 		{ID: "history", Label: "History", Read: []string{"search_history", "read_history"}, Write: []string{}},
 		{ID: "skills", Label: "Skills", Read: []string{"read_skill_file", "activate_skill", "search_skills", "preview_skill"}, Write: []string{"install_skill"}},
 		{ID: "plan", Label: "Plan", Read: []string{}, Write: []string{"update_plan", "finish_task"}},

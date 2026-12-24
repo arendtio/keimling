@@ -10,7 +10,7 @@ import (
 
 // filterExecResult changes only what enters the model-facing journal; no raw archive.
 func (a *Agent) filterExecResult(ctx context.Context, task, arguments, result string) string {
-	if a == nil || !a.Cfg.OutputFilter {
+	if a == nil || !a.Cfg.OutputFilter || strings.HasPrefix(result, "background_job=") {
 		return result
 	}
 	since := time.Now()

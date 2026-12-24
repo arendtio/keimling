@@ -59,7 +59,7 @@ func (a *Agent) runExecWithCredentials(ctx context.Context, argsJSON string) str
 		a.println("◌ SSH agent loaded for credential inject")
 	}
 
-	result := executeToolWithEnv(ctx, "exec", string(rewritten), extraEnv)
+	result := executeToolWithEnv(withExecSecrets(ctx, plan.Secrets), "exec", string(rewritten), extraEnv)
 	return redactAllSecrets(result, plan.Secrets)
 }
 

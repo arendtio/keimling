@@ -121,10 +121,15 @@ func (a *Agent) noteAuxiliaryFallback(configured, fallback string) {
 	a.println(fmt.Sprintf("\u25cc Auxiliary model %q is not a saved provider model; using %q for side tasks. Change it in Settings.", configured, fallback))
 }
 
-// approvalReview is the automatic approval review on the side-task model.
+// approvalReview is the automatic approval review on the side-task model, or
+// on the purpose-decision model when one is saved.
 func (a *Agent) approvalReview(ctx context.Context, tool, args, cwd, purpose string, sus *SoftSuspicion) (Verdict, error) {
 	since := time.Now()
 	defer a.addTurn(timeReview, since)
+	if dm := strings.TrimSpace(a.Cfg.DecisionModel); dm != "" {
+		c := a.sideClientFor(dm, a.Cfg.DecisionProviderID)
+		return c.ReviewDecision(ctx, dm, a.Cfg.ApprovalPolicy, tool, args, cwd, purpose, sus, a.Cfg.ApprovalPolicyReplace)
+	}
 	model := a.auxiliaryModel(auxReview)
 	return a.sideClient(model).Review(ctx, model, a.Cfg.ApprovalPolicy, tool, args, cwd, purpose, sus, a.Cfg.ApprovalPolicyReplace)
 }

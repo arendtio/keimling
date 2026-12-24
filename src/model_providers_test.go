@@ -81,6 +81,29 @@ func TestMirrorActiveModelProvider(t *testing.T) {
 	}
 }
 
+func TestPublicModelProvidersMarksDecisionModels(t *testing.T) {
+	out := publicModelProviders([]modelProvider{{
+		ID:      "1",
+		Name:    "LiteLLM",
+		BaseURL: "http://localhost:4000/v1",
+		Models: []providerModel{
+			{ID: "luna", BaseURL: "http://localhost:4000/v1/decisions"},
+			{ID: "jev", BaseURL: "http://localhost:4000/v1/systemone"},
+			{ID: "chat"},
+		},
+	}})
+	models, _ := out[0]["models"].([]map[string]any)
+	if len(models) != 3 {
+		t.Fatal(out)
+	}
+	if models[0]["decision"] != true || models[1]["decision"] != true {
+		t.Fatalf("decision markers: %#v", models)
+	}
+	if _, ok := models[2]["decision"]; ok {
+		t.Fatalf("chat model marked decision: %#v", models[2])
+	}
+}
+
 func TestPublicModelProvidersHidesKeys(t *testing.T) {
 	out := publicModelProviders([]modelProvider{
 		{ID: "1", Name: "N", BaseURL: "https://x", APIKey: "secret", Model: "m", Reasoning: "high"},

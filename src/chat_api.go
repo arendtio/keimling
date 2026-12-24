@@ -15,13 +15,16 @@ import (
 // Wire formats Keimling can speak. The configured base URL decides, so a
 // provider profile only pastes the endpoint its vendor documents: an
 // ".../anthropic/v1" URL talks Messages, ".../google/v1beta" talks Gemini, a
-// URL ending in "/chat/completions" talks Chat Completions, anything else is
-// the OpenAI Responses API Keimling was built on.
+// URL ending in "/chat/completions" talks Chat Completions, a URL ending in
+// "/decisions" or "/systemone" talks a decision model (approval review only),
+// anything else is the OpenAI Responses API Keimling was built on.
 const (
 	apiResponses       = "responses"
 	apiChatCompletions = "chat-completions"
 	apiMessages        = "messages"
 	apiGemini          = "gemini"
+	apiDecisions       = "decisions"
+	apiSystemOne       = "systemone"
 )
 
 // A side task names a model, and that model may sit on any wire format. Its
@@ -30,16 +33,41 @@ const (
 // process base URL. transcription is the one exception: the vendor's own
 // /audio/transcriptions endpoint, chosen by the voice provider profile.
 func apiFamily(baseURL string) string {
-	u := strings.ToLower(strings.TrimSpace(baseURL))
+	u := strings.ToLower(strings.TrimRight(strings.TrimSpace(baseURL), "/"))
 	switch {
 	case strings.Contains(u, "anthropic"), strings.HasSuffix(u, "/messages"):
 		return apiMessages
 	case strings.Contains(u, "google"), strings.Contains(u, "generativelanguage"):
 		return apiGemini
+	case strings.HasSuffix(u, "/decisions"):
+		return apiDecisions
+	case strings.HasSuffix(u, "/systemone"):
+		return apiSystemOne
 	case strings.HasSuffix(u, "/chat/completions"), strings.HasSuffix(u, "/completions"):
 		return apiChatCompletions
 	}
 	return apiResponses
+}
+
+// isDecisionFamily reports whether a base URL selects a decision route.
+func isDecisionFamily(baseURL string) bool {
+	f := apiFamily(baseURL)
+	return f == apiDecisions || f == apiSystemOne
+}
+
+// decisionEndpoint is the full URL for a decision request. A base URL that
+// already names the route keeps it; a plain provider root gets LiteLLM's
+// unified /decisions route appended.
+func decisionEndpoint(baseURL string) (string, string) {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	family := apiFamily(base)
+	if family == apiDecisions || family == apiSystemOne {
+		return base, family
+	}
+	if base == "" {
+		base = defaultBaseURL
+	}
+	return base + "/decisions", apiDecisions
 }
 
 // apiEndpoint is the full request URL for one model.
@@ -61,6 +89,16 @@ func (c *Client) apiEndpoint(model string) string {
 			return strings.TrimRight(c.BaseURL, "/")
 		}
 		return c.endpoint("chat/completions")
+	case apiDecisions:
+		if strings.HasSuffix(strings.TrimRight(c.BaseURL, "/"), "/decisions") {
+			return strings.TrimRight(c.BaseURL, "/")
+		}
+		return c.endpoint("decisions")
+	case apiSystemOne:
+		if strings.HasSuffix(strings.TrimRight(c.BaseURL, "/"), "/systemone") {
+			return strings.TrimRight(c.BaseURL, "/")
+		}
+		return c.endpoint("systemone")
 	}
 	return c.endpoint("responses")
 }

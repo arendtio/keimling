@@ -75,6 +75,7 @@ func (a *Agent) bindDirs(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, cwdSlotKey{}, a.cwdSlot())
 	ctx = context.WithValue(ctx, modeKey{}, a.Cfg.Mode)
 	ctx = context.WithValue(ctx, devcontainerOffKey{}, a.Cfg.DevcontainerOff)
+	ctx = withExecJobs(ctx, a.jobStore())
 	return ctx
 }
 
@@ -118,7 +119,7 @@ func (a *Agent) cwdSlot() *threadCwd {
 		// A workspace chat keeps its directory on disk; an agent instance has
 		// exactly one chat and no thread meta to write.
 		if ws := strings.TrimSpace(a.Cfg.WorkspaceID); ws != "" && strings.TrimSpace(a.Cfg.AgentInstanceID) == "" {
-			if m, err := readThreadMeta(ws, key); err == nil && strings.TrimSpace(m.Cwd) != "" {
+			if m, err := readThreadMeta(ws, key); err == nil && cwdAllowed(a.Cfg.WorkspaceRoot, strings.TrimSpace(m.Cwd)) {
 				dir = strings.TrimSpace(m.Cwd)
 			}
 			save = func(d string) { saveThreadCwd(ws, key, d) }
@@ -297,7 +298,7 @@ func wrapDirCommand(dir, command, marker string) string {
 	return "trap " + shQuote(record) + " EXIT; cd " + shQuote(dir) + " || exit 126; " + command
 }
 
-func noteThreadDir(slot *threadCwd, marker string) {
+func noteThreadDir(slot *threadCwd, marker, root string) {
 	if slot == nil || strings.TrimSpace(marker) == "" {
 		return
 	}
@@ -318,7 +319,24 @@ func noteThreadDir(slot *threadCwd, marker string) {
 	if err != nil {
 		return
 	}
+	if !cwdAllowed(root, abs) {
+		slot.set(strings.TrimSpace(root))
+		return
+	}
 	slot.set(abs)
+}
+
+// cwdAllowed keeps a thread's directory inside its workspace. A command may cd
+// elsewhere for its own run, but the next run must not start in another
+// worktree or checkout.
+func cwdAllowed(root, dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	if strings.TrimSpace(root) == "" {
+		return true
+	}
+	return inWorkspace(root, root, dir)
 }
 
 // saveThreadCwd keeps one chat's working directory across a restart.

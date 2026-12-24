@@ -88,6 +88,9 @@ type Agent struct {
 	builtinMu       sync.Mutex
 	builtinByThread map[string]map[string]struct{}
 	mcpByThread     map[string]map[string]struct{}
+	// execJobs stores background exec jobs of this thread/agent.
+	jobsOnce sync.Once
+	execJobs *execJobStore
 }
 
 func (a *Agent) emit(kind, text string) {

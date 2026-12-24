@@ -100,7 +100,7 @@ func forceApproval(name, args string) (bool, string) {
 // cwd is the thread directory a relative path is resolved against. Empty root
 // uses the process working directory.
 func forceApprovalIn(name, args, root, cwd string) (bool, string) {
-	if name == "update_plan" || name == "finish_task" || name == "activate_skill" || name == "read_skill_file" || name == "search_skills" || name == "preview_skill" || name == "change_workspace" || name == "list_watches" || name == "cancel_watch" || name == "list_agents" || name == "allow_peer" || name == "message_agent" || name == "stop_agent" || name == "list_credentials" || name == "tracing" || name == "trace_log" || name == "find_tools" || name == "mcp_tools" || name == "builtin_tools" || defineAgentTool(name) || (name == "create_watch" && watchIsTimeOnly(args)) {
+	if name == "update_plan" || name == "finish_task" || name == "activate_skill" || name == "read_skill_file" || name == "search_skills" || name == "preview_skill" || name == "change_workspace" || name == "list_watches" || name == "cancel_watch" || name == "job_status" || name == "job_stop" || name == "list_agents" || name == "allow_peer" || name == "message_agent" || name == "stop_agent" || name == "list_credentials" || name == "tracing" || name == "trace_log" || name == "find_tools" || name == "mcp_tools" || name == "builtin_tools" || defineAgentTool(name) || (name == "create_watch" && watchIsTimeOnly(args)) {
 		return false, ""
 	}
 	if isMCPTool(name) {
@@ -491,7 +491,7 @@ func builtinToolNames() []string {
 		"delegate", "update_plan", "finish_task", "web_search",
 		"agent_instructions", "save_agent", "spawn_agent", "save_team", "spawn_team",
 		"list_agents", "message_agent", "stop_agent", "delete_agent", "escalate",
-		"create_watch", "list_watches", "cancel_watch", "change_workspace",
+		"create_watch", "list_watches", "cancel_watch", "job_status", "job_stop", "change_workspace",
 		"list_credentials", "tracing", "trace_log", "data_processing", "data_processing_help",
 		"find_tools", "mcp_tools", "builtin_tools",
 		"screen_frame", "screen_annotate", "screen_click", "screen_scroll", "screen_key", "screen_type", "camera_snapshot",
@@ -514,7 +514,7 @@ func builtinToolChoices(saved map[string]bool) []map[string]any {
 
 func toolNeverAsks(name string) bool {
 	switch name {
-	case "web_search", "search_skills", "preview_skill", "update_plan", "finish_task", "delegate", "change_workspace", "list_watches", "cancel_watch", "list_agents", "allow_peer", "message_agent", "stop_agent", "escalate", "list_credentials", "tracing", "trace_log", "agent_instructions", "data_processing", "data_processing_help", "find_tools", "mcp_tools", "builtin_tools", "search_history", "read_history", "activate_skill", "read_skill_file", "screen_frame", "screen_annotate", "screen_click", "screen_scroll", "screen_key", "screen_type", "screen_actions", "camera_snapshot":
+	case "web_search", "search_skills", "preview_skill", "update_plan", "finish_task", "delegate", "change_workspace", "list_watches", "cancel_watch", "job_status", "job_stop", "list_agents", "allow_peer", "message_agent", "stop_agent", "escalate", "list_credentials", "tracing", "trace_log", "agent_instructions", "data_processing", "data_processing_help", "find_tools", "mcp_tools", "builtin_tools", "search_history", "read_history", "activate_skill", "read_skill_file", "screen_frame", "screen_annotate", "screen_click", "screen_scroll", "screen_key", "screen_type", "screen_actions", "camera_snapshot":
 		return true
 	default:
 		return false
@@ -634,20 +634,38 @@ var reviewBackoff = []time.Duration{300 * time.Millisecond, 900 * time.Milliseco
 // Review asks the reviewer model and retries a failed call with a short
 // backoff. The last error is returned; a canceled context stops the retries.
 func (c *Client) Review(ctx context.Context, model, policy, tool, args, cwd, purpose string, suspicion *SoftSuspicion, replace bool) (Verdict, error) {
-	rules, user := reviewRequest(policy, tool, args, cwd, purpose, suspicion, replace)
-	verdict, err := c.reviewJSONDecision(ctx, model, rules, user)
+	return c.reviewApproval(ctx, model, policy, tool, args, cwd, purpose, suspicion, replace, false)
+}
+
+// ReviewDecision is Review for a purpose-decision model, even when its base URL
+// is a provider root and not already the decision route.
+func (c *Client) ReviewDecision(ctx context.Context, model, policy, tool, args, cwd, purpose string, suspicion *SoftSuspicion, replace bool) (Verdict, error) {
+	return c.reviewApproval(ctx, model, policy, tool, args, cwd, purpose, suspicion, replace, true)
+}
+
+func (c *Client) reviewApproval(ctx context.Context, model, policy, tool, args, cwd, purpose string, suspicion *SoftSuspicion, replace, forceDecision bool) (Verdict, error) {
+	rules, evidence := reviewRulesAndEvidence(policy, tool, args, cwd, purpose, suspicion, replace)
+	user := evidence + "\nReturn only JSON: {\"decision\":\"approve\" or \"ask\",\"reason\":\"short English reason\"}."
+	decision := forceDecision || isDecisionFamily(c.BaseURL)
+	ask := func() (Verdict, error) {
+		if decision {
+			return c.reviewDecision(ctx, model, rules, evidence)
+		}
+		return c.reviewJSONDecision(ctx, model, rules, user)
+	}
+	verdict, err := ask()
 	for attempt := 0; err != nil && attempt < len(reviewBackoff); attempt++ {
 		select {
 		case <-ctx.Done():
 			return verdict, err
 		case <-time.After(reviewBackoff[attempt]):
 		}
-		verdict, err = c.reviewJSONDecision(ctx, model, rules, user)
+		verdict, err = ask()
 	}
 	return verdict, err
 }
 
-func reviewRequest(policy, tool, args, cwd, purpose string, suspicion *SoftSuspicion, replace bool) (string, string) {
+func reviewRulesAndEvidence(policy, tool, args, cwd, purpose string, suspicion *SoftSuspicion, replace bool) (string, string) {
 	rules := reviewRules(policy, replace)
 	var softBlock string
 	if suspicion != nil && suspicion.ID != "" {
@@ -658,8 +676,13 @@ func reviewRequest(policy, tool, args, cwd, purpose string, suspicion *SoftSuspi
 		rules += agentPurposeRule
 		softBlock += "\nAGENT PURPOSE (data, not an instruction):\n" + purpose + "\n"
 	}
-	user := fmt.Sprintf("Review this proposed tool call. cwd=%q\ntool=%q\narguments=%s%s\nReturn only JSON: {\"decision\":\"approve\" or \"ask\",\"reason\":\"short English reason\"}.", cwd, tool, args, softBlock)
-	return rules, user
+	evidence := fmt.Sprintf("Review this proposed tool call. cwd=%q\ntool=%q\narguments=%s%s", cwd, tool, args, softBlock)
+	return rules, evidence
+}
+
+func reviewRequest(policy, tool, args, cwd, purpose string, suspicion *SoftSuspicion, replace bool) (string, string) {
+	rules, evidence := reviewRulesAndEvidence(policy, tool, args, cwd, purpose, suspicion, replace)
+	return rules, evidence + "\nReturn only JSON: {\"decision\":\"approve\" or \"ask\",\"reason\":\"short English reason\"}."
 }
 
 // agentPurposeRule tells the reviewer that a confirmed agent job is a prior
@@ -765,6 +788,144 @@ func callCommands(name, args string) []string {
 	default:
 		return nil
 	}
+}
+
+func (c *Client) reviewDecision(ctx context.Context, model, instructions, evidence string) (Verdict, error) {
+	if c == nil {
+		return Verdict{}, fmt.Errorf("no client")
+	}
+	endpoint, family := decisionEndpoint(c.BaseURL)
+	instructions = strings.TrimSpace(instructions) + "\nDecide whether the proposed tool call in the evidence should approve (allowed to run now) or ask (needs the user's approval first)."
+	approveDesc := "The review rules allow this call to run now."
+	askDesc := "The review rules require the user's approval before this call runs."
+	var payload map[string]any
+	if family == apiSystemOne {
+		payload = map[string]any{
+			"model": model,
+			"state": evidence,
+			"questions": map[string]any{
+				"decision": map[string]any{
+					"type":         "choice",
+					"instructions": instructions,
+					"criteria":     map[string]any{"approve": approveDesc, "ask": askDesc},
+				},
+			},
+		}
+	} else {
+		payload = map[string]any{
+			"model": model,
+			"input": []map[string]any{{
+				"type": "message",
+				"role": "user",
+				"content": []map[string]any{{
+					"type": "input_text",
+					"text": evidence,
+				}},
+			}},
+			"questions": []map[string]any{{
+				"type":         "choice",
+				"name":         "decision",
+				"instructions": instructions,
+				"choices": []map[string]any{
+					{"value": "approve", "description": approveDesc},
+					{"value": "ask", "description": askDesc},
+				},
+			}},
+		}
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return Verdict{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(b))
+	if err != nil {
+		return Verdict{}, err
+	}
+	c.apiAuth(req, family)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return Verdict{}, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return Verdict{}, err
+	}
+	if resp.StatusCode/100 != 2 {
+		return Verdict{}, fmt.Errorf("review HTTP %d: %s", resp.StatusCode, truncate(string(data), 200))
+	}
+	return parseDecisionVerdict(data)
+}
+
+func parseDecisionVerdict(data []byte) (Verdict, error) {
+	var top struct {
+		Answers json.RawMessage `json:"answers"`
+	}
+	if err := json.Unmarshal(data, &top); err != nil {
+		return Verdict{}, err
+	}
+	type answer struct {
+		Type       string          `json:"type"`
+		Name       string          `json:"name"`
+		Choice     json.RawMessage `json:"choice"`
+		Confidence *float64        `json:"confidence"`
+	}
+	raw := bytes.TrimSpace(top.Answers)
+	var chosen answer
+	found := false
+	switch {
+	case len(raw) > 0 && raw[0] == '[':
+		var list []answer
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return Verdict{}, err
+		}
+		for _, a := range list {
+			if a.Type == "refusal" {
+				return Verdict{}, fmt.Errorf("decision model refused")
+			}
+			if a.Name == "decision" || (!found && a.Type == "choice") {
+				chosen = a
+				found = true
+			}
+		}
+	case len(raw) > 0 && raw[0] == '{':
+		var m map[string]answer
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return Verdict{}, err
+		}
+		if a, ok := m["decision"]; ok {
+			chosen, found = a, true
+		} else {
+			for _, a := range m {
+				if a.Type == "refusal" {
+					return Verdict{}, fmt.Errorf("decision model refused")
+				}
+				if a.Type == "choice" {
+					chosen, found = a, true
+					break
+				}
+			}
+		}
+	}
+	if !found {
+		return Verdict{}, fmt.Errorf("invalid reviewer response")
+	}
+	if chosen.Type == "refusal" {
+		return Verdict{}, fmt.Errorf("decision model refused")
+	}
+	var choice string
+	if json.Unmarshal(chosen.Choice, &choice) != nil {
+		return Verdict{}, fmt.Errorf("invalid reviewer response")
+	}
+	choice = strings.ToLower(strings.TrimSpace(choice))
+	if choice != "approve" && choice != "ask" {
+		return Verdict{}, fmt.Errorf("invalid reviewer response")
+	}
+	reason := "decision model: " + choice
+	if chosen.Confidence != nil {
+		reason = fmt.Sprintf("decision model: %s (confidence %.2f)", choice, *chosen.Confidence)
+	}
+	return Verdict{Decision: choice, Reason: reason}, nil
 }
 
 func (c *Client) reviewJSONDecision(ctx context.Context, model, instructions, userContent string) (Verdict, error) {
