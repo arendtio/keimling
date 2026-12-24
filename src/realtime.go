@@ -552,6 +552,9 @@ func (s *appServer) openRealtimeCallAgent(target string) (*Agent, error) {
 	if err := b.attachThreadJournal(target); err != nil {
 		return nil, err
 	}
+	if b.Client.Spend != nil {
+		b.Client.Spend = agentSpendHook(b)
+	}
 	b.Emit = func(kind, text string) { s.emitFork(b, kind, text) }
 	return b, nil
 }

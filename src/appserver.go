@@ -4284,6 +4284,11 @@ func (s *appServer) newRunAgent(threadID string) (*Agent, error) {
 		ApprovalCh:  make(chan bool, 1),
 		dirs:        s.agent.dirTable(),
 	}
+	// Account this run's calls to the run's own thread, not the shell agent's
+	// current thread: background runs and delegate subagents share this client.
+	if b.Client.Spend != nil {
+		b.Client.Spend = agentSpendHook(b)
+	}
 	if err := b.attachThreadJournal(threadID); err != nil {
 		return nil, err
 	}
@@ -4680,6 +4685,11 @@ func (s *appServer) threadWatchAgent(ws, threadID string) *Agent {
 	a.Cfg.WorkspaceID = ws
 	a.Cfg.ThreadID = threadID
 	a.Cfg.SessionPath = threadSessionPath(ws, threadID)
+	if a.Client != nil && a.Client.Spend != nil {
+		c := *a.Client
+		c.Spend = agentSpendHook(a)
+		a.Client = &c
+	}
 	return a
 }
 

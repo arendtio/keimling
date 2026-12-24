@@ -20,9 +20,51 @@ import (
 )
 
 type generationOut struct {
-	Data []byte
-	Ext  string
-	Note string
+	Data  []byte
+	Ext   string
+	Note  string
+	Usage usageInfo
+}
+
+// generationUsageFromJSON reads a provider-reported usage block from one JSON
+// response. Video jobs report it on the poll response; image and chat-audio
+// responses put it beside the generated data.
+func generationUsageFromJSON(raw []byte) usageInfo {
+	if len(raw) == 0 {
+		return usageInfo{}
+	}
+	var env struct {
+		Usage json.RawMessage `json:"usage"`
+	}
+	if json.Unmarshal(raw, &env) != nil || len(env.Usage) == 0 || string(env.Usage) == "null" {
+		return usageInfo{}
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(env.Usage, &fields) != nil {
+		return usageInfo{}
+	}
+	for _, key := range []string{"prompt_tokens", "completion_tokens", "prompt_tokens_details", "completion_tokens_details", "response_cost", "total_cost"} {
+		if _, ok := fields[key]; ok {
+			var chat chatUsageDetails
+			if json.Unmarshal(env.Usage, &chat) == nil {
+				return chatUsageToUsage(chat)
+			}
+		}
+	}
+	for _, key := range []string{"input_tokens", "output_tokens", "total_tokens"} {
+		if _, ok := fields[key]; ok {
+			var resp responseUsage
+			if json.Unmarshal(env.Usage, &resp) == nil {
+				return responseUsageToUsage(resp)
+			}
+		}
+	}
+	// A cost-only usage block, such as OpenRouter's video poll response.
+	var chat chatUsageDetails
+	if json.Unmarshal(env.Usage, &chat) == nil {
+		return chatUsageToUsage(chat)
+	}
+	return usageInfo{}
 }
 
 // generationMedia holds optional local media inputs for any generation call.
@@ -369,6 +411,10 @@ func (a *Agent) runGeneration(ctx context.Context, modelID string, p *modelProvi
 	if err != nil {
 		return "", err
 	}
+	if out.Usage.Requests == 0 {
+		out.Usage.Requests = 1
+	}
+	c.accountUsage("generation", modelID, out.Usage)
 	path, err := a.saveGeneratedFile(modality, out.Ext, out.Data)
 	if err != nil {
 		return "", err
@@ -631,7 +677,7 @@ func decodeImageResponse(ctx context.Context, c *Client, base string, raw []byte
 	if ext == "" {
 		ext = sniffGeneratedExt(data, "image")
 	}
-	return generationOut{Data: data, Ext: ext, Note: note}, nil
+	return generationOut{Data: data, Ext: ext, Note: note, Usage: generationUsageFromJSON(raw)}, nil
 }
 
 func validateImageBytes(data []byte) error {
@@ -659,6 +705,7 @@ func generateImage(ctx context.Context, c *Client, kind, base, model, prompt str
 			"model":      model,
 			"messages":   []map[string]any{{"role": "user", "content": content}},
 			"modalities": []string{"image", "text"},
+			"usage":      map[string]any{"include": true},
 		}
 		raw, header, chatErr := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/chat/completions"), body, true)
 		if chatErr == nil {
@@ -682,7 +729,7 @@ func generateImage(ctx context.Context, c *Client, kind, base, model, prompt str
 		if media.Image != nil {
 			return generationOut{}, fmt.Errorf("openrouter image chat: %w", chatErr)
 		}
-		body = map[string]any{"model": model, "prompt": prompt}
+		body = map[string]any{"model": model, "prompt": prompt, "usage": map[string]any{"include": true}}
 		raw, header, imgErr := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/images"), body, true)
 		if imgErr != nil {
 			return generationOut{}, fmt.Errorf("openrouter image chat: %v; /images: %v", chatErr, imgErr)
@@ -822,14 +869,14 @@ func generateAudio(ctx context.Context, c *Client, kind, base, model, prompt, vo
 			}
 			data, err := base64.StdEncoding.DecodeString(b64)
 			if err == nil {
-				return generationOut{Data: data, Ext: sniffGeneratedExt(data, "audio")}, nil
+				return generationOut{Data: data, Ext: sniffGeneratedExt(data, "audio"), Usage: generationUsageFromJSON(raw)}, nil
 			}
 		}
 	}
 	if len(raw) == 0 {
 		return generationOut{}, errors.New("audio response was empty")
 	}
-	return generationOut{Data: raw, Ext: sniffGeneratedExt(raw, "audio")}, nil
+	return generationOut{Data: raw, Ext: sniffGeneratedExt(raw, "audio"), Usage: generationUsageFromJSON(raw)}, nil
 }
 
 func generateOpenRouterChatAudio(ctx context.Context, c *Client, base, model, prompt, voice string) (generationOut, error) {
@@ -838,6 +885,7 @@ func generateOpenRouterChatAudio(ctx context.Context, c *Client, base, model, pr
 		"messages":   []map[string]any{{"role": "user", "content": prompt}},
 		"modalities": []string{"audio", "text"},
 		"stream":     true,
+		"usage":      map[string]any{"include": true},
 	}
 	if v := strings.TrimSpace(voice); v != "" {
 		body["audio"] = map[string]any{"voice": v}
@@ -847,6 +895,7 @@ func generateOpenRouterChatAudio(ctx context.Context, c *Client, base, model, pr
 		return generationOut{}, err
 	}
 	var chunks []string
+	var usage usageInfo
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "data:") {
@@ -855,6 +904,9 @@ func generateOpenRouterChatAudio(ctx context.Context, c *Client, base, model, pr
 		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if payload == "" || payload == "[DONE]" {
 			continue
+		}
+		if u := generationUsageFromJSON([]byte(payload)); !u.empty() {
+			usage = u
 		}
 		var doc struct {
 			Choices []struct {
@@ -889,7 +941,7 @@ func generateOpenRouterChatAudio(ctx context.Context, c *Client, base, model, pr
 	if err != nil {
 		return generationOut{}, err
 	}
-	return generationOut{Data: data, Ext: sniffGeneratedExt(data, "audio")}, nil
+	return generationOut{Data: data, Ext: sniffGeneratedExt(data, "audio"), Usage: usage}, nil
 }
 
 func decodeAudioChunks(chunks []string) ([]byte, error) {
@@ -972,6 +1024,7 @@ func generateVideo(ctx context.Context, c *Client, kind, base, model, prompt str
 	if err != nil {
 		return generationOut{}, fmt.Errorf("invalid video response: %w", err)
 	}
+	usage := generationUsageFromJSON(raw)
 	id, _ := findMapValue(doc, "id", "task_id", "job_id")
 	status, _ := findMapValue(doc, "status", "state")
 	if videoFailed(status) {
@@ -985,7 +1038,7 @@ func generateVideo(ctx context.Context, c *Client, kind, base, model, prompt str
 		if ext == "" {
 			ext = sniffGeneratedExt(data, "video")
 		}
-		return generationOut{Data: data, Ext: ext}, nil
+		return generationOut{Data: data, Ext: ext, Usage: usage}, nil
 	}
 	if id == "" {
 		return generationOut{}, fmt.Errorf("video response missing job id: %s", truncate(string(raw), 300))
@@ -997,6 +1050,9 @@ func generateVideo(ctx context.Context, c *Client, kind, base, model, prompt str
 		pollRaw, _, err := generationRequest(ctx, c, http.MethodGet, generationURL(base, "/videos/"+url.PathEscape(id)), nil, true)
 		if err != nil {
 			return generationOut{}, err
+		}
+		if u := generationUsageFromJSON(pollRaw); !u.empty() {
+			usage = u
 		}
 		pdoc, err := unmarshalAny(pollRaw)
 		if err != nil {
@@ -1014,7 +1070,7 @@ func generateVideo(ctx context.Context, c *Client, kind, base, model, prompt str
 			if ext == "" {
 				ext = sniffGeneratedExt(data, "video")
 			}
-			return generationOut{Data: data, Ext: ext}, nil
+			return generationOut{Data: data, Ext: ext, Usage: usage}, nil
 		}
 		if videoDone(pstatus) {
 			content, cheader, err := generationRequest(ctx, c, http.MethodGet, generationURL(base, "/videos/"+url.PathEscape(id)+"/content"), nil, true)
@@ -1028,7 +1084,7 @@ func generateVideo(ctx context.Context, c *Client, kind, base, model, prompt str
 			if ext == "" {
 				ext = sniffGeneratedExt(content, "video")
 			}
-			return generationOut{Data: content, Ext: ext}, nil
+			return generationOut{Data: content, Ext: ext, Usage: usage}, nil
 		}
 		timer := time.NewTimer(1 * time.Second)
 		select {

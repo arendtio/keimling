@@ -102,3 +102,53 @@ func TestSessionSpendSumsThreadCallsAcrossModels(t *testing.T) {
 		}
 	}
 }
+
+func TestForkedRunSpendUsesRunThread(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	writeModelConfig(t, cfgPath, fileConfig{
+		ActiveModelProviderID: "p1",
+		ModelProviders: []modelProvider{{
+			ID: "p1", Name: "OpenAI", BaseURL: "https://api.openai.com/v1", Kind: "openai",
+			APIKey: "k", ActiveModelID: "gpt",
+			Models: []providerModel{{ID: "gpt", PromptPrice: "0.001", CompletionPrice: "0.002"}},
+		}},
+	})
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	thMeta, _, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thID := thMeta.ID
+	a := &Agent{
+		Cfg: Config{
+			ConfigPath: cfgPath, WorkspaceID: ws.ID, ThreadID: "shell-thread",
+			Model: "gpt", Key: "k", BaseURL: "https://api.openai.com/v1",
+		},
+		Client: NewClient("k"),
+	}
+	prevSpend := spendConfigFile
+	spendConfigFile = cfgPath
+	defer func() { spendConfigFile = prevSpend }()
+	a.Client.BaseURL = "https://api.openai.com/v1"
+	a.Client.Spend = agentSpendHook(a)
+	srv := newAppServer(appServerOpts{AccessSecret: "s", Agent: a})
+	run, err := srv.newRunAgent(thID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.Client.finishChatResponse("gpt", "hi", nil, 1000, 500, false)
+
+	_, _, usd, priced := threadSpend(spendDir(), thID)
+	if !priced || math.Abs(usd-2.0) > 1e-9 {
+		t.Fatalf("run thread spend = %v priced=%v, want 2.0", usd, priced)
+	}
+	_, _, shellUSD, shellPriced := threadSpend(spendDir(), "shell-thread")
+	if shellPriced || shellUSD != 0 {
+		t.Fatalf("shell thread spend = %v priced=%v, want 0", shellUSD, shellPriced)
+	}
+}

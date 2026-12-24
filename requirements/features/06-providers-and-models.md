@@ -95,7 +95,10 @@ subscription.
   (provider-reported `usage.cost` wins when every session call reported it).
   Settings is the fallback when the chat has not chosen its own model. The same
   engine handles OpenAI, OpenRouter, LiteLLM and direct provider responses
-  (Responses, Chat Completions, Messages, Gemini).
+  (Responses, Chat Completions, Messages, Gemini). Delegate/subagent calls share
+  the caller's client and ledger thread, so they count in that chat's spend;
+  image, video, and audio generation calls record provider-reported usage/cost
+  under the calling thread as well.
 - **Provider remaining:** optional capability by `kind`:
   - OpenRouter: `GET {base}/key` with the chat key → `limit_remaining`
     (that key's cap). `GET {base}/credits` with the provider's management
