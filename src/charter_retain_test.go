@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -70,8 +69,7 @@ func TestCharterRetentionRunsParallelInAWave(t *testing.T) {
 		mu.Lock()
 		active--
 		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"status": "completed",
 			"output": []map[string]any{{
 				"type":    "message",

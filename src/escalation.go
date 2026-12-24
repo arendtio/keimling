@@ -152,8 +152,7 @@ func (h *Host) handleEscalationDone(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": strings.TrimSpace(body.ID), "done": done, "open": openEscalations()})
+	writeJSON(w, map[string]any{"ok": true, "id": strings.TrimSpace(body.ID), "done": done, "open": openEscalations()})
 }
 
 // openEscalations counts the entries nobody has worked off yet.
@@ -173,8 +172,7 @@ func (h *Host) handleEscalations(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"escalations": listEscalations(50)})
+	writeJSON(w, map[string]any{"escalations": listEscalations(50)})
 }
 
 func escalationToolDefs() []map[string]any {

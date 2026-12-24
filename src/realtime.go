@@ -648,8 +648,7 @@ func (s *appServer) handleRealtimeSession(w http.ResponseWriter, r *http.Request
 		resp["history"] = []map[string]string{}
 		resp["live_session"] = callAgent.liveSessionConfig(ep, false)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	writeJSON(w, resp)
 }
 
 func (s *appServer) handleRealtimeSDP(w http.ResponseWriter, r *http.Request) {
@@ -737,8 +736,7 @@ func (s *appServer) handleRealtimeEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.endRealtimeCall()
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func (s *appServer) beginRealtimeCall() uint64 {
@@ -809,8 +807,7 @@ func (s *appServer) handleRealtimeLine(w http.ResponseWriter, r *http.Request) {
 		Role string `json:"role"`
 		Text string `json:"text"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<20) {
 		return
 	}
 	role := strings.ToLower(strings.TrimSpace(body.Role))
@@ -830,8 +827,7 @@ func (s *appServer) handleRealtimeLine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.noteCallThreadTitle()
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func realtimeArgs(raw json.RawMessage) string {
@@ -937,8 +933,7 @@ func (s *appServer) handleRealtimeTool(w http.ResponseWriter, r *http.Request) {
 		CallID    string          `json:"call_id"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<20) {
 		return
 	}
 	s.mu.Lock()
@@ -952,8 +947,7 @@ func (s *appServer) handleRealtimeTool(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"output": out})
+	writeJSON(w, map[string]string{"output": out})
 }
 
 func (s *appServer) injectRealtimeWake(text, threadID string) bool {

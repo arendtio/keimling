@@ -289,8 +289,7 @@ func TestSpawnAgentAsksTheHostToStart(t *testing.T) {
 			return
 		}
 		_ = json.NewDecoder(r.Body).Decode(&got)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"ok": true,
 			"instance": AgentInstanceMeta{
 				ID: "agent-host", Name: "Runner", RecipeID: rec.ID, CurrentWorkspace: ws.ID,

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -18,8 +17,7 @@ func generationTestServer(t *testing.T, cost float64) *httptest.Server {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"job1","status":"queued"}`))
 		case "/api/v1/videos/job1":
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(w, map[string]any{
 				"id":     "job1",
 				"status": "completed",
 				"usage":  map[string]any{"cost": cost},

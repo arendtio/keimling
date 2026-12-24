@@ -515,6 +515,15 @@ func scheduleIntervalWatch(path, id string, next time.Time) error {
 	return writeWatches(path, list)
 }
 
+func findWatch(list []AgentWatch, id string) (AgentWatch, bool) {
+	for _, item := range list {
+		if item.ID == id {
+			return item, true
+		}
+	}
+	return AgentWatch{}, false
+}
+
 func deliverWatchResult(a *Agent, p watchPlace, id string, res watchChainResult) {
 	if a == nil || p.path == "" {
 		return
@@ -523,15 +532,7 @@ func deliverWatchResult(a *Agent, p watchPlace, id string, res watchChainResult)
 	if err != nil {
 		return
 	}
-	var w AgentWatch
-	found := false
-	for _, item := range list {
-		if item.ID == id {
-			w = item
-			found = true
-			break
-		}
-	}
+	w, found := findWatch(list, id)
 	if !found || watchOff(w) {
 		return
 	}

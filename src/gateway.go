@@ -324,8 +324,7 @@ func (h *Host) handleGateways(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"edges":   gatewayEdges(),
 		"pending": listHeldMessages(),
 	})
@@ -349,8 +348,7 @@ func (h *Host) handleGatewayInspect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "edges": gatewayEdges(), "pending": listHeldMessages()})
+	writeJSON(w, map[string]any{"ok": true, "edges": gatewayEdges(), "pending": listHeldMessages()})
 }
 
 func (h *Host) handleGatewayDecide(w http.ResponseWriter, r *http.Request) {
@@ -370,6 +368,5 @@ func (h *Host) handleGatewayDecide(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "pending": listHeldMessages()})
+	writeJSON(w, map[string]any{"ok": true, "pending": listHeldMessages()})
 }

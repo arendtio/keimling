@@ -410,15 +410,7 @@ func (h *watchHub) onSource(a *Agent, p watchPlace, id, text string) {
 	if err != nil {
 		return
 	}
-	var w AgentWatch
-	found := false
-	for _, item := range list {
-		if item.ID == id {
-			w = item
-			found = true
-			break
-		}
-	}
+	w, found := findWatch(list, id)
 	if !found || watchOff(w) {
 		return
 	}

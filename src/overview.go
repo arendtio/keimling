@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -79,8 +78,7 @@ func (h *Host) handleOverview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(h.buildOverview(r.Context(), time.Now(), minutes))
+	writeJSON(w, h.buildOverview(r.Context(), time.Now(), minutes))
 }
 
 // buildOverview gathers every open workspace's recent threads and every

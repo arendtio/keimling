@@ -268,8 +268,7 @@ func (s *appServer) handleLiveDelegate(w http.ResponseWriter, r *http.Request) {
 		DelegationID string `json:"delegation_id"`
 		Text         string `json:"text"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<20) {
 		return
 	}
 	text := strings.TrimSpace(body.Text)
@@ -345,8 +344,7 @@ func (s *appServer) handleLiveDelegate(w http.ResponseWriter, r *http.Request) {
 		output = "Done."
 	}
 	output = liveSpeechSummary(output)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"delegation_id": strings.TrimSpace(body.DelegationID),
 		"output":        output,
 	})

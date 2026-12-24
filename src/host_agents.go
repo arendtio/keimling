@@ -72,8 +72,7 @@ func (h *Host) handleAgentRecipes(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"recipes": list, "tools": agentToolCatalog(), "groups": agentToolGroups(), "review_prompt_factory": defaultPolicy})
+		writeJSON(w, map[string]any{"recipes": list, "tools": agentToolCatalog(), "groups": agentToolGroups(), "review_prompt_factory": defaultPolicy})
 	case http.MethodPost:
 		var body agentRecipeBody
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil && err != io.EOF {
@@ -128,8 +127,7 @@ func (h *Host) handleAgentRecipes(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(rec)
+		writeJSON(w, rec)
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -198,8 +196,7 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 				"updated_at":        m.UpdatedAt,
 			})
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"instances": out, "attached": attached})
+		writeJSON(w, map[string]any{"instances": out, "attached": attached})
 	case http.MethodPost:
 		var body struct {
 			RecipeID         string   `json:"recipe_id"`
@@ -211,8 +208,7 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 			SpendLimitUSD    string   `json:"spend_limit_usd"`
 			SpendLimitTokens string   `json:"spend_limit_tokens"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+		if !decodeJSONBody(w, r, &body, 1<<20) {
 			return
 		}
 		wsID := strings.TrimSpace(body.WorkspaceID)
@@ -266,8 +262,7 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 		// A spawn does not move the client's view: the user keeps the chat they
 		// are in, and the new instance appears in the sidebar. Its worker starts
 		// when a queued task, a watch, or a message needs it.
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "instance": inst, "attached": false})
+		writeJSON(w, map[string]any{"ok": true, "instance": inst, "attached": false})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -291,8 +286,7 @@ func (h *Host) handleAgentAttach(w http.ResponseWriter, r *http.Request) {
 		writeAttachErr(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": body.ID, "attached": true})
+	writeJSON(w, map[string]any{"ok": true, "id": body.ID, "attached": true})
 }
 
 func (h *Host) handleAgentStop(w http.ResponseWriter, r *http.Request) {
@@ -311,8 +305,7 @@ func (h *Host) handleAgentStop(w http.ResponseWriter, r *http.Request) {
 	_ = setAgentWakesHeld(id, true)
 	wkr, ok := h.liveAgentWorker(id)
 	if !ok {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id, "running": false})
+		writeJSON(w, map[string]any{"ok": true, "id": id, "running": false})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
@@ -325,8 +318,7 @@ func (h *Host) handleAgentStop(w http.ResponseWriter, r *http.Request) {
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
 	running := res.StatusCode/100 == 2
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id, "running": running})
+	writeJSON(w, map[string]any{"ok": true, "id": id, "running": running})
 }
 
 func (h *Host) handleAgentReset(w http.ResponseWriter, r *http.Request) {
@@ -369,8 +361,7 @@ func (h *Host) handleAgentReset(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id})
+	writeJSON(w, map[string]any{"ok": true, "id": id})
 }
 
 func resetAgentInstanceFiles(id string) error {
@@ -413,8 +404,7 @@ func (h *Host) handleAgentDelete(w http.ResponseWriter, r *http.Request) {
 		keep[focus] = true
 	}
 	pruneMissingWorkspaces(keep)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id})
+	writeJSON(w, map[string]any{"ok": true, "id": id})
 }
 
 func (h *Host) handleAgentRecipeUpdate(w http.ResponseWriter, r *http.Request) {
@@ -459,8 +449,7 @@ func (h *Host) handleAgentRecipeUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(rec)
+	writeJSON(w, rec)
 }
 
 func (h *Host) handleAgentRecipeDelete(w http.ResponseWriter, r *http.Request) {
@@ -479,8 +468,7 @@ func (h *Host) handleAgentRecipeDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": body.ID})
+	writeJSON(w, map[string]any{"ok": true, "id": body.ID})
 }
 
 func (h *Host) handleAgentInstanceMessage(w http.ResponseWriter, r *http.Request) {
@@ -496,8 +484,7 @@ func (h *Host) handleAgentInstanceMessage(w http.ResponseWriter, r *http.Request
 		Workspace string `json:"workspace"`
 		Kind      string `json:"kind"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<20) {
 		return
 	}
 	id := strings.TrimSpace(body.ID)
@@ -526,12 +513,10 @@ func (h *Host) handleAgentInstanceMessage(w http.ResponseWriter, r *http.Request
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	if _, err := h.EnsureAgentWorker(ctx, id); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "queued": true, "worker": false, "error": err.Error()})
+		writeJSON(w, map[string]any{"ok": false, "queued": true, "worker": false, "error": err.Error()})
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "queued": true, "worker": true})
+	writeJSON(w, map[string]any{"ok": true, "queued": true, "worker": true})
 }
 
 func (h *Host) handleAgentInstanceAccess(w http.ResponseWriter, r *http.Request) {
@@ -602,8 +587,7 @@ func (h *Host) handleAgentInstanceAccess(w http.ResponseWriter, r *http.Request)
 				"id": other.ID, "name": other.Name, "granted": agentsMayContact(m, other), "fixed": fixed,
 			})
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"id": m.ID, "name": m.Name, "follows": follows, "workspaces": workspaces, "tools": tools, "groups": agentToolGroups(),
 			"peers":              peers,
 			"model":              strings.TrimSpace(m.Model),
@@ -676,8 +660,7 @@ func (h *Host) handleAgentInstanceAccess(w http.ResponseWriter, r *http.Request)
 				return
 			}
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "instance": m})
+		writeJSON(w, map[string]any{"ok": true, "instance": m})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -844,8 +827,7 @@ func (h *Host) handleAgentTeams(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"teams": list})
+		writeJSON(w, map[string]any{"teams": list})
 	case http.MethodPost:
 		var body struct {
 			Name          string   `json:"name"`
@@ -853,8 +835,7 @@ func (h *Host) handleAgentTeams(w http.ResponseWriter, r *http.Request) {
 			DefinitionIds []string `json:"definitionIds"`
 			Storage       string   `json:"storage"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+		if !decodeJSONBody(w, r, &body, 1<<20) {
 			return
 		}
 		ids := body.DefinitionIDs
@@ -866,8 +847,7 @@ func (h *Host) handleAgentTeams(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(team)
+		writeJSON(w, team)
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -889,8 +869,7 @@ func (h *Host) handleAgentTeamDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": body.ID})
+	writeJSON(w, map[string]any{"ok": true, "id": body.ID})
 }
 
 func (h *Host) handleAgentTeamSpawn(w http.ResponseWriter, r *http.Request) {
@@ -955,8 +934,7 @@ func (h *Host) handleAgentTeamSpawn(w http.ResponseWriter, r *http.Request) {
 	h.focusWorkspace = wsID
 	h.mu.Unlock()
 	// Same as a single spawn: no attach, so the user keeps the chat they are in.
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "instances": created, "attached": false})
+	writeJSON(w, map[string]any{"ok": true, "instances": created, "attached": false})
 }
 
 func (h *Host) handleDefinitionTests(w http.ResponseWriter, r *http.Request) {
@@ -977,8 +955,7 @@ func (h *Host) handleDefinitionTests(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(rec)
+	writeJSON(w, rec)
 }
 
 func (h *Host) handleDefinitionTestDelete(w http.ResponseWriter, r *http.Request) {
@@ -999,8 +976,7 @@ func (h *Host) handleDefinitionTestDelete(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(rec)
+	writeJSON(w, rec)
 }
 
 func (h *Host) definitionTestWorkspace() (string, error) {
@@ -1093,8 +1069,7 @@ func (h *Host) handleDefinitionTestRun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"pass":   definitionTestPassed(updated.LastRuns),
 		"runs":   updated.LastRuns,
 		"recipe": rec,

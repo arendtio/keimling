@@ -346,22 +346,6 @@ func (s *appServer) Handler() http.Handler {
 	})
 }
 
-func requirePost(w http.ResponseWriter, r *http.Request) bool {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return false
-	}
-	return true
-}
-
-func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
-	if err := json.NewDecoder(io.LimitReader(r.Body, limit)).Decode(dst); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
 func (s *appServer) requireAgent(w http.ResponseWriter) bool {
 	if s.agent == nil {
 		http.Error(w, "no agent", http.StatusServiceUnavailable)
@@ -379,8 +363,7 @@ func (s *appServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if s.anyBusy() {
 		state = "running"
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"ok":              true,
 		"state":           state,
 		"running_threads": s.threadIDsRunning(),
@@ -479,8 +462,7 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 	locked, source, unresolved, saved := s.agent.chatModelLock()
 	limit := chat.ContextLimit
 	growth := sessionGrowth(msgs, s.contextBudgetForView(threadID).UsedPct)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"model":                 label,
 		"chat_model_custom":     next.Custom,
 		"chat_provider_id":      chat.ProviderID,
@@ -551,8 +533,7 @@ func (s *appServer) handleLowContext(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Enabled bool `json:"enabled"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	id := s.shellThreadID()
@@ -560,8 +541,7 @@ func (s *appServer) handleLowContext(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "enabled": body.Enabled, "thread_id": id})
+	writeJSON(w, map[string]any{"ok": true, "enabled": body.Enabled, "thread_id": id})
 }
 
 // requestThread is the chat a request names. A client that names it wins over
@@ -650,8 +630,7 @@ func (s *appServer) handleWorkspaces(w http.ResponseWriter, r *http.Request) {
 	if s.agent != nil {
 		cur = s.agent.Cfg.WorkspaceID
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"current":    cur,
 		"workspaces": list,
 	})
@@ -674,8 +653,7 @@ func (s *appServer) handleWorkspaceInstructions(w http.ResponseWriter, r *http.R
 		ID           string `json:"id"`
 		Instructions string `json:"instructions"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<20) {
 		return
 	}
 	ws, err := setWorkspaceInstructions(body.ID, body.Instructions)
@@ -683,8 +661,7 @@ func (s *appServer) handleWorkspaceInstructions(w http.ResponseWriter, r *http.R
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(ws)
+	writeJSON(w, ws)
 }
 
 func (s *appServer) handleWorkspaceRestore(w http.ResponseWriter, r *http.Request) {
@@ -711,14 +688,12 @@ func (s *appServer) respondWorkspaceSwitch(w http.ResponseWriter, id string) {
 	if s.agent != nil {
 		cfgPath = s.agent.Cfg.ConfigPath
 		if id == s.agent.Cfg.WorkspaceID {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id, "relaunch": false})
+			writeJSON(w, map[string]any{"ok": true, "id": id, "relaunch": false})
 			return
 		}
 	}
 	_ = mergeGuiPrefsWorkspace(cfgPath, id)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"ok":       true,
 		"id":       id,
 		"relaunch": true,
@@ -764,8 +739,7 @@ func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 				list[i].Active = false
 			}
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"workspace_id": s.agent.Cfg.WorkspaceID,
 			"current":      s.agent.Cfg.ThreadID,
 			"state":        state,
@@ -786,8 +760,7 @@ func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": th.ID})
+			writeJSON(w, map[string]any{"ok": true, "thread_id": th.ID})
 			return
 		}
 		if busy {
@@ -798,8 +771,7 @@ func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"ok":        true,
 			"thread_id": s.agent.Cfg.ThreadID,
 		})
@@ -826,8 +798,7 @@ func (s *appServer) handleAgentInstanceThreads(w http.ResponseWriter, r *http.Re
 			Title:  title,
 			Active: true,
 		}}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"workspace_id":      s.agent.Cfg.WorkspaceID,
 			"agent_instance_id": instanceID,
 			"current":           "main",
@@ -884,8 +855,7 @@ func (s *appServer) handleThreadSwitch(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unknown thread", http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": id})
+		writeJSON(w, map[string]any{"ok": true, "thread_id": id})
 		return
 	}
 	if forkOwns || (busy && id != shellID) {
@@ -893,17 +863,14 @@ func (s *appServer) handleThreadSwitch(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unknown thread", http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": id})
+		writeJSON(w, map[string]any{"ok": true, "thread_id": id})
 		return
 	}
 	if busy {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": s.agent.Cfg.ThreadID})
+		writeJSON(w, map[string]any{"ok": true, "thread_id": s.agent.Cfg.ThreadID})
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": id})
+	writeJSON(w, map[string]any{"ok": true, "thread_id": id})
 	s.drainThreadQueue()
 }
 
@@ -939,8 +906,7 @@ func (s *appServer) handleThreadDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"ok":        true,
 		"thread_id": s.agent.Cfg.ThreadID,
 	})
@@ -959,8 +925,7 @@ func (s *appServer) handleThreadAutopilot(w http.ResponseWriter, r *http.Request
 			Instructions *string `json:"instructions"`
 			Reset        *bool   `json:"reset"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+		if !decodeJSONBody(w, r, &body, 1<<20) {
 			return
 		}
 		if body.Reset != nil && *body.Reset {
@@ -985,8 +950,7 @@ func (s *appServer) handleThreadAutopilot(w http.ResponseWriter, r *http.Request
 
 func (s *appServer) writeThreadAutopilot(w http.ResponseWriter) {
 	text, custom, source := s.agent.threadAutopilotView()
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"instructions": text,
 		"custom":       custom,
 		"source":       source,
@@ -1021,8 +985,7 @@ func (s *appServer) handleThreadModel(w http.ResponseWriter, r *http.Request) {
 			ProviderID string `json:"provider_id"`
 			ModelID    string `json:"model_id"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+		if !decodeJSONBody(w, r, &body, 1<<20) {
 			return
 		}
 		if err := s.agent.saveThreadChatModelOn(threadID, body.ProviderID, body.ModelID); err != nil {
@@ -1036,8 +999,7 @@ func (s *appServer) handleThreadModel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) writeThreadModel(w http.ResponseWriter, threadID string) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.agent.threadModelViewFor(threadID))
+	writeJSON(w, s.agent.threadModelViewFor(threadID))
 }
 
 func (s *appServer) handleContext(w http.ResponseWriter, r *http.Request) {
@@ -1050,8 +1012,7 @@ func (s *appServer) handleContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, b, raw := s.contextForView(s.requestThread(r))
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"charter":  c,
 		"markdown": c.RenderMarkdown(),
 		"budget":   b,
@@ -1066,8 +1027,7 @@ func (s *appServer) handleContext(w http.ResponseWriter, r *http.Request) {
 func (s *appServer) handleWatches(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"watches": s.watchesFor(s.requestThread(r)), "scope": "chat"})
+		writeJSON(w, map[string]any{"watches": s.watchesFor(s.requestThread(r)), "scope": "chat"})
 	case http.MethodPost:
 		s.handleWatchUpdate(w, r)
 	default:
@@ -1108,8 +1068,7 @@ func (s *appServer) handleWatchUpdate(w http.ResponseWriter, r *http.Request) {
 		place.takeWatchWakes(id)
 		watchHubFor(place.key).stop(id)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id, "enabled": body.Enabled && !body.Remove, "removed": body.Remove})
+	writeJSON(w, map[string]any{"ok": true, "id": id, "enabled": body.Enabled && !body.Remove, "removed": body.Remove})
 }
 
 // viewedWatchPlace is where the chat on screen keeps its watches.
@@ -1351,8 +1310,7 @@ func (s *appServer) handleInstanceReset(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.hub.Broadcast("status", map[string]string{"state": "idle", "thread_id": s.agent.Cfg.ThreadID})
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 func (s *appServer) handleCompact(w http.ResponseWriter, r *http.Request) {
@@ -1438,8 +1396,7 @@ func (s *appServer) handleSkills(w http.ResponseWriter, r *http.Request) {
 			"enabled":     s.agent.skillEnabled(sk.Name),
 		})
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"skills": skills, "auto_enable_new": prefs.AutoEnableNew})
+	writeJSON(w, map[string]any{"skills": skills, "auto_enable_new": prefs.AutoEnableNew})
 }
 
 func (s *appServer) handleSkillEnabled(w http.ResponseWriter, r *http.Request) {
@@ -1460,8 +1417,7 @@ func (s *appServer) handleSkillEnabled(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "name": body.Name, "enabled": body.Enabled})
+	writeJSON(w, map[string]any{"ok": true, "name": body.Name, "enabled": body.Enabled})
 }
 
 func (s *appServer) handleSkillPolicy(w http.ResponseWriter, r *http.Request) {
@@ -1478,8 +1434,7 @@ func (s *appServer) handleSkillPolicy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "auto_enable_new": body.AutoEnableNew})
+	writeJSON(w, map[string]any{"ok": true, "auto_enable_new": body.AutoEnableNew})
 }
 
 func (s *appServer) handleArtifacts(w http.ResponseWriter, r *http.Request) {
@@ -1491,8 +1446,7 @@ func (s *appServer) handleArtifacts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no agent", http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"artifacts": s.agent.ensureArtifacts().List()})
+	writeJSON(w, map[string]any{"artifacts": s.agent.ensureArtifacts().List()})
 }
 
 func (s *appServer) handleMCP(w http.ResponseWriter, r *http.Request) {
@@ -1534,8 +1488,7 @@ func (s *appServer) handleMCPStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Command string `json:"command"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	command := strings.TrimSpace(body.Command)
@@ -1594,8 +1547,7 @@ func (s *appServer) handleMCPBefore(w http.ResponseWriter, r *http.Request) {
 		Name    string `json:"name"`
 		Command string `json:"command"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	name := strings.TrimSpace(body.Name)
@@ -1604,8 +1556,7 @@ func (s *appServer) handleMCPBefore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agent.reconnectMCP(r.Context(), name)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "servers": s.agent.ensureMCP().Status()})
+	writeJSON(w, map[string]any{"ok": true, "servers": s.agent.ensureMCP().Status()})
 }
 
 func (s *appServer) handleMCPAdd(w http.ResponseWriter, r *http.Request) {
@@ -1632,8 +1583,7 @@ func (s *appServer) handleMCPAdd(w http.ResponseWriter, r *http.Request) {
 		Note    *string            `json:"note"`
 		Update  bool               `json:"update"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	var env, headers map[string]string
@@ -1671,8 +1621,7 @@ func (s *appServer) handleMCPAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agent.reconnectMCP(r.Context(), strings.TrimSpace(body.Name))
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "servers": s.agent.ensureMCP().Status()})
+	writeJSON(w, map[string]any{"ok": true, "servers": s.agent.ensureMCP().Status()})
 }
 
 func (s *appServer) handleMCPAllow(w http.ResponseWriter, r *http.Request) {
@@ -1699,8 +1648,7 @@ func (s *appServer) handleMCPAllow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agent.ensureMCP().noteAllow(body.Name, tools)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "servers": s.agent.ensureMCP().Status()})
+	writeJSON(w, map[string]any{"ok": true, "servers": s.agent.ensureMCP().Status()})
 }
 
 func (s *appServer) handleMCPRemove(w http.ResponseWriter, r *http.Request) {
@@ -1715,8 +1663,7 @@ func (s *appServer) handleMCPRemove(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	name := strings.TrimSpace(body.Name)
@@ -1735,8 +1682,7 @@ func (s *appServer) handleMCPRemove(w http.ResponseWriter, r *http.Request) {
 			warning = name + " is still provided by plugin " + label
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "warning": warning, "servers": s.agent.ensureMCP().Status()})
+	writeJSON(w, map[string]any{"ok": true, "warning": warning, "servers": s.agent.ensureMCP().Status()})
 }
 
 func (s *appServer) handleMCPEnabled(w http.ResponseWriter, r *http.Request) {
@@ -1762,8 +1708,7 @@ func (s *appServer) handleMCPEnabled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agent.reconnectMCP(r.Context(), name)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"ok":      true,
 		"name":    name,
 		"enabled": body.Enabled,
@@ -1786,8 +1731,7 @@ func (s *appServer) handleMCPSignIn(w http.ResponseWriter, r *http.Request) {
 		Origin string  `json:"origin"`
 		Before *string `json:"before"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	name := strings.TrimSpace(body.Name)
@@ -1823,8 +1767,7 @@ func (s *appServer) handleMCPSignIn(w http.ResponseWriter, r *http.Request) {
 	if isLoopbackOrigin(body.Origin) || strings.TrimSpace(body.Origin) == "" {
 		opened = openExternalURL(authURL) == nil
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"authorize_url": authURL, "opened": opened})
+	writeJSON(w, map[string]any{"authorize_url": authURL, "opened": opened})
 }
 
 func writeOAuthCallbackPage(w http.ResponseWriter, message string, failed bool) {
@@ -1934,8 +1877,7 @@ func (s *appServer) handleMCPReload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agent.reloadMCP(r.Context())
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "servers": s.agent.ensureMCP().Status()})
+	writeJSON(w, map[string]any{"ok": true, "servers": s.agent.ensureMCP().Status()})
 }
 
 func (s *appServer) handleMCPReloadOne(w http.ResponseWriter, r *http.Request) {
@@ -1950,8 +1892,7 @@ func (s *appServer) handleMCPReloadOne(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	name := strings.TrimSpace(body.Name)
@@ -1960,8 +1901,7 @@ func (s *appServer) handleMCPReloadOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agent.reconnectMCP(r.Context(), name)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "servers": s.agent.ensureMCP().Status()})
+	writeJSON(w, map[string]any{"ok": true, "servers": s.agent.ensureMCP().Status()})
 }
 
 func (s *appServer) handleMCPLog(w http.ResponseWriter, r *http.Request) {
@@ -1978,8 +1918,7 @@ func (s *appServer) handleMCPLog(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "name required", http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"log": s.agent.ensureMCP().Log(name)})
+	writeJSON(w, map[string]string{"log": s.agent.ensureMCP().Log(name)})
 }
 
 func (s *appServer) handleSkillsAdd(w http.ResponseWriter, r *http.Request) {
@@ -2004,8 +1943,7 @@ func (s *appServer) handleSkillsAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agent.refreshSkills()
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "skill": sk})
+	writeJSON(w, map[string]any{"ok": true, "skill": sk})
 }
 
 func (s *appServer) handleSkillsSearch(w http.ResponseWriter, r *http.Request) {
@@ -2031,8 +1969,7 @@ func (s *appServer) handleSkillsSearch(w http.ResponseWriter, r *http.Request) {
 	s.skillCandidates = cands
 	s.mu.Unlock()
 	lastSkillSearch = cands
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"candidates": cands, "raw": raw})
+	writeJSON(w, map[string]any{"candidates": cands, "raw": raw})
 }
 
 func (s *appServer) resolveSkillCandidateURL(candidateID, fallbackURL string) string {
@@ -2071,8 +2008,7 @@ func (s *appServer) handleSkillsPreview(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"preview": prev})
+	writeJSON(w, map[string]any{"preview": prev})
 }
 
 func (s *appServer) handleSkillsPreviewFile(w http.ResponseWriter, r *http.Request) {
@@ -2092,8 +2028,7 @@ func (s *appServer) handleSkillsPreviewFile(w http.ResponseWriter, r *http.Reque
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"path": path, "content": text})
+	writeJSON(w, map[string]any{"path": path, "content": text})
 }
 
 func (s *appServer) handleSkillsReview(w http.ResponseWriter, r *http.Request) {
@@ -2122,8 +2057,7 @@ func (s *appServer) handleSkillsReview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"review": review, "preview": prev})
+	writeJSON(w, map[string]any{"review": review, "preview": prev})
 }
 
 func (s *appServer) handleSkillsInstall(w http.ResponseWriter, r *http.Request) {
@@ -2166,8 +2100,7 @@ func (s *appServer) handleSkillsInstall(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.agent.refreshSkills()
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "skill": sk})
+	writeJSON(w, map[string]any{"ok": true, "skill": sk})
 }
 
 func (s *appServer) handleSkillsRemove(w http.ResponseWriter, r *http.Request) {
@@ -2186,8 +2119,7 @@ func (s *appServer) handleSkillsRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agent.refreshSkills()
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "skills": s.agent.ensureSkills().List()})
+	writeJSON(w, map[string]any{"ok": true, "skills": s.agent.ensureSkills().List()})
 }
 
 func (s *appServer) handleSkillsCheckUpdate(w http.ResponseWriter, r *http.Request) {
@@ -2206,8 +2138,7 @@ func (s *appServer) handleSkillsCheckUpdate(w http.ResponseWriter, r *http.Reque
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"check": st})
+	writeJSON(w, map[string]any{"check": st})
 }
 
 func (s *appServer) handleSkillsUpdate(w http.ResponseWriter, r *http.Request) {
@@ -2227,8 +2158,7 @@ func (s *appServer) handleSkillsUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agent.refreshSkills()
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "skill": sk, "check": st, "skills": s.agent.ensureSkills().List()})
+	writeJSON(w, map[string]any{"ok": true, "skill": sk, "check": st, "skills": s.agent.ensureSkills().List()})
 }
 
 func (s *appServer) handleNewChat(w http.ResponseWriter, r *http.Request) {
@@ -2249,8 +2179,7 @@ func (s *appServer) handleNewChat(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "thread_id": th.ID})
+		writeJSON(w, map[string]any{"ok": true, "thread_id": th.ID})
 		return
 	}
 	if busy {
@@ -2263,8 +2192,7 @@ func (s *appServer) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	}
 	s.hub.Broadcast("status", map[string]string{"state": "idle", "thread_id": s.agent.Cfg.ThreadID})
 	s.hub.Broadcast("line", map[string]string{"text": "\n[session] New chat started.\n"})
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 type agentSettings struct {
@@ -2450,20 +2378,17 @@ func (s *appServer) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(s.settingsSnapshot())
+		writeJSON(w, s.settingsSnapshot())
 	case http.MethodPut, http.MethodPatch:
 		var body agentSettings
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+		if !decodeJSONBody(w, r, &body, 1<<20) {
 			return
 		}
 		if err := s.applySettings(body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(s.settingsSnapshot())
+		writeJSON(w, s.settingsSnapshot())
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -2922,15 +2847,13 @@ func (s *appServer) handleClientConnections(w http.ResponseWriter, r *http.Reque
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(f.public())
+		writeJSON(w, f.public())
 	case http.MethodPut, http.MethodPatch:
 		var body struct {
 			Connections *[]connectionProfile `json:"connections"`
 			ActiveID    *string              `json:"active_id"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+		if !decodeJSONBody(w, r, &body, 1<<20) {
 			return
 		}
 		if err := updateClientConnections(path, func(f *clientConnectionsFile) {
@@ -2962,8 +2885,7 @@ func (s *appServer) handleClientConnections(w http.ResponseWriter, r *http.Reque
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(f.public())
+		writeJSON(w, f.public())
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -2978,8 +2900,7 @@ func (s *appServer) handleGuiPrefs(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"connect":              p.Connect,
 			"access_secret":        p.AccessSecret,
 			"connections":          p.publicConnections(),
@@ -3014,8 +2935,7 @@ func (s *appServer) handleGuiPrefs(w http.ResponseWriter, r *http.Request) {
 			SidebarWidth       *int                 `json:"sidebar_width"`
 			GrowthLogo         *bool                `json:"growth_logo"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+		if !decodeJSONBody(w, r, &body, 1<<20) {
 			return
 		}
 		if err := updateGuiPrefs(path, func(p *guiPrefs) {
@@ -3141,8 +3061,7 @@ func (s *appServer) handleGuiPrefs(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(p)
+		writeJSON(w, p)
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -3292,8 +3211,7 @@ func (s *appServer) handleStop(w http.ResponseWriter, r *http.Request) {
 		if run.Agent != s.agent {
 			drainApproval(s.agent)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "stopped": true})
+		writeJSON(w, map[string]any{"ok": true, "stopped": true})
 		return
 	}
 	if view != "" && view != shellID {
@@ -3313,8 +3231,7 @@ func (s *appServer) handleStop(w http.ResponseWriter, r *http.Request) {
 			s.realtimeCancel = next
 		}
 		s.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "stopped": true})
+		writeJSON(w, map[string]any{"ok": true, "stopped": true})
 		return
 	}
 	http.Error(w, "agent not running", http.StatusConflict)
@@ -3333,8 +3250,7 @@ func (s *appServer) handlePause(w http.ResponseWriter, r *http.Request) {
 		Paused bool   `json:"paused"`
 		Thread string `json:"thread"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	view := strings.TrimSpace(body.Thread)
@@ -3355,8 +3271,7 @@ func (s *appServer) handlePause(w http.ResponseWriter, r *http.Request) {
 	chat := run.Chat
 	s.mu.Unlock()
 	s.hub.Broadcast("control", map[string]any{"paused": body.Paused, "thread_id": chat})
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "paused": body.Paused})
+	writeJSON(w, map[string]any{"ok": true, "paused": body.Paused})
 }
 
 func drainApproval(a *Agent) {
@@ -3386,8 +3301,7 @@ func (s *appServer) handleBranch(w http.ResponseWriter, r *http.Request) {
 		Text  string `json:"text"`
 		Force bool   `json:"force"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<20) {
 		return
 	}
 	// A forced fork belongs to an agent chat: the running run is stopped first,
@@ -3491,16 +3405,14 @@ func (s *appServer) handleBranchSelect(w http.ResponseWriter, r *http.Request) {
 		Line  int `json:"line"`
 		Index int `json:"index"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<20) {
 		return
 	}
 	if err := s.agent.selectContinuation(body.Line, body.Index); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 func (s *appServer) handleMessage(w http.ResponseWriter, r *http.Request) {
@@ -3521,8 +3433,7 @@ func (s *appServer) handleMessage(w http.ResponseWriter, r *http.Request) {
 			Name string `json:"name"`
 		} `json:"to"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<20) {
 		return
 	}
 	text := strings.TrimSpace(body.Text)
@@ -3705,8 +3616,7 @@ func (s *appServer) handleAttachment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"id": saved.ID, "name": saved.Name})
+		writeJSON(w, map[string]string{"id": saved.ID, "name": saved.Name})
 		return
 	}
 	if err := r.ParseMultipartForm(chatUploadLimit); err != nil {
@@ -3724,8 +3634,7 @@ func (s *appServer) handleAttachment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"id": saved.ID, "name": saved.Name})
+	writeJSON(w, map[string]string{"id": saved.ID, "name": saved.Name})
 }
 
 func (s *appServer) handleWorkspaceFiles(w http.ResponseWriter, r *http.Request) {
@@ -3741,8 +3650,7 @@ func (s *appServer) handleWorkspaceFiles(w http.ResponseWriter, r *http.Request)
 	if files == nil {
 		files = []map[string]string{}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"files": files})
+	writeJSON(w, map[string]any{"files": files})
 }
 
 func (s *appServer) workspaceMentionThread() (string, error) {
@@ -3816,8 +3724,7 @@ func (s *appServer) handleThreadDeliver(w http.ResponseWriter, r *http.Request) 
 		FromID      string `json:"from_id"`
 		Text        string `json:"text"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<20) {
 		return
 	}
 	wsID := strings.TrimSpace(body.WorkspaceID)
@@ -3871,8 +3778,7 @@ func (s *appServer) handleThreadDeliver(w http.ResponseWriter, r *http.Request) 
 	// it (REQ-AG-39). The item is stored already, so a wake that cannot start
 	// stays silent for the sender: no 5xx and no retry loop.
 	s.wakePeerForChat(name, text, wsID, threadID)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 // acceptAgentText takes one human message. view is the thread the human is
@@ -4722,8 +4628,7 @@ func (s *appServer) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"text": text})
+	writeJSON(w, map[string]any{"text": text})
 }
 
 func (s *appServer) handleApprove(w http.ResponseWriter, r *http.Request) {
@@ -4735,8 +4640,7 @@ func (s *appServer) handleApprove(w http.ResponseWriter, r *http.Request) {
 		Allow    bool   `json:"allow"`
 		ThreadID string `json:"thread_id"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 4096) {
 		return
 	}
 	target, threadID := s.approvalTarget(strings.TrimSpace(body.ThreadID))
@@ -4753,8 +4657,7 @@ func (s *appServer) handleApprove(w http.ResponseWriter, r *http.Request) {
 	// A question restored after a restart has no run waiting for it. Sending
 	// its answer into ApprovalCh would auto-approve the next run.
 	if s.dropInterruptedApproval(strings.TrimSpace(body.ThreadID)) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "interrupted": true})
+		writeJSON(w, map[string]any{"ok": true, "interrupted": true})
 		return
 	}
 	if target == nil || target.ApprovalCh == nil {
@@ -4764,8 +4667,7 @@ func (s *appServer) handleApprove(w http.ResponseWriter, r *http.Request) {
 	select {
 	case target.ApprovalCh <- body.Allow:
 		s.clearApproval(threadID)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		writeJSON(w, map[string]any{"ok": true})
 	default:
 		http.Error(w, "no pending approval", http.StatusConflict)
 	}
@@ -5006,8 +4908,7 @@ func (s *appServer) handleApprovals(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"approvals": s.approvalList(), "scope": "workspace"})
+	writeJSON(w, map[string]any{"approvals": s.approvalList(), "scope": "workspace"})
 }
 
 func (s *appServer) handleArtifactProxy(w http.ResponseWriter, r *http.Request) {

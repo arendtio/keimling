@@ -25,8 +25,7 @@ func replyServer(t *testing.T, text string) (*httptest.Server, func() []string) 
 		mu.Lock()
 		models = append(models, payload.Model)
 		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"status": "completed",
 			"output": []map[string]any{{
 				"type":    "message",

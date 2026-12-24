@@ -609,8 +609,7 @@ func (h *Host) handleWorkspaces(w http.ResponseWriter, r *http.Request) {
 			"instructions": m.Instructions,
 		})
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"current": cur, "workspaces": out})
+	writeJSON(w, map[string]any{"current": cur, "workspaces": out})
 }
 
 func (h *Host) handleHostThreads(w http.ResponseWriter, r *http.Request) {
@@ -649,8 +648,7 @@ func (h *Host) handleHostThreads(w http.ResponseWriter, r *http.Request) {
 		for i := range list {
 			list[i].Active = current != "" && list[i].ID == current
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"workspace_id": wsID,
 			"current":      current,
 			"state":        "idle",
@@ -699,8 +697,7 @@ func (h *Host) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	}
 	msgs := sessionMessages(events, 120)
 	annotateBranchMessages(path, msgs, lines)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"thread_id":    id,
 		"workspace_id": wsID,
 		"preview":      true,
@@ -779,8 +776,7 @@ func (h *Host) respondAttach(w http.ResponseWriter, id string) {
 		writeAttachErr(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"ok":       true,
 		"id":       id,
 		"relaunch": false,

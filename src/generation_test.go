@@ -55,8 +55,7 @@ func TestDelegateImageGenerationSavesFileAndChainsToVisionModel(t *testing.T) {
 			if body.Model != "image-model" || !strings.Contains(body.Prompt, "red circle") {
 				t.Errorf("image request %+v", body)
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(w, map[string]any{
 				"data": []map[string]any{{"b64_json": tinyPNG, "revised_prompt": "a red circle concept"}},
 			})
 		case "/v1/responses":
@@ -136,8 +135,7 @@ func TestDelegateOpenRouterImageAndAllowList(t *testing.T) {
 		if len(body.Modalities) == 0 || body.Modalities[0] != "image" {
 			t.Errorf("image request missing image modality: %+v", body)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"choices": []map[string]any{{"message": map[string]any{
 				"role": "assistant",
 				"images": []map[string]any{{
@@ -527,8 +525,7 @@ func TestLiteLLMImageEditAndVideoInputReference(t *testing.T) {
 			if string(data) != string(png) {
 				t.Errorf("image edit bytes differ")
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"b64_json": tinyPNG}}})
+			writeJSON(w, map[string]any{"data": []map[string]any{{"b64_json": tinyPNG}}})
 		case "/v1/videos":
 			if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data;") {
 				t.Errorf("video content-type %q", r.Header.Get("Content-Type"))

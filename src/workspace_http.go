@@ -56,8 +56,7 @@ func handleWorkspaceRenameRequest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(ws)
+	writeJSON(w, ws)
 }
 
 func handleWorkspaceRestoreRequest(w http.ResponseWriter, r *http.Request) {
@@ -69,8 +68,7 @@ func handleWorkspaceRestoreRequest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id})
+	writeJSON(w, map[string]any{"ok": true, "id": id})
 }
 
 func handleWorkspaceSwitchRequest(w http.ResponseWriter, r *http.Request, check func(string) error, respond func(http.ResponseWriter, string)) {
@@ -98,6 +96,5 @@ func handleWorkspaceHideRequest(w http.ResponseWriter, r *http.Request, currentW
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id})
+	writeJSON(w, map[string]any{"ok": true, "id": id})
 }

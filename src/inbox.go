@@ -28,8 +28,7 @@ func (h *Host) handleApprovals(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"approvals": h.listApprovals(r.Context())})
+	writeJSON(w, map[string]any{"approvals": h.listApprovals(r.Context())})
 }
 
 func (h *Host) handleApprovalDecide(w http.ResponseWriter, r *http.Request) {

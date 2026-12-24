@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"os"
 	"sort"
@@ -77,6 +76,5 @@ func (h *Host) handleWorkspacePrune(w http.ResponseWriter, r *http.Request) {
 		keep[id] = true
 	}
 	removed := pruneMissingWorkspaces(keep)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"removed": removed, "count": len(removed)})
+	writeJSON(w, map[string]any{"removed": removed, "count": len(removed)})
 }

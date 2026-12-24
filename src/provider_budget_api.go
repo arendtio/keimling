@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -24,8 +22,7 @@ func (s *appServer) handleModelCatalog(w http.ResponseWriter, r *http.Request) {
 		ProviderID string `json:"provider_id"`
 		Kind       string `json:"kind"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	baseURL := strings.TrimSpace(body.BaseURL)
@@ -57,8 +54,7 @@ func (s *appServer) handleModelCatalog(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"provider_id": providerID,
 		"kind":        detectProviderKind(resolved, kind),
 		"models":      models,
@@ -78,8 +74,7 @@ func (s *appServer) handleProviderBudget(w http.ResponseWriter, r *http.Request)
 	refresh := strings.EqualFold(r.URL.Query().Get("refresh"), "1") ||
 		strings.EqualFold(r.URL.Query().Get("refresh"), "true")
 	snap := s.budgetSnapshot(r.Context(), refresh)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(snap)
+	writeJSON(w, snap)
 }
 
 func (s *appServer) budgetSnapshot(ctx context.Context, refresh bool) map[string]any {

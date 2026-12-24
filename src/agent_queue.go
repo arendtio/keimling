@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,8 +85,15 @@ func dequeueAgentMessages(instanceID string) ([]AgentQueueItem, error) {
 		}
 		return nil, err
 	}
+	items, scanErr := scanAgentQueueItems(f)
+	_ = f.Close()
+	_ = os.Remove(path)
+	return items, scanErr
+}
+
+func scanAgentQueueItems(r io.Reader) ([]AgentQueueItem, error) {
 	var items []AgentQueueItem
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -98,8 +106,6 @@ func dequeueAgentMessages(instanceID string) ([]AgentQueueItem, error) {
 		}
 		items = append(items, it)
 	}
-	_ = f.Close()
-	_ = os.Remove(path)
 	return items, sc.Err()
 }
 
@@ -261,21 +267,7 @@ func readThreadQueueLocked(workspaceID, threadID string) ([]AgentQueueItem, erro
 		return nil, err
 	}
 	defer f.Close()
-	var items []AgentQueueItem
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var it AgentQueueItem
-		if json.Unmarshal([]byte(line), &it) != nil || strings.TrimSpace(it.Text) == "" {
-			continue
-		}
-		items = append(items, it)
-	}
-	return items, sc.Err()
+	return scanAgentQueueItems(f)
 }
 
 func formatWatchWake(text string) string {
