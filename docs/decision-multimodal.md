@@ -157,7 +157,9 @@ to it.
      live/realtime models already accept video input).
 5. Preserve approval and spend visibility: generation calls are side effects
    and should follow the normal approval/tool policy and spend/usage logging
-   where the provider reports cost.
+   where the provider reports cost. Completed generation calls write a
+   `generation` ledger record under the calling chat's thread, with provider
+   usage/cost when returned or configured request pricing as the fallback.
 
 ### Options
 

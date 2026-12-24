@@ -159,9 +159,11 @@ func openRuntimeAgent(configPath, workspaceID, agentInstanceID string) (*Agent, 
 		BaseURL: resolvedURL, ApprovalPolicyReplace: policyReplace,
 		PilotReasoning: "high",
 		// A worker has no model flags: review, filter, and autopilot use
-		// auxiliary_model, else this worker's chat model. Delegate profiles use
-		// this worker's chat model, and web search retains its configured service.
+		// auxiliary_model; approval review prefers decision_model. Delegate
+		// profiles use this worker's chat model, and web search retains its
+		// configured service.
 		AuxiliaryModel: strings.TrimSpace(fc.AuxiliaryModel),
+		DecisionModel:  strings.TrimSpace(fc.DecisionModel),
 		ConfigPath:     configPath, PublicURL: strings.TrimRight(strings.TrimSpace(fc.PublicURL), "/"),
 		WorkspaceID: ws.ID, WorkspaceRoot: ws.Root, ThreadID: threadID,
 		AgentInstanceID: strings.TrimSpace(agentInstanceID), AgentInstructions: agentInstructions,

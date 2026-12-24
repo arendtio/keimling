@@ -56,3 +56,26 @@ func TestRuntimeAgentUsesASavedVoiceModel(t *testing.T) {
 		t.Fatalf("voiceClient = %q, %v", model, err)
 	}
 }
+
+func TestRuntimeAgentLoadsDecisionModel(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"decision_model":"decision-model","active_model_provider_id":"p1","model_providers":[{"id":"p1","name":"P1","kind":"openai","base_url":"https://api.openai.com/v1","api_key":"k","active_model_id":"chat-model","models":[{"id":"chat-model"},{"id":"decision-model"}]}]}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, cancel, err := openRuntimeAgent(cfgPath, ws.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	if got := agent.Cfg.DecisionModel; got != "decision-model" {
+		t.Fatalf("decision model = %q, want decision-model", got)
+	}
+	if got := agent.auxiliaryModel(auxReview); got != "decision-model" {
+		t.Fatalf("review model = %q, want decision-model", got)
+	}
+}
