@@ -3874,8 +3874,9 @@ func (s *appServer) queuePendingPeer(threadID, name, text string) {
 		s.peerPending = map[string][]pendingPeer{}
 	}
 	s.peerPending[threadID] = append(s.peerPending[threadID], pendingPeer{Name: name, Text: text})
-	s.savePendingLocked()
+	path, data, remove := s.pendingSnapshotLocked()
 	s.mu.Unlock()
+	persistPending(path, data, remove)
 }
 
 // peerWakeText is the wake text that carries every pending peer message.
@@ -3993,7 +3994,10 @@ func (s *appServer) noteUserTurn(threadID string) {
 		}
 	}
 	if changed {
-		s.savePendingLocked()
+		path, data, remove := s.pendingSnapshotLocked()
+		s.mu.Unlock()
+		persistPending(path, data, remove)
+		return
 	}
 	s.mu.Unlock()
 }
@@ -4756,18 +4760,21 @@ func (s *appServer) noteApproval(threadID string, payload map[string]any) {
 		threadID = "main"
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.approvals == nil {
 		s.approvals = map[string]map[string]any{}
 	}
 	if payload == nil {
 		delete(s.approvals, threadID)
-		s.savePendingLocked()
+		path, data, remove := s.pendingSnapshotLocked()
+		s.mu.Unlock()
+		persistPending(path, data, remove)
 		return
 	}
 	if clear, _ := payload["clear"].(bool); clear {
 		delete(s.approvals, threadID)
-		s.savePendingLocked()
+		path, data, remove := s.pendingSnapshotLocked()
+		s.mu.Unlock()
+		persistPending(path, data, remove)
 		return
 	}
 	cp := map[string]any{}
@@ -4781,13 +4788,14 @@ func (s *appServer) noteApproval(threadID string, payload map[string]any) {
 		}
 	}
 	s.approvals[threadID] = cp
-	s.savePendingLocked()
+	path, data, remove := s.pendingSnapshotLocked()
+	s.mu.Unlock()
+	persistPending(path, data, remove)
 }
 
 func (s *appServer) clearApproval(threadID string) {
 	threadID = strings.TrimSpace(threadID)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if threadID == "" {
 		threadID = "main"
 	}
@@ -4795,7 +4803,9 @@ func (s *appServer) clearApproval(threadID string) {
 	if run := s.runs[threadID]; run != nil {
 		run.Approval = nil
 	}
-	s.savePendingLocked()
+	path, data, remove := s.pendingSnapshotLocked()
+	s.mu.Unlock()
+	persistPending(path, data, remove)
 }
 
 // pendingPath is where one worker keeps what a restart must not forget.
@@ -4812,12 +4822,13 @@ func (s *appServer) pendingPath() string {
 	return ""
 }
 
-// savePendingLocked writes the questions and peer messages that no journal
-// holds. Callers hold s.mu.
-func (s *appServer) savePendingLocked() {
+var pendingPersistMu sync.Mutex
+
+// pendingSnapshotLocked marshals what a restart must not forget. Callers hold s.mu.
+func (s *appServer) pendingSnapshotLocked() (string, []byte, bool) {
 	path := s.pendingPath()
 	if path == "" {
-		return
+		return "", nil, false
 	}
 	st := workerPending{
 		Approvals:         s.approvals,
@@ -4825,21 +4836,45 @@ func (s *appServer) savePendingLocked() {
 		PeerWokenByThread: s.peerWoken,
 	}
 	if len(st.Approvals) == 0 && len(st.PeerPending) == 0 && len(st.PeerWokenByThread) == 0 {
-		_ = os.Remove(path)
-		return
+		return path, nil, true
 	}
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
+		return "", nil, false
+	}
+	return path, append(b, '\n'), false
+}
+
+func persistPending(path string, data []byte, remove bool) {
+	if path == "" {
+		return
+	}
+	pendingPersistMu.Lock()
+	defer pendingPersistMu.Unlock()
+	if remove {
+		_ = os.Remove(path)
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return
 	}
 	tmp := path + ".tmp"
-	if os.WriteFile(tmp, append(b, '\n'), 0o600) != nil {
+	if os.WriteFile(tmp, data, 0o600) != nil {
 		return
 	}
 	_ = os.Rename(tmp, path)
+}
+
+// savePendingLocked is the synchronous form for callers that still hold s.mu
+// (rare background paths and tests). Hot paths snapshot under the lock and call
+// persistPending after unlocking.
+func (s *appServer) savePendingLocked() {
+	persistPendingNow(s)
+}
+
+func persistPendingNow(s *appServer) {
+	path, data, remove := s.pendingSnapshotLocked()
+	persistPending(path, data, remove)
 }
 
 // restorePending loads what the previous process asked and could not finish.

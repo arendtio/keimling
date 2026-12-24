@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,12 @@ type hostWorker struct {
 	Handler http.Handler
 	Agent   *Agent
 	cancel  context.CancelFunc
+
+	mu       sync.Mutex
+	inUse    int
+	closed   bool
+	lastUsed time.Time
+	busy     func() bool
 }
 
 func (h *Host) publishLoopback() {
@@ -159,6 +166,7 @@ func (h *Host) ensure(key string, start func() (*hostWorker, error)) (*hostWorke
 	}
 	h.workers[key] = w
 	h.mu.Unlock()
+	go h.evictIdleWorkers()
 	return w, nil
 }
 
@@ -172,10 +180,12 @@ func (h *Host) startWorkspace(workspaceID string) (*hostWorker, error) {
 		return nil, err
 	}
 	srv := newAppServer(appServerOpts{AccessSecret: h.secret, Agent: agent})
-	return &hostWorker{
+	w := &hostWorker{
 		Key: workspaceWorkerKey(workspaceID), Kind: "workspace", Ref: workspaceID, Root: meta.Root,
-		Secret: h.secret, Handler: srv.Handler(), Agent: agent, cancel: cancel,
-	}, nil
+		Secret: h.secret, Handler: srv.Handler(), Agent: agent, cancel: cancel, lastUsed: time.Now(),
+	}
+	w.busy = func() bool { return srv.isBusy() || srv.realtimeCallOpen() }
+	return w, nil
 }
 
 func (h *Host) startAgent(instanceID string) (*hostWorker, error) {
@@ -192,10 +202,12 @@ func (h *Host) startAgent(instanceID string) (*hostWorker, error) {
 		return nil, err
 	}
 	srv := newAppServer(appServerOpts{AccessSecret: h.secret, Agent: agent})
-	return &hostWorker{
+	w := &hostWorker{
 		Key: agentWorkerKey(instanceID), Kind: "agent", Ref: instanceID, Root: ws.Root,
-		Secret: h.secret, Handler: srv.Handler(), Agent: agent, cancel: cancel,
-	}, nil
+		Secret: h.secret, Handler: srv.Handler(), Agent: agent, cancel: cancel, lastUsed: time.Now(),
+	}
+	w.busy = func() bool { return srv.isBusy() || srv.realtimeCallOpen() }
+	return w, nil
 }
 
 func closeWorker(w *hostWorker) {
@@ -232,11 +244,99 @@ func closeWorker(w *hostWorker) {
 	}
 }
 
+const maxCachedWorkers = 8
+
+func workerHasActiveWatches(w *hostWorker) bool {
+	if w == nil || w.Agent == nil {
+		return false
+	}
+	if id := strings.TrimSpace(w.Agent.Cfg.AgentInstanceID); id != "" {
+		_, ok := watchHubs.Load(id)
+		return ok
+	}
+	ws := strings.TrimSpace(w.Agent.Cfg.WorkspaceID)
+	if ws == "" {
+		return false
+	}
+	active := false
+	watchHubs.Range(func(k, v any) bool {
+		if key, ok := k.(string); ok && strings.HasPrefix(key, "thread:"+ws+"/") {
+			active = true
+			return false
+		}
+		return true
+	})
+	return active
+}
+
+func (h *Host) evictIdleWorkers() {
+	h.mu.Lock()
+	excess := len(h.workers) - maxCachedWorkers
+	if excess <= 0 {
+		h.mu.Unlock()
+		return
+	}
+	type candidate struct {
+		key  string
+		w    *hostWorker
+		used time.Time
+	}
+	var candidates []candidate
+	for key, w := range h.workers {
+		if key == h.attached || w == nil || w.Handler == nil || workerHasActiveWatches(w) {
+			continue
+		}
+		if w.busy != nil && w.busy() {
+			continue
+		}
+		w.mu.Lock()
+		if !w.closed && w.inUse == 0 {
+			candidates = append(candidates, candidate{key: key, w: w, used: w.lastUsed})
+		}
+		w.mu.Unlock()
+	}
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i].used.Before(candidates[j].used) })
+	var closeList []*hostWorker
+	for _, c := range candidates {
+		if len(closeList) >= excess {
+			break
+		}
+		w := c.w
+		w.mu.Lock()
+		if !w.closed && w.inUse == 0 {
+			w.closed = true
+			if h.workers[c.key] == w {
+				delete(h.workers, c.key)
+			}
+			closeList = append(closeList, w)
+		}
+		w.mu.Unlock()
+	}
+	h.mu.Unlock()
+	for _, w := range closeList {
+		closeWorker(w)
+	}
+}
+
 func (h *Host) serveWorker(w *hostWorker, rw http.ResponseWriter, req *http.Request) {
 	if w == nil || w.Handler == nil {
 		http.Error(rw, "workspace is not running", http.StatusServiceUnavailable)
 		return
 	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		http.Error(rw, "workspace is not running", http.StatusServiceUnavailable)
+		return
+	}
+	w.inUse++
+	w.lastUsed = time.Now()
+	w.mu.Unlock()
+	defer func() {
+		w.mu.Lock()
+		w.inUse--
+		w.mu.Unlock()
+	}()
 	req.Header.Set("Authorization", "Bearer "+w.Secret)
 	w.Handler.ServeHTTP(rw, req)
 }

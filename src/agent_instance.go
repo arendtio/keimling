@@ -109,7 +109,11 @@ func writeAgentInstanceMeta(m AgentInstanceMeta) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	bumpAgentListRevision()
+	return nil
 }
 
 func readAgentInstanceMeta(id string) (AgentInstanceMeta, error) {
@@ -125,6 +129,10 @@ func readAgentInstanceMeta(id string) (AgentInstanceMeta, error) {
 }
 
 func listAgentInstances() ([]AgentInstanceMeta, error) {
+	return cachedAgentList(loadAgentInstances)
+}
+
+func loadAgentInstances() ([]AgentInstanceMeta, error) {
 	entries, err := os.ReadDir(agentInstancesRoot())
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -531,7 +539,11 @@ func deleteAgentInstance(id string) error {
 			_ = writeAgentInstanceMeta(m)
 		}
 	}
-	return os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	bumpAgentListRevision()
+	return nil
 }
 
 func setAgentInstanceWorkspace(id, workspaceID string) error {
