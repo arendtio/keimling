@@ -375,8 +375,9 @@ func (h *Host) focusWorkspaceID() string {
 }
 
 type workerPulse struct {
-	Busy bool
-	Call bool
+	Busy           bool
+	Call           bool
+	RunningThreads []string
 }
 
 func (h *Host) workerPulse(ctx context.Context, w *hostWorker) workerPulse {
@@ -389,11 +390,12 @@ func (h *Host) workerPulse(ctx context.Context, w *hostWorker) workerPulse {
 	}
 	defer res.Body.Close()
 	var body struct {
-		State string `json:"state"`
-		Call  bool   `json:"call"`
+		State          string   `json:"state"`
+		Call           bool     `json:"call"`
+		RunningThreads []string `json:"running_threads"`
 	}
 	_ = json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&body)
-	return workerPulse{Busy: body.State == "running", Call: body.Call}
+	return workerPulse{Busy: body.State == "running", Call: body.Call, RunningThreads: body.RunningThreads}
 }
 
 func (h *Host) workersBusy(ctx context.Context, workers map[string]*hostWorker) map[string]bool {
@@ -523,6 +525,7 @@ func (h *Host) Handler() http.Handler {
 	mux.Handle("/api/agents/recipes/tests/delete", auth(h.handleDefinitionTestDelete))
 	mux.Handle("/api/agents/recipes/tests/run", auth(h.handleDefinitionTestRun))
 	mux.Handle("/api/agents/instances", auth(h.handleAgentInstances))
+	mux.Handle("/api/overview", auth(h.handleOverview))
 	mux.Handle("/api/agents/instances/attach", auth(h.handleAgentAttach))
 	mux.Handle("/api/agents/instances/stop", auth(h.handleAgentStop))
 	mux.Handle("/api/agents/instances/reset", auth(h.handleAgentReset))

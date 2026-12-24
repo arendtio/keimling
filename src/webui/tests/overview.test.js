@@ -1,0 +1,47 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const app = fs.readFileSync(path.join(__dirname, "../assets/app.js"), "utf8");
+function section(start, end) {
+  const a = app.indexOf(start);
+  const b = app.indexOf(end, a);
+  assert.ok(a >= 0 && b > a, `missing app section: ${start}`);
+  return app.slice(a, b);
+}
+const code = [
+  section("  function agentPhaseLabel(", "  // The same fields"),
+  section("  // Overview overlay:", "  function renderOverview("),
+].join("\n");
+const sandbox = {};
+vm.runInNewContext(code, sandbox);
+
+test("overview groups threads and agents by workspace, newest first", () => {
+  const groups = sandbox.overviewGroups({
+    threads: [
+      { id: "t1", title: "Chat A", workspace_id: "w1", workspace_name: "Alpha", updated_at: "2026-12-24T09:00:00Z", running: true },
+      { id: "t2", title: "Chat B", workspace_id: "w2", workspace_name: "Beta", updated_at: "2026-12-24T08:00:00Z" },
+    ],
+    agents: [
+      { id: "a1", name: "Ada", recipe_name: "Reviewer", workspace_id: "w1", workspace_name: "Alpha", updated_at: "2026-12-24T10:00:00Z", phase: "waiting", waiting: "alarm" },
+    ],
+  });
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].workspace_name, "Alpha");
+  assert.equal(JSON.stringify(groups[0].items.map((i) => [i.kind, i.id])), JSON.stringify([["agent", "a1"], ["thread", "t1"]]));
+  assert.equal(JSON.stringify(groups[1].items.map((i) => i.id)), JSON.stringify(["t2"]));
+});
+
+test("overview status names what is running, waiting, or needs you", () => {
+  assert.equal(sandbox.overviewStatus({ kind: "thread", running: true }).label, "Running");
+  assert.equal(sandbox.overviewStatus({ kind: "thread" }).label, "Idle");
+  const need = sandbox.overviewStatus({ kind: "thread", needs_you: true, approval_tool: "exec" });
+  assert.equal(need.label, "Needs you · exec");
+  assert.equal(need.cls, "awaiting_approval");
+  assert.equal(sandbox.overviewStatus({ kind: "agent", phase: "waiting", waiting: "alarm" }).label, "Waiting for an alarm");
+  assert.equal(sandbox.overviewStatus({ kind: "agent", phase: "running" }).cls, "running");
+});

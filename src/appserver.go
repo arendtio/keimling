@@ -357,11 +357,12 @@ func (s *appServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":         true,
-		"state":      state,
-		"voice":      s.voiceAvailable(),
-		"started_at": s.startedAt.Format(time.RFC3339Nano),
-		"call":       s.realtimeCallOpen(),
+		"ok":              true,
+		"state":           state,
+		"running_threads": s.threadIDsRunning(),
+		"voice":           s.voiceAvailable(),
+		"started_at":      s.startedAt.Format(time.RFC3339Nano),
+		"call":            s.realtimeCallOpen(),
 	})
 }
 
