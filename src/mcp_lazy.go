@@ -355,3 +355,37 @@ func (a *Agent) loadMCPTools(server, query string) string {
 		return a.instanceToolGranted(name)
 	})
 }
+
+type mcpConnectedServer struct {
+	Name  string
+	Tools []string
+}
+
+// connectedServers lists the connected servers with the tool names the model
+// can call, sorted for a stable comparison across requests.
+func (m *MCPManager) connectedServers() []mcpConnectedServer {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	names := m.connectedNamesLocked()
+	out := make([]mcpConnectedServer, 0, len(names))
+	for _, name := range names {
+		s := m.sessions[name]
+		if s == nil {
+			continue
+		}
+		tools := make([]string, 0, len(s.tools))
+		for _, t := range s.tools {
+			exposed := m.exposedLocked(name, t.Name)
+			if exposed == "" {
+				exposed = mcpExposedName(name, t.Name)
+			}
+			tools = append(tools, exposed)
+		}
+		sort.Strings(tools)
+		out = append(out, mcpConnectedServer{Name: name, Tools: tools})
+	}
+	return out
+}

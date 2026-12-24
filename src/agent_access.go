@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -566,7 +567,7 @@ func (a *Agent) withMCPCatalog(base string) string {
 
 // volatileInstructions are the prompt blocks that change during a session,
 // such as vault state. The MCP server catalog is stable and lives in
-// modelInstructions.
+// modelInstructions; only a change since the last request is added here.
 func (a *Agent) volatileInstructions() string {
 	if a == nil {
 		return ""
@@ -575,7 +576,75 @@ func (a *Agent) volatileInstructions() string {
 	if cred := strings.TrimSpace(credentialStatusPrompt(a.Credentials)); cred != "" {
 		parts = append(parts, cred)
 	}
+	if note := strings.TrimSpace(a.mcpStatusNotice()); note != "" {
+		parts = append(parts, note)
+	}
 	return strings.Join(parts, "\n\n")
+}
+
+// mcpStatusNotice reports how the connected MCP servers or their tools changed
+// since this thread's last request. The first request sets the snapshot silently.
+func (a *Agent) mcpStatusNotice() string {
+	if a == nil || a.MCP == nil {
+		return ""
+	}
+	servers := a.MCP.connectedServers()
+	prev := map[string]string{}
+	cur := map[string]string{}
+	var sig strings.Builder
+	for _, s := range servers {
+		joined := strings.Join(s.Tools, ",")
+		cur[s.Name] = joined
+		fmt.Fprintf(&sig, "%s=%s;", s.Name, joined)
+	}
+	key := strings.TrimSpace(a.Cfg.ThreadID)
+	if key == "" {
+		key = "main"
+	}
+	a.mcpSeenMu.Lock()
+	if a.mcpSeen == nil {
+		a.mcpSeen = map[string]string{}
+	}
+	old, had := a.mcpSeen[key]
+	if !had {
+		a.mcpSeen[key] = sig.String()
+		a.mcpSeenMu.Unlock()
+		return ""
+	}
+	if old == sig.String() {
+		a.mcpSeenMu.Unlock()
+		return ""
+	}
+	a.mcpSeen[key] = sig.String()
+	a.mcpSeenMu.Unlock()
+	for _, part := range strings.Split(strings.TrimSuffix(old, ";"), ";") {
+		if part == "" {
+			continue
+		}
+		name, tools, _ := strings.Cut(part, "=")
+		prev[name] = tools
+	}
+	var lines []string
+	for _, s := range servers {
+		joined := cur[s.Name]
+		before, had := prev[s.Name]
+		switch {
+		case !had:
+			lines = append(lines, fmt.Sprintf("MCP server %s is now connected (tools: %s). Call find_tools to load them.", s.Name, joined))
+		case before != joined:
+			lines = append(lines, fmt.Sprintf("MCP server %s now offers different tools: %s.", s.Name, joined))
+		}
+	}
+	for name := range prev {
+		if _, ok := cur[name]; !ok {
+			lines = append(lines, fmt.Sprintf("MCP server %s is no longer connected.", name))
+		}
+	}
+	sort.Strings(lines)
+	if len(lines) == 0 {
+		return ""
+	}
+	return "MCP status changed:\n- " + strings.Join(lines, "\n- ")
 }
 
 // withVolatileContext appends the prompt blocks that change during a session to

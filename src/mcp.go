@@ -89,6 +89,69 @@ type MCPManager struct {
 	// that begins right after a restart waits for the servers instead of
 	// reading an empty tool list.
 	startDone chan struct{}
+	// retry holds the next reconnect attempt of a failed server. Guarded by mu.
+	retry map[string]mcpRetry
+}
+
+// mcpRetryMin and mcpRetryMax bound the backoff of a failed MCP server.
+const (
+	mcpRetryMin = 15 * time.Second
+	mcpRetryMax = 2 * time.Minute
+)
+
+type mcpRetry struct {
+	Next  time.Time
+	Delay time.Duration
+}
+
+func (m *MCPManager) scheduleRetry(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.retry == nil {
+		m.retry = map[string]mcpRetry{}
+	}
+	r := m.retry[name]
+	if r.Delay <= 0 {
+		r.Delay = mcpRetryMin
+	} else {
+		r.Delay *= 2
+		if r.Delay > mcpRetryMax {
+			r.Delay = mcpRetryMax
+		}
+	}
+	r.Next = time.Now().Add(r.Delay)
+	m.retry[name] = r
+}
+
+func (m *MCPManager) clearRetry(name string) {
+	m.mu.Lock()
+	delete(m.retry, name)
+	m.mu.Unlock()
+}
+
+// retryDue lists failed servers whose backoff has passed and moves their next
+// attempt ahead, so a slow connect cannot start twice.
+func (m *MCPManager) retryDue(now time.Time) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var due []string
+	for name, r := range m.retry {
+		s := m.sessions[name]
+		if s == nil || s.status != "error" || s.cfg.Disabled {
+			delete(m.retry, name)
+			continue
+		}
+		if !r.Next.After(now) {
+			if r.Delay <= 0 {
+				r.Delay = mcpRetryMin
+			}
+			r.Next = now.Add(r.Delay)
+			m.retry[name] = r
+			due = append(due, name)
+		}
+	}
+	sort.Strings(due)
+	return due
 }
 
 // mcpLogLimit is the newest process output and connection errors kept per server.
@@ -248,6 +311,9 @@ func (m *MCPManager) noteBlocked(name string, cfg MCPServerConfig, err error) {
 	m.mu.Lock()
 	m.sessions[name] = sess
 	m.mu.Unlock()
+	if !cfg.Disabled {
+		m.scheduleRetry(name)
+	}
 }
 
 func (m *MCPManager) connectOne(ctx context.Context, name string, cfg MCPServerConfig) {
@@ -263,10 +329,14 @@ func (m *MCPManager) connectOne(ctx context.Context, name string, cfg MCPServerC
 			m.logLine(name, sess.err)
 		}
 		store()
+		if !sess.cfg.Disabled {
+			m.scheduleRetry(name)
+		}
 	}
 	if cfg.Disabled {
 		sess.status = "disabled"
 		store()
+		m.clearRetry(name)
 		return
 	}
 	if err := cfg.validate(); err != nil {
@@ -331,6 +401,7 @@ func (m *MCPManager) connectOne(ctx context.Context, name string, cfg MCPServerC
 		sess.tools = listed.Tools
 	}
 	store()
+	m.clearRetry(name)
 }
 
 func dialMCP(ctx context.Context, cfg MCPServerConfig, stderr io.Writer) (*mcpclient.Client, string, string, error) {
@@ -921,4 +992,29 @@ func (a *Agent) refreshMCPTokens(ctx context.Context) {
 		}
 		a.ensureMCP().ReconnectOne(ctx, name, prepared)
 	}
+}
+
+// retryFailedMCP starts reconnect attempts whose backoff has passed. It runs on
+// the wake loop and returns at once; the connects happen in the background.
+func (a *Agent) retryFailedMCP() {
+	if a == nil || a.MCP == nil {
+		return
+	}
+	m := a.ensureMCP()
+	names := m.retryDue(time.Now())
+	if len(names) == 0 {
+		return
+	}
+	configs, _, _ := loadMCPServers(a.Cfg.ConfigPath)
+	go func() {
+		for _, name := range names {
+			cfg, ok := configs[name]
+			if !ok || cfg.Disabled {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			m.ReconnectOne(ctx, name, cfg)
+			cancel()
+		}
+	}()
 }
