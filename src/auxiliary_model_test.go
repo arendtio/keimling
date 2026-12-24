@@ -86,7 +86,7 @@ func TestSideTasksReachTheModelsOwnEndpoint(t *testing.T) {
 	}
 	a.Client.BaseURL = responses.URL
 
-	verdict, err := a.approvalReview(context.Background(), "exec", `{"command":"ls"}`, "/work", "", nil)
+	verdict, err := a.approvalReview(context.Background(), "exec", `{"command":"ls"}`, "/work", "", "", nil)
 	if err != nil || verdict.Decision != "ask" {
 		t.Fatalf("review verdict=%+v err=%v", verdict, err)
 	}
@@ -238,7 +238,7 @@ func TestSideTasksUseTheResolvedModel(t *testing.T) {
 			Cfg:    Config{Model: "chat-model", AuxiliaryModel: "aux-model"},
 			Client: &Client{BaseURL: srv.URL + "/v1", HTTP: srv.Client()},
 		}
-		if _, err := a.approvalReview(ctx, "exec", `{"command":"ls"}`, "/tmp", "", nil); err != nil {
+		if _, err := a.approvalReview(ctx, "exec", `{"command":"ls"}`, "/tmp", "", "", nil); err != nil {
 			t.Fatal(err)
 		}
 		if got := models(); len(got) != 1 || got[0] != "aux-model" {

@@ -261,14 +261,14 @@ func TestPurposeAllowsANamedFilePath(t *testing.T) {
 func TestAgentPurposeKeepsTheRolePromptAndAddsTheTask(t *testing.T) {
 	role := "You are a focused Keimling agent."
 	job := "Fix the reviewer purpose." + "\n\nERLAUBTE PFADE:\n- src/policy.go"
-	got := agentPurpose(role, job)
+	got := agentPurpose(role, job, "")
 	if !strings.HasPrefix(got, role) || !strings.Contains(got, "AUFTRAG:") || !strings.Contains(got, "src/policy.go") {
 		t.Fatalf("purpose: %q", got)
 	}
-	if agentPurpose(role, "") != role {
+	if agentPurpose(role, "", "") != role {
 		t.Fatal("a thread without a task lost the role prompt")
 	}
-	long := agentPurpose(role, strings.Repeat("x", agentPurposeTaskLimit+50))
+	long := agentPurpose(role, strings.Repeat("x", agentPurposeTaskLimit+50), "")
 	if strings.Contains(long, strings.Repeat("x", agentPurposeTaskLimit+1)) {
 		t.Fatal("a long task was not cut")
 	}
@@ -287,7 +287,7 @@ func purposeTurn(t *testing.T, role, content string) json.RawMessage {
 	return row
 }
 
-func TestReviewPurposeUsesTheLatestTask(t *testing.T) {
+func TestReviewPurposeKeepsTheStartTaskAndTheLatestMessage(t *testing.T) {
 	first := "Read the diff of branch 004 and report."
 	second := "Fix the reviewer purpose.\nERLAUBTE PFADE:\n- src/policy.go"
 	a := &Agent{Cfg: Config{AgentInstanceID: "agent-1", AgentInstructions: "ROLE-PROMPT"}}
@@ -298,11 +298,61 @@ func TestReviewPurposeUsesTheLatestTask(t *testing.T) {
 		purposeTurn(t, "assistant", "Working on it."),
 	}
 	got := a.reviewPurpose()
-	if !strings.HasPrefix(got, "ROLE-PROMPT\n\nAUFTRAG:\n") || !strings.Contains(got, second) {
+	if !strings.HasPrefix(got, "ROLE-PROMPT\n\nAUFTRAG:\n") || !strings.Contains(got, first) || !strings.Contains(got, "LETZTE NACHRICHT:\n") || !strings.Contains(got, second) {
 		t.Fatalf("purpose: %q", got)
 	}
-	if strings.Contains(got, first) {
-		t.Fatalf("a finished task stayed in the purpose: %q", got)
+	if grant := a.reviewGrantPurpose(); strings.Contains(grant, first) || !strings.Contains(grant, second) {
+		t.Fatalf("grant purpose kept the old task: %q", grant)
+	}
+}
+
+func TestReviewTriggerNamesTheWatchAndDeliveredMessage(t *testing.T) {
+	withTempAgentHomes(t)
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := createAgentRecipe("Waker", "Wake.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, err := createAgentInstance(recipe, ws.ID, "Waker-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWatches(agentInstanceWatchesPath(inst.ID), []AgentWatch{{
+		ID: "watch-1", Kind: "time", Message: "Erinnerung an Friedrich senden: Heute um 22:00 Planetarium.",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"count":1,"messages":[{"from":"friedrich@jabber.tux.bz/gajim.0IZJ","to":"bot@jabber.tux.bz","type":"chat","body":"Kannst Du mich in fünf Minuten erinnern?","timestamp":"2026-12-24T22:07:00+00:00","room":null}]}`
+	wake := "[Watch]\n" + body + "\n\nXMPP-Watch: Direktnachrichten eingegangen, bitte beantworten."
+	a := &Agent{Cfg: Config{AgentInstanceID: inst.ID}, wakeWatchID: "watch-1"}
+	a.History = []json.RawMessage{purposeTurn(t, "user", wake)}
+	args := `{"to":"friedrich@jabber.tux.bz","body":"Erinnerung: Am 26.12. um 22:00 ..."}`
+	got := a.reviewTrigger("mcp__XMPP_MCP__send_message", args)
+	for _, want := range []string{
+		"source: watch watch-1",
+		"watch message: Erinnerung an Friedrich senden",
+		"delivered direct message from friedrich@jabber.tux.bz/gajim.0IZJ at 2026-12-24T22:07:00+00:00",
+		"answers it",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("trigger missing %q: %q", want, got)
+		}
+	}
+	if strings.Contains(got, "Kannst Du mich") {
+		t.Fatalf("a message body reached the trigger: %q", got)
+	}
+	rules, evidence := reviewRulesAndEvidence("", "mcp__XMPP_MCP__send_message", args, "/work", "ROLE", got, nil, false)
+	if !strings.Contains(rules, "AGENT TRIGGER is present") || !strings.Contains(evidence, "AGENT TRIGGER (harness metadata") {
+		t.Fatalf("trigger was not passed to the reviewer: %q %q", rules, evidence)
+	}
+	// A plain human turn carries no watch trigger.
+	b := &Agent{Cfg: Config{AgentInstanceID: inst.ID}}
+	b.History = []json.RawMessage{purposeTurn(t, "user", "Hallo")}
+	if tr := b.reviewTrigger("mcp__XMPP_MCP__send_message", args); tr != "" {
+		t.Fatalf("a human turn got a trigger: %q", tr)
 	}
 }
 
@@ -313,7 +363,7 @@ func TestReviewPurposeOfASingleTaskIsUnchanged(t *testing.T) {
 		purposeTurn(t, "user", task),
 		purposeTurn(t, "assistant", "Done."),
 	}
-	if got, want := a.reviewPurpose(), agentPurpose("ROLE-PROMPT", task); got != want {
+	if got, want := a.reviewPurpose(), agentPurpose("ROLE-PROMPT", task, ""); got != want {
 		t.Fatalf("purpose: %q, want %q", got, want)
 	}
 	// An instance the user never tasked keeps the bare role prompt.
@@ -372,7 +422,8 @@ func TestReviewPurposeTakesAnOrderFromAnotherAgent(t *testing.T) {
 	if !strings.HasPrefix(got, "ROLE-PROMPT\n\nAUFTRAG:\n") || !strings.Contains(got, order) {
 		t.Fatalf("the order is missing: %q", got)
 	}
-	// A human task followed by an order from another agent: the order is the job.
+	// A human task followed by an order from another agent: the reviewer sees
+	// both, only the order is the current task.
 	human := "Read the diff of branch 004 and report."
 	b := &Agent{Cfg: Config{AgentInstanceID: "agent-2", AgentInstructions: "ROLE-PROMPT"}}
 	b.History = []json.RawMessage{
@@ -382,8 +433,11 @@ func TestReviewPurposeTakesAnOrderFromAnotherAgent(t *testing.T) {
 		purposeTurn(t, "assistant", "Merging."),
 	}
 	latest := b.reviewPurpose()
-	if !strings.Contains(latest, order) || strings.Contains(latest, human) {
+	if !strings.Contains(latest, order) || !strings.Contains(latest, human) {
 		t.Fatalf("purpose: %q", latest)
+	}
+	if grant := b.reviewGrantPurpose(); !strings.Contains(grant, order) || strings.Contains(grant, human) {
+		t.Fatalf("grant purpose: %q", grant)
 	}
 }
 
@@ -421,16 +475,20 @@ func TestReviewPurposeIsNotClearedByAStatusMessage(t *testing.T) {
 	write := `{"path":"src/new.go","content":"package main\n"}`
 	a := &Agent{Cfg: Config{AgentInstanceID: "agent-1", Mode: "auto", AgentInstructions: "ROLE-PROMPT"}}
 	a.History = []json.RawMessage{purposeTurn(t, "user", job)}
-	if !agentPurposeClears(true, "auto", a.reviewPurpose(), "write_file", write) {
+	if !agentPurposeClears(true, "auto", a.reviewGrantPurpose(), "write_file", write) {
 		t.Fatal("the job did not allow its own file")
 	}
 	// The peer message is the newest task and names no action, so nothing is
-	// cleared by it; the finished job does not linger as a grant.
+	// cleared by it; the finished job does not linger as a grant. The reviewer
+	// still sees the job the instance started with.
 	a.History = append(a.History, purposeTurn(t, "user", status))
-	if p := a.reviewPurpose(); !strings.Contains(p, status) || strings.Contains(p, "Fix the failing test.") {
+	if p := a.reviewPurpose(); !strings.Contains(p, status) || !strings.Contains(p, "Fix the failing test.") {
 		t.Fatalf("purpose: %q", p)
 	}
-	if agentPurposeClears(true, "auto", a.reviewPurpose(), "write_file", write) {
+	if p := a.reviewGrantPurpose(); !strings.Contains(p, status) || strings.Contains(p, "Fix the failing test.") {
+		t.Fatalf("grant purpose: %q", p)
+	}
+	if agentPurposeClears(true, "auto", a.reviewGrantPurpose(), "write_file", write) {
 		t.Fatal("a status message cleared a write")
 	}
 }
@@ -468,8 +526,11 @@ func TestReviewPurposeAfterCompactionKeepsTheLatestTask(t *testing.T) {
 	b := &Agent{Cfg: Config{AgentInstanceID: "agent-2", AgentInstructions: "ROLE-PROMPT", SessionPath: session}}
 	b.History = []json.RawMessage{purposeTurn(t, "user", summary)}
 	journaled := b.reviewPurpose()
-	if !strings.Contains(journaled, latest) || strings.Contains(journaled, "The oldest task.") {
+	if !strings.Contains(journaled, latest) || !strings.Contains(journaled, "The oldest task.") {
 		t.Fatalf("journal purpose: %q", journaled)
+	}
+	if grant := b.reviewGrantPurpose(); !strings.Contains(grant, latest) || strings.Contains(grant, "The oldest task.") {
+		t.Fatalf("journal grant purpose: %q", grant)
 	}
 }
 
@@ -480,23 +541,28 @@ func TestReviewPurposeDecisionFollowsTheLatestTask(t *testing.T) {
 	newWrite := `{"path":"src/new.go","content":"package main\n"}`
 	a := &Agent{Cfg: Config{AgentInstanceID: "agent-1", Mode: "auto", AgentInstructions: "ROLE-PROMPT"}}
 	a.History = []json.RawMessage{purposeTurn(t, "user", oldJob)}
-	if !agentPurposeClears(true, "auto", a.reviewPurpose(), "write_file", oldWrite) {
+	if !agentPurposeClears(true, "auto", a.reviewGrantPurpose(), "write_file", oldWrite) {
 		t.Fatal("the job the user gave did not allow its own file")
 	}
-	if agentPurposeClears(true, "auto", a.reviewPurpose(), "write_file", newWrite) {
+	if agentPurposeClears(true, "auto", a.reviewGrantPurpose(), "write_file", newWrite) {
 		t.Fatal("an unrelated file was allowed")
 	}
 	a.History = append(a.History, purposeTurn(t, "user", newJob))
-	purpose := a.reviewPurpose()
-	if agentPurposeClears(true, "auto", purpose, "write_file", oldWrite) {
+	grant := a.reviewGrantPurpose()
+	if agentPurposeClears(true, "auto", grant, "write_file", oldWrite) {
 		t.Fatal("the finished job still allowed its file")
 	}
-	if !agentPurposeClears(true, "auto", purpose, "write_file", newWrite) {
+	if !agentPurposeClears(true, "auto", grant, "write_file", newWrite) {
 		t.Fatal("the newest job did not allow its file")
 	}
-	// The reviewer sees exactly that newest job, and no earlier one.
+	// The reviewer sees the start task and the newest message; only the newest
+	// job may clear a call.
+	purpose := a.reviewPurpose()
+	if !strings.Contains(purpose, oldJob) || !strings.Contains(purpose, newJob) {
+		t.Fatalf("review purpose: %q", purpose)
+	}
 	_, user := reviewRequest("", "write_file", newWrite, "/work", purpose, nil, false)
-	if !strings.Contains(user, newJob) || strings.Contains(user, oldJob) {
+	if !strings.Contains(user, newJob) {
 		t.Fatalf("review request: %q", user)
 	}
 }

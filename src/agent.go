@@ -34,6 +34,8 @@ type Agent struct {
 	CompactionRetryAfter time.Time
 	LastTaskMessage      string
 	ResumeAvailable      bool
+	// wakeWatchID is the watch that queued the current run's wake, if any.
+	wakeWatchID string
 	// Emit, when set, receives UI events (kind "line" or "status") for HTTP/SSE clients.
 	Emit func(kind, text string)
 	// ApprovalCh, when non-nil, receives approval decisions instead of reading stdin.

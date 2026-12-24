@@ -289,13 +289,15 @@ func (a *Agent) allowDataProgram(ctx context.Context, reader *bufio.Reader, uses
 	reason := "DataLang program calls " + strings.Join(listed, ", ")
 	if review && !ask && a.Client != nil {
 		cwd, _ := os.Getwd()
+		raw, _ := json.Marshal(map[string]any{"tools": listed})
 		purpose := ""
+		trigger := ""
 		if agentRun {
 			purpose = a.reviewPurpose()
+			trigger = a.reviewTrigger("data_processing", string(raw))
 		}
-		raw, _ := json.Marshal(map[string]any{"tools": listed})
 		a.presentToolReview("data_processing", string(raw))
-		verdict, e := a.approvalReview(ctx, "data_processing", string(raw), cwd, purpose, nil)
+		verdict, e := a.approvalReview(ctx, "data_processing", string(raw), cwd, purpose, trigger, nil)
 		g := settleReview(agentRun, a.canAskHuman(ctx, reader), verdict.Decision, verdict.Reason, e)
 		if g.Allow {
 			return true, nil

@@ -74,15 +74,17 @@ func (a *Agent) beginToolCall(ctx context.Context, reader *bufio.Reader, item It
 			sus = &hit
 			a.println("◌ Soft rule", hit.ID, "— reviewer checking for false positive…")
 		}
-		if agentPurposeClears(agentRun, a.Cfg.Mode, a.reviewPurpose(), item.Name, item.Arguments) {
+		if agentPurposeClears(agentRun, a.Cfg.Mode, a.reviewGrantPurpose(), item.Name, item.Arguments) {
 			g = toolGate{Allow: true}
 		} else {
 			purpose := ""
+			trigger := ""
 			if agentRun {
 				purpose = a.reviewPurpose()
+				trigger = a.reviewTrigger(item.Name, item.Arguments)
 			}
 			a.presentToolReview(item.Name, item.Arguments)
-			verdict, e := a.approvalReview(ctx, item.Name, item.Arguments, cwd, purpose, sus)
+			verdict, e := a.approvalReview(ctx, item.Name, item.Arguments, cwd, purpose, trigger, sus)
 			why := verdict.Reason
 			if e == nil {
 				if sus != nil && why == "" {

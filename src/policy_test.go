@@ -188,7 +188,7 @@ func TestReviewDecisionOpenAIFormat(t *testing.T) {
 	c := NewClient("key")
 	c.BaseURL = srv.URL + "/v1"
 	c.HTTP = srv.Client()
-	v, err := c.ReviewDecision(context.Background(), "ms/decision-1.1", "", "exec", `{"command":"ls"}`, "/tmp", "", nil, true)
+	v, err := c.ReviewDecision(context.Background(), "ms/decision-1.1", "", "exec", `{"command":"ls"}`, "/tmp", "", "", nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestReviewDecisionSystemOneFormat(t *testing.T) {
 	c := NewClient("key")
 	c.BaseURL = srv.URL + "/v1/systemone"
 	c.HTTP = srv.Client()
-	v, err := c.ReviewDecision(context.Background(), "azure_ai/decision", "", "write_file", `{"path":"a.txt"}`, "/tmp", "", nil, true)
+	v, err := c.ReviewDecision(context.Background(), "azure_ai/decision", "", "write_file", `{"path":"a.txt"}`, "/tmp", "", "", nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
