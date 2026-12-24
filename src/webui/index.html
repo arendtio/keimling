@@ -1153,13 +1153,10 @@
         <div class="overview-panel">
           <header class="overview-head">
             <h2 id="overview-title">Overview</h2>
-            <select id="overview-range" class="overview-range" aria-label="Time range">
-              <option value="1">Last hour</option>
-              <option value="6">Last 6 hours</option>
-              <option value="12">Last 12 hours</option>
-              <option value="24">Last 24 hours</option>
-              <option value="48" selected>Last 48 hours</option>
-            </select>
+            <div class="overview-range-wrap">
+              <span id="overview-range-label" class="overview-range-label">48 h</span>
+              <input id="overview-range" class="overview-range" type="range" min="0" max="1000" step="1" aria-label="Time range">
+            </div>
             <button type="button" id="overview-close" class="ghost" aria-label="Close overview">Close</button>
           </header>
           <div id="overview-body" class="overview-body"></div>
