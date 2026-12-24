@@ -117,3 +117,47 @@ func TestDelegateTextSpendShowsInChatCost(t *testing.T) {
 		t.Fatalf("chat spend = %v priced=%v, want 0.03", usd, priced)
 	}
 }
+
+func TestReviewModelSpendShowsInChatCost(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"output":[{"type":"message","content":[{"type":"output_text","text":"{\"decision\":\"ask\",\"reason\":\"outside working directory\"}"}]}],"usage":{"input_tokens":10,"output_tokens":5,"cost":0.04}}`))
+	}))
+	defer srv.Close()
+	providers := []modelProvider{{
+		ID: "p1", Name: "P1", BaseURL: srv.URL + "/v1", Kind: "openai", ActiveModelID: "chat-model",
+		Models: []providerModel{{ID: "chat-model"}, {ID: "decision-model"}},
+	}}
+	a := delegateAgentForTest(t, srv, providers)
+	a.Cfg.ThreadID = "20261224-120000-000000002"
+	a.Cfg.DecisionModel = "decision-model"
+	a.Client.BaseURL = srv.URL + "/v1"
+	a.Client.Spend = agentSpendHook(a)
+	prevSpend := spendConfigFile
+	spendConfigFile = a.Cfg.ConfigPath
+	t.Cleanup(func() { spendConfigFile = prevSpend })
+
+	verdict, err := a.approvalReview(context.Background(), "exec", `{"command":"echo asd > /test.txt"}`, a.threadDir(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict.Decision != "ask" {
+		t.Fatalf("verdict = %+v, want ask", verdict)
+	}
+	_, _, usd, priced := threadSpend(spendDir(), a.Cfg.ThreadID)
+	if !priced || math.Abs(usd-0.04) > 1e-9 {
+		t.Fatalf("chat spend = %v priced=%v, want 0.04", usd, priced)
+	}
+	recs := readSpendRecords(spendDir())
+	for _, rec := range recs {
+		if rec.ThreadID == a.Cfg.ThreadID && rec.Call == "review" {
+			return
+		}
+	}
+	t.Fatal("review call was not recorded in the spend ledger")
+}

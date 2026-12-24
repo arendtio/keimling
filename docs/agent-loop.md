@@ -79,6 +79,9 @@ between” fold.
 | `auto` | Routine development work runs directly; everything else is judged by a separate review model; critical actions stay protected |
 | `yolo` | No approval gate and no path check in the tool bodies; every tool may reach anywhere. Only for isolated environments |
 
+The approval review asks the human before creating files outside the working
+directory, including shell output redirection.
+
 The same rules apply to every tool, not just to the file tools. A shell command
 that names a protected path (`~/.ssh`, `~/.aws`, the gcloud credentials, the
 keyrings, `/proc/self/environ`) forces approval exactly like `read_file` on that

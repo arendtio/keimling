@@ -98,7 +98,8 @@ subscription.
   (Responses, Chat Completions, Messages, Gemini). Delegate/subagent calls share
   the caller's client and ledger thread, so they count in that chat's spend;
   image, video, and audio generation calls record provider-reported usage/cost
-  under the calling thread as well.
+  under the calling thread as well, and approval review calls report usage/cost
+  through the same client.
 - **Provider remaining:** optional capability by `kind`:
   - OpenRouter: `GET {base}/key` with the chat key → `limit_remaining`
     (that key's cap). `GET {base}/credits` with the provider's management
