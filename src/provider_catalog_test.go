@@ -594,3 +594,57 @@ func TestModelCatalogDoesNotBorrowAnotherKey(t *testing.T) {
 		t.Fatalf("borrowed key: %q", gotAuth)
 	}
 }
+
+func TestParseModelCatalogFullPricingAndOverrides(t *testing.T) {
+	raw := []byte(`{"data":[{"id":"priced","pricing":{
+		"prompt":"0.000001","completion":"0.000002","request":"0.1",
+		"image":"0.000003","image_token":"0.0000001","image_output":"0.00003","image_request":"0.02",
+		"audio":"0.000004","audio_output":"0.00005",
+		"input_cache_read":"0.0000001","input_cache_write":"0.0000005","input_cache_write_1h":"0.000001",
+		"input_audio_cache":"0.0000002","web_search":"0.014","internal_reasoning":"0.000003",
+		"overrides":[
+			{"min_prompt_tokens":200000,"prompt":"0.000005","completion":"0.00001","input_cache_read":"0.0000005"},
+			{"utc_start":1630,"utc_end":30,"utc_days":["Monday"],"prompt":"0.0000005"},
+			{"unknown_condition":true,"prompt":"9"}
+		]
+	}}]}`)
+	got, err := parseModelCatalog(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("%#v", got)
+	}
+	m := got[0]
+	if m.PromptPrice != "0.000001" || m.CompletionPrice != "0.000002" || m.RequestPrice != "0.1" ||
+		m.ImagePrice != "0.000003" || m.ImageTokenPrice != "0.0000001" || m.ImageOutputPrice != "0.00003" || m.ImageRequestPrice != "0.02" ||
+		m.AudioPrice != "0.000004" || m.AudioOutputPrice != "0.00005" ||
+		m.InputCacheReadPrice != "0.0000001" || m.InputCacheWritePrice != "0.0000005" || m.InputCacheWrite1hPrice != "0.000001" ||
+		m.InputAudioCachePrice != "0.0000002" || m.WebSearchPrice != "0.014" || m.InternalReasoningPrice != "0.000003" {
+		t.Fatalf("pricing fields not mapped: %#v", m)
+	}
+	if len(m.PricingTiers) != 2 {
+		t.Fatalf("want 2 valid overrides, got %#v", m.PricingTiers)
+	}
+	if m.PricingTiers[0].MinPromptTokens != 200000 || m.PricingTiers[0].PromptPrice != "0.000005" || m.PricingTiers[0].InputCacheReadPrice != "0.0000005" {
+		t.Fatalf("tier 0 wrong: %#v", m.PricingTiers[0])
+	}
+	tier := m.PricingTiers[1]
+	if tier.UTCStart == nil || *tier.UTCStart != 1630 || tier.UTCEnd == nil || *tier.UTCEnd != 30 || len(tier.UTCDays) != 1 || tier.UTCDays[0] != "monday" || tier.PromptPrice != "0.0000005" {
+		t.Fatalf("time tier wrong: %#v", tier)
+	}
+	if got[0].RequestPrice == "" {
+		t.Fatal("request price missing")
+	}
+}
+
+func TestCatalogPriceRejectsNegativeRouterPrice(t *testing.T) {
+	raw := []byte(`{"data":[{"id":"auto","pricing":{"prompt":"-1","completion":"-1"}}]}`)
+	got, err := parseModelCatalog(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].PromptPrice != "" || got[0].CompletionPrice != "" {
+		t.Fatalf("-1 router pricing should stay unset: %#v", got)
+	}
+}

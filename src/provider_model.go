@@ -13,14 +13,30 @@ type providerModel struct {
 	Reasoning       string `json:"reasoning,omitempty"`
 	PromptPrice     string `json:"prompt_price,omitempty"`     // USD per input token (OpenRouter-style string)
 	CompletionPrice string `json:"completion_price,omitempty"` // USD per output token
-	SeesImages      bool   `json:"sees_images,omitempty"`
-	HearsAudio      bool   `json:"hears_audio,omitempty"`
-	UseImages       *bool  `json:"use_images,omitempty"` // nil means on when SeesImages
-	UseAudio        *bool  `json:"use_audio,omitempty"`
-	Instructions    string `json:"instructions,omitempty"`
-	Transcribes     bool   `json:"transcribes,omitempty"`
-	Speaks          bool   `json:"speaks,omitempty"`
-	Realtime        bool   `json:"realtime,omitempty"`
+	// Full pricing schema. Empty strings mean "not configured"; "0" means free.
+	// Token prices are USD per token, matches OpenRouter's /models pricing.
+	RequestPrice           string           `json:"request_price,omitempty"`              // USD per API request
+	InputCacheReadPrice    string           `json:"input_cache_read_price,omitempty"`     // USD per cached input token read
+	InputCacheWritePrice   string           `json:"input_cache_write_price,omitempty"`    // USD per cache-write token (5m/default)
+	InputCacheWrite1hPrice string           `json:"input_cache_write_1h_price,omitempty"` // USD per 1h cache-write token
+	InputAudioCachePrice   string           `json:"input_audio_cache_price,omitempty"`    // USD per cached audio input token
+	ImagePrice             string           `json:"image_price,omitempty"`                // USD per input image
+	ImageTokenPrice        string           `json:"image_token_price,omitempty"`          // USD per image token
+	ImageOutputPrice       string           `json:"image_output_price,omitempty"`         // USD per output image
+	ImageRequestPrice      string           `json:"image_request_price,omitempty"`        // USD per image-route request
+	AudioPrice             string           `json:"audio_price,omitempty"`                // USD per audio input token
+	AudioOutputPrice       string           `json:"audio_output_price,omitempty"`         // USD per audio output token
+	WebSearchPrice         string           `json:"web_search_price,omitempty"`           // USD per web search
+	InternalReasoningPrice string           `json:"internal_reasoning_price,omitempty"`   // USD per internal reasoning token
+	PricingTiers           []modelPriceTier `json:"pricing_tiers,omitempty"`
+	SeesImages             bool             `json:"sees_images,omitempty"`
+	HearsAudio             bool             `json:"hears_audio,omitempty"`
+	UseImages              *bool            `json:"use_images,omitempty"` // nil means on when SeesImages
+	UseAudio               *bool            `json:"use_audio,omitempty"`
+	Instructions           string           `json:"instructions,omitempty"`
+	Transcribes            bool             `json:"transcribes,omitempty"`
+	Speaks                 bool             `json:"speaks,omitempty"`
+	Realtime               bool             `json:"realtime,omitempty"`
 	// Generation capabilities and delegate allow-list opt-in.
 	GeneratesImages bool  `json:"generates_images,omitempty"`
 	GeneratesVideo  bool  `json:"generates_video,omitempty"`
@@ -36,6 +52,93 @@ type providerModel struct {
 	// ".../google/v1beta" URL talks Gemini, "/chat/completions" talks Chat
 	// Completions, anything else the Responses API.
 	BaseURL string `json:"base_url,omitempty"`
+}
+
+// modelPriceTier is one conditional OpenRouter pricing override. Empty price
+// fields inherit the base model price.
+type modelPriceTier struct {
+	MinPromptTokens        int      `json:"min_prompt_tokens,omitempty"`
+	UTCStart               *int     `json:"utc_start,omitempty"`
+	UTCEnd                 *int     `json:"utc_end,omitempty"`
+	UTCDays                []string `json:"utc_days,omitempty"`
+	PromptPrice            string   `json:"prompt_price,omitempty"`
+	CompletionPrice        string   `json:"completion_price,omitempty"`
+	RequestPrice           string   `json:"request_price,omitempty"`
+	InputCacheReadPrice    string   `json:"input_cache_read_price,omitempty"`
+	InputCacheWritePrice   string   `json:"input_cache_write_price,omitempty"`
+	InputCacheWrite1hPrice string   `json:"input_cache_write_1h_price,omitempty"`
+	InputAudioCachePrice   string   `json:"input_audio_cache_price,omitempty"`
+	ImagePrice             string   `json:"image_price,omitempty"`
+	ImageTokenPrice        string   `json:"image_token_price,omitempty"`
+	ImageOutputPrice       string   `json:"image_output_price,omitempty"`
+	ImageRequestPrice      string   `json:"image_request_price,omitempty"`
+	AudioPrice             string   `json:"audio_price,omitempty"`
+	AudioOutputPrice       string   `json:"audio_output_price,omitempty"`
+	WebSearchPrice         string   `json:"web_search_price,omitempty"`
+	InternalReasoningPrice string   `json:"internal_reasoning_price,omitempty"`
+}
+
+// hasPricing reports whether any price field is configured. A model with no
+// price fields stays unpriced instead of being recorded as a free call.
+func (m providerModel) hasPricing() bool {
+	for _, s := range []string{
+		m.PromptPrice, m.CompletionPrice, m.RequestPrice,
+		m.InputCacheReadPrice, m.InputCacheWritePrice, m.InputCacheWrite1hPrice, m.InputAudioCachePrice,
+		m.ImagePrice, m.ImageTokenPrice, m.ImageOutputPrice, m.ImageRequestPrice,
+		m.AudioPrice, m.AudioOutputPrice, m.WebSearchPrice, m.InternalReasoningPrice,
+	} {
+		if _, ok := parseUSDPerToken(s); ok {
+			return true
+		}
+	}
+	for _, t := range m.PricingTiers {
+		if tierHasPricing(t) {
+			return true
+		}
+	}
+	return false
+}
+
+func tierHasPricing(t modelPriceTier) bool {
+	for _, s := range []string{
+		t.PromptPrice, t.CompletionPrice, t.RequestPrice,
+		t.InputCacheReadPrice, t.InputCacheWritePrice, t.InputCacheWrite1hPrice, t.InputAudioCachePrice,
+		t.ImagePrice, t.ImageTokenPrice, t.ImageOutputPrice, t.ImageRequestPrice,
+		t.AudioPrice, t.AudioOutputPrice, t.WebSearchPrice, t.InternalReasoningPrice,
+	} {
+		if _, ok := parseUSDPerToken(s); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizePriceTier(t modelPriceTier) modelPriceTier {
+	t.PromptPrice = strings.TrimSpace(t.PromptPrice)
+	t.CompletionPrice = strings.TrimSpace(t.CompletionPrice)
+	t.RequestPrice = strings.TrimSpace(t.RequestPrice)
+	t.InputCacheReadPrice = strings.TrimSpace(t.InputCacheReadPrice)
+	t.InputCacheWritePrice = strings.TrimSpace(t.InputCacheWritePrice)
+	t.InputCacheWrite1hPrice = strings.TrimSpace(t.InputCacheWrite1hPrice)
+	t.InputAudioCachePrice = strings.TrimSpace(t.InputAudioCachePrice)
+	t.ImagePrice = strings.TrimSpace(t.ImagePrice)
+	t.ImageTokenPrice = strings.TrimSpace(t.ImageTokenPrice)
+	t.ImageOutputPrice = strings.TrimSpace(t.ImageOutputPrice)
+	t.ImageRequestPrice = strings.TrimSpace(t.ImageRequestPrice)
+	t.AudioPrice = strings.TrimSpace(t.AudioPrice)
+	t.AudioOutputPrice = strings.TrimSpace(t.AudioOutputPrice)
+	t.WebSearchPrice = strings.TrimSpace(t.WebSearchPrice)
+	t.InternalReasoningPrice = strings.TrimSpace(t.InternalReasoningPrice)
+	if len(t.UTCDays) > 0 {
+		cleaned := make([]string, 0, len(t.UTCDays))
+		for _, d := range t.UTCDays {
+			if d = strings.ToLower(strings.TrimSpace(d)); d != "" {
+				cleaned = append(cleaned, d)
+			}
+		}
+		t.UTCDays = cleaned
+	}
+	return t
 }
 
 func (m providerModel) displayName() string {
@@ -72,6 +175,29 @@ func normalizeProviderModel(m providerModel) (providerModel, error) {
 	m.Reasoning = strings.TrimSpace(m.Reasoning)
 	m.PromptPrice = strings.TrimSpace(m.PromptPrice)
 	m.CompletionPrice = strings.TrimSpace(m.CompletionPrice)
+	m.RequestPrice = strings.TrimSpace(m.RequestPrice)
+	m.InputCacheReadPrice = strings.TrimSpace(m.InputCacheReadPrice)
+	m.InputCacheWritePrice = strings.TrimSpace(m.InputCacheWritePrice)
+	m.InputCacheWrite1hPrice = strings.TrimSpace(m.InputCacheWrite1hPrice)
+	m.InputAudioCachePrice = strings.TrimSpace(m.InputAudioCachePrice)
+	m.ImagePrice = strings.TrimSpace(m.ImagePrice)
+	m.ImageTokenPrice = strings.TrimSpace(m.ImageTokenPrice)
+	m.ImageOutputPrice = strings.TrimSpace(m.ImageOutputPrice)
+	m.ImageRequestPrice = strings.TrimSpace(m.ImageRequestPrice)
+	m.AudioPrice = strings.TrimSpace(m.AudioPrice)
+	m.AudioOutputPrice = strings.TrimSpace(m.AudioOutputPrice)
+	m.WebSearchPrice = strings.TrimSpace(m.WebSearchPrice)
+	m.InternalReasoningPrice = strings.TrimSpace(m.InternalReasoningPrice)
+	if len(m.PricingTiers) > 0 {
+		cleaned := make([]modelPriceTier, 0, len(m.PricingTiers))
+		for _, t := range m.PricingTiers {
+			t = normalizePriceTier(t)
+			if tierHasPricing(t) {
+				cleaned = append(cleaned, t)
+			}
+		}
+		m.PricingTiers = cleaned
+	}
 	m.Instructions = strings.TrimSpace(m.Instructions)
 	m.BaseURL = strings.TrimSpace(m.BaseURL)
 	if m.ID == "" {

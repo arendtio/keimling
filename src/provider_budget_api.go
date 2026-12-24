@@ -87,12 +87,21 @@ func (s *appServer) budgetSnapshot(ctx context.Context, refresh bool) map[string
 	p, active := s.budgetChatModel(providers, activeID)
 	spend := sessionSpendInfo{}
 	if s.agent != nil && s.agent.Client != nil {
-		spend.InputTokens = s.agent.Client.InputTokens
-		spend.OutputTokens = s.agent.Client.OutputTokens
-	}
-	if usd, ok := estimateSessionUSD(spend.InputTokens, spend.OutputTokens, active); ok {
-		spend.EstimateUSD = usd
-		spend.Priced = true
+		client := s.agent.Client
+		spend.InputTokens = client.InputTokens
+		spend.OutputTokens = client.OutputTokens
+		u := client.SessionUsage
+		if u.Requests == 0 && u.InputTokens == 0 && u.OutputTokens == 0 {
+			u = usageInfo{Requests: 1, InputTokens: client.InputTokens, OutputTokens: client.OutputTokens}
+		}
+		if client.SessionCostSamples > 0 && client.SessionCostCalls == client.SessionCostSamples {
+			usd := client.SessionCostUSD
+			spend.EstimateUSD = &usd
+			spend.Priced = true
+		} else if usd, ok := priceUsage(u, active, time.Now().UTC()); ok {
+			spend.EstimateUSD = &usd
+			spend.Priced = true
+		}
 	}
 	out := map[string]any{
 		"session": spend,

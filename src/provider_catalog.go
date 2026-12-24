@@ -21,14 +21,29 @@ type catalogModel struct {
 	ContextLimit    int    `json:"context_limit,omitempty"`
 	PromptPrice     string `json:"prompt_price,omitempty"`
 	CompletionPrice string `json:"completion_price,omitempty"`
-	SeesImages      bool   `json:"sees_images,omitempty"`
-	HearsAudio      bool   `json:"hears_audio,omitempty"`
-	Transcribes     bool   `json:"transcribes,omitempty"`
-	Speaks          bool   `json:"speaks,omitempty"`
-	Realtime        bool   `json:"realtime,omitempty"`
-	GeneratesImages bool   `json:"generates_images,omitempty"`
-	GeneratesVideo  bool   `json:"generates_video,omitempty"`
-	GeneratesAudio  bool   `json:"generates_audio,omitempty"`
+	// Full pricing schema, mirroring providerModel JSON names for prefill.
+	RequestPrice           string           `json:"request_price,omitempty"`
+	InputCacheReadPrice    string           `json:"input_cache_read_price,omitempty"`
+	InputCacheWritePrice   string           `json:"input_cache_write_price,omitempty"`
+	InputCacheWrite1hPrice string           `json:"input_cache_write_1h_price,omitempty"`
+	InputAudioCachePrice   string           `json:"input_audio_cache_price,omitempty"`
+	ImagePrice             string           `json:"image_price,omitempty"`
+	ImageTokenPrice        string           `json:"image_token_price,omitempty"`
+	ImageOutputPrice       string           `json:"image_output_price,omitempty"`
+	ImageRequestPrice      string           `json:"image_request_price,omitempty"`
+	AudioPrice             string           `json:"audio_price,omitempty"`
+	AudioOutputPrice       string           `json:"audio_output_price,omitempty"`
+	WebSearchPrice         string           `json:"web_search_price,omitempty"`
+	InternalReasoningPrice string           `json:"internal_reasoning_price,omitempty"`
+	PricingTiers           []modelPriceTier `json:"pricing_tiers,omitempty"`
+	SeesImages             bool             `json:"sees_images,omitempty"`
+	HearsAudio             bool             `json:"hears_audio,omitempty"`
+	Transcribes            bool             `json:"transcribes,omitempty"`
+	Speaks                 bool             `json:"speaks,omitempty"`
+	Realtime               bool             `json:"realtime,omitempty"`
+	GeneratesImages        bool             `json:"generates_images,omitempty"`
+	GeneratesVideo         bool             `json:"generates_video,omitempty"`
+	GeneratesAudio         bool             `json:"generates_audio,omitempty"`
 	// CapabilitiesKnown is false when the catalog has no capability fields,
 	// as with OpenAI's model list. Prefill then leaves the checkboxes alone.
 	CapabilitiesKnown bool `json:"capabilities_known,omitempty"`
@@ -146,8 +161,22 @@ func parseModelCatalog(b []byte) ([]catalogModel, error) {
 			MaxInputTokens float64 `json:"max_input_tokens"`
 			MaxTokens      float64 `json:"max_model_len"`
 			Pricing        *struct {
-				Prompt     json.RawMessage `json:"prompt"`
-				Completion json.RawMessage `json:"completion"`
+				Prompt            json.RawMessage   `json:"prompt"`
+				Completion        json.RawMessage   `json:"completion"`
+				Request           json.RawMessage   `json:"request"`
+				Image             json.RawMessage   `json:"image"`
+				ImageToken        json.RawMessage   `json:"image_token"`
+				ImageOutput       json.RawMessage   `json:"image_output"`
+				ImageRequest      json.RawMessage   `json:"image_request"`
+				Audio             json.RawMessage   `json:"audio"`
+				AudioOutput       json.RawMessage   `json:"audio_output"`
+				InputCacheRead    json.RawMessage   `json:"input_cache_read"`
+				InputCacheWrite   json.RawMessage   `json:"input_cache_write"`
+				InputCacheWrite1h json.RawMessage   `json:"input_cache_write_1h"`
+				InputAudioCache   json.RawMessage   `json:"input_audio_cache"`
+				WebSearch         json.RawMessage   `json:"web_search"`
+				InternalReasoning json.RawMessage   `json:"internal_reasoning"`
+				Overrides         []json.RawMessage `json:"overrides"`
 			} `json:"pricing"`
 			// models.dev shape, as opencode.ai/inference/v1/models serves it.
 			Limit *struct {
@@ -161,6 +190,21 @@ func parseModelCatalog(b []byte) ([]catalogModel, error) {
 					Output struct {
 						Price json.RawMessage `json:"price"`
 					} `json:"output"`
+					CacheRead struct {
+						Price json.RawMessage `json:"price"`
+					} `json:"cache_read"`
+					CacheWrite struct {
+						Price json.RawMessage `json:"price"`
+					} `json:"cache_write"`
+					InputAudio struct {
+						Price json.RawMessage `json:"price"`
+					} `json:"input_audio"`
+					OutputAudio struct {
+						Price json.RawMessage `json:"price"`
+					} `json:"output_audio"`
+					Reasoning struct {
+						Price json.RawMessage `json:"price"`
+					} `json:"reasoning"`
 				} `json:"text"`
 			} `json:"cost"`
 			Type       string `json:"type"`
@@ -210,12 +254,33 @@ func parseModelCatalog(b []byte) ([]catalogModel, error) {
 			m.ContextLimit = int(row.MaxTokens)
 		}
 		if row.Pricing != nil {
-			m.PromptPrice = catalogPrice(row.Pricing.Prompt)
-			m.CompletionPrice = catalogPrice(row.Pricing.Completion)
+			p := row.Pricing
+			m.PromptPrice = catalogPrice(p.Prompt)
+			m.CompletionPrice = catalogPrice(p.Completion)
+			m.RequestPrice = catalogPrice(p.Request)
+			m.ImagePrice = catalogPrice(p.Image)
+			m.ImageTokenPrice = catalogPrice(p.ImageToken)
+			m.ImageOutputPrice = catalogPrice(p.ImageOutput)
+			m.ImageRequestPrice = catalogPrice(p.ImageRequest)
+			m.AudioPrice = catalogPrice(p.Audio)
+			m.AudioOutputPrice = catalogPrice(p.AudioOutput)
+			m.InputCacheReadPrice = catalogPrice(p.InputCacheRead)
+			m.InputCacheWritePrice = catalogPrice(p.InputCacheWrite)
+			m.InputCacheWrite1hPrice = catalogPrice(p.InputCacheWrite1h)
+			m.InputAudioCachePrice = catalogPrice(p.InputAudioCache)
+			m.WebSearchPrice = catalogPrice(p.WebSearch)
+			m.InternalReasoningPrice = catalogPrice(p.InternalReasoning)
+			m.PricingTiers = parseCatalogPriceTiers(p.Overrides)
 		} else if row.Cost != nil && row.Cost.Text != nil {
 			// models.dev quotes USD per million tokens; the form stores per token.
-			m.PromptPrice = catalogPricePerToken(row.Cost.Text.Input.Price)
-			m.CompletionPrice = catalogPricePerToken(row.Cost.Text.Output.Price)
+			c := row.Cost.Text
+			m.PromptPrice = catalogPricePerToken(c.Input.Price)
+			m.CompletionPrice = catalogPricePerToken(c.Output.Price)
+			m.InputCacheReadPrice = catalogPricePerToken(c.CacheRead.Price)
+			m.InputCacheWritePrice = catalogPricePerToken(c.CacheWrite.Price)
+			m.AudioPrice = catalogPricePerToken(c.InputAudio.Price)
+			m.AudioOutputPrice = catalogPricePerToken(c.OutputAudio.Price)
+			m.InternalReasoningPrice = catalogPricePerToken(c.Reasoning.Price)
 		}
 		inputs := row.InputModalities
 		modality := ""
@@ -436,13 +501,108 @@ func catalogPrice(raw json.RawMessage) string {
 		if json.Unmarshal(raw, &s) != nil {
 			return ""
 		}
-		return strings.TrimSpace(s)
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return ""
+		}
+		if f, err := strconv.ParseFloat(s, 64); err != nil || f < 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+			return ""
+		}
+		return s
 	}
 	var n float64
 	if json.Unmarshal(raw, &n) != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
 		return ""
 	}
 	return strconv.FormatFloat(n, 'g', -1, 64)
+}
+
+// parseCatalogPriceTiers reads OpenRouter pricing.overrides into modelPriceTier
+// entries. Entries with unknown condition or price keys are skipped: applying
+// a price the engine does not understand would invent a rate.
+func parseCatalogPriceTiers(rows []json.RawMessage) []modelPriceTier {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]modelPriceTier, 0, len(rows))
+	for _, raw := range rows {
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) != nil {
+			continue
+		}
+		known := true
+		for k := range obj {
+			switch k {
+			case "min_prompt_tokens", "utc_start", "utc_end", "utc_days",
+				"prompt", "completion", "request", "image", "image_token", "image_output", "image_request",
+				"audio", "audio_output", "input_cache_read", "input_cache_write", "input_cache_write_1h",
+				"input_audio_cache", "web_search", "internal_reasoning":
+			default:
+				known = false
+			}
+		}
+		if !known {
+			continue
+		}
+		var t modelPriceTier
+		if v, ok := obj["min_prompt_tokens"]; ok {
+			var n float64
+			if json.Unmarshal(v, &n) != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+				continue
+			}
+			t.MinPromptTokens = int(n)
+		}
+		if v, ok := obj["utc_start"]; ok {
+			var n float64
+			if json.Unmarshal(v, &n) != nil {
+				continue
+			}
+			i := int(n)
+			t.UTCStart = &i
+		}
+		if v, ok := obj["utc_end"]; ok {
+			var n float64
+			if json.Unmarshal(v, &n) != nil {
+				continue
+			}
+			i := int(n)
+			t.UTCEnd = &i
+		}
+		if v, ok := obj["utc_days"]; ok {
+			var days []string
+			if json.Unmarshal(v, &days) != nil || len(days) == 0 {
+				continue
+			}
+			t.UTCDays = days
+		}
+		set := func(key string, dst *string) {
+			if v, ok := obj[key]; ok {
+				if s := catalogPrice(v); s != "" {
+					*dst = s
+				}
+			}
+		}
+		set("prompt", &t.PromptPrice)
+		set("completion", &t.CompletionPrice)
+		set("request", &t.RequestPrice)
+		set("image", &t.ImagePrice)
+		set("image_token", &t.ImageTokenPrice)
+		set("image_output", &t.ImageOutputPrice)
+		set("image_request", &t.ImageRequestPrice)
+		set("audio", &t.AudioPrice)
+		set("audio_output", &t.AudioOutputPrice)
+		set("input_cache_read", &t.InputCacheReadPrice)
+		set("input_cache_write", &t.InputCacheWritePrice)
+		set("input_cache_write_1h", &t.InputCacheWrite1hPrice)
+		set("input_audio_cache", &t.InputAudioCachePrice)
+		set("web_search", &t.WebSearchPrice)
+		set("internal_reasoning", &t.InternalReasoningPrice)
+		t = normalizePriceTier(t)
+		if tierHasPricing(t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // catalogPricePerToken turns a per-million price into the per-token string the
@@ -478,11 +638,28 @@ func mergeCatalogModels(base, extra []catalogModel) []catalogModel {
 		if cur.ContextLimit == 0 {
 			cur.ContextLimit = e.ContextLimit
 		}
-		if cur.PromptPrice == "" {
-			cur.PromptPrice = e.PromptPrice
+		mergePrice := func(dst *string, src string) {
+			if *dst == "" {
+				*dst = src
+			}
 		}
-		if cur.CompletionPrice == "" {
-			cur.CompletionPrice = e.CompletionPrice
+		mergePrice(&cur.PromptPrice, e.PromptPrice)
+		mergePrice(&cur.CompletionPrice, e.CompletionPrice)
+		mergePrice(&cur.RequestPrice, e.RequestPrice)
+		mergePrice(&cur.InputCacheReadPrice, e.InputCacheReadPrice)
+		mergePrice(&cur.InputCacheWritePrice, e.InputCacheWritePrice)
+		mergePrice(&cur.InputCacheWrite1hPrice, e.InputCacheWrite1hPrice)
+		mergePrice(&cur.InputAudioCachePrice, e.InputAudioCachePrice)
+		mergePrice(&cur.ImagePrice, e.ImagePrice)
+		mergePrice(&cur.ImageTokenPrice, e.ImageTokenPrice)
+		mergePrice(&cur.ImageOutputPrice, e.ImageOutputPrice)
+		mergePrice(&cur.ImageRequestPrice, e.ImageRequestPrice)
+		mergePrice(&cur.AudioPrice, e.AudioPrice)
+		mergePrice(&cur.AudioOutputPrice, e.AudioOutputPrice)
+		mergePrice(&cur.WebSearchPrice, e.WebSearchPrice)
+		mergePrice(&cur.InternalReasoningPrice, e.InternalReasoningPrice)
+		if len(cur.PricingTiers) == 0 && len(e.PricingTiers) > 0 {
+			cur.PricingTiers = append([]modelPriceTier(nil), e.PricingTiers...)
 		}
 		if e.SeesImages {
 			cur.SeesImages = true
@@ -558,12 +735,18 @@ func getLiteLLMJSON(ctx context.Context, root, path, apiKey string) ([]byte, err
 func parseLiteLLMModelGroupInfo(b []byte) ([]catalogModel, error) {
 	var doc struct {
 		Data []struct {
-			ModelGroup     string   `json:"model_group"`
-			Description    string   `json:"description"`
-			MaxInputTokens float64  `json:"max_input_tokens"`
-			InputCost      *float64 `json:"input_cost_per_token"`
-			OutputCost     *float64 `json:"output_cost_per_token"`
-			SupportsVision bool     `json:"supports_vision"`
+			ModelGroup      string   `json:"model_group"`
+			Description     string   `json:"description"`
+			MaxInputTokens  float64  `json:"max_input_tokens"`
+			InputCost       *float64 `json:"input_cost_per_token"`
+			OutputCost      *float64 `json:"output_cost_per_token"`
+			CacheReadCost   *float64 `json:"cache_read_input_token_cost"`
+			CacheWriteCost  *float64 `json:"cache_creation_input_token_cost"`
+			InputAudioCost  *float64 `json:"input_cost_per_audio_token"`
+			OutputAudioCost *float64 `json:"output_cost_per_audio_token"`
+			InputImageCost  *float64 `json:"input_cost_per_image"`
+			OutputImageCost *float64 `json:"output_cost_per_image"`
+			SupportsVision  bool     `json:"supports_vision"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
@@ -590,6 +773,24 @@ func parseLiteLLMModelGroupInfo(b []byte) ([]catalogModel, error) {
 		if row.OutputCost != nil && *row.OutputCost > 0 {
 			m.CompletionPrice = strconv.FormatFloat(*row.OutputCost, 'g', -1, 64)
 		}
+		if row.CacheReadCost != nil && *row.CacheReadCost > 0 {
+			m.InputCacheReadPrice = strconv.FormatFloat(*row.CacheReadCost, 'g', -1, 64)
+		}
+		if row.CacheWriteCost != nil && *row.CacheWriteCost > 0 {
+			m.InputCacheWritePrice = strconv.FormatFloat(*row.CacheWriteCost, 'g', -1, 64)
+		}
+		if row.InputAudioCost != nil && *row.InputAudioCost > 0 {
+			m.AudioPrice = strconv.FormatFloat(*row.InputAudioCost, 'g', -1, 64)
+		}
+		if row.OutputAudioCost != nil && *row.OutputAudioCost > 0 {
+			m.AudioOutputPrice = strconv.FormatFloat(*row.OutputAudioCost, 'g', -1, 64)
+		}
+		if row.InputImageCost != nil && *row.InputImageCost > 0 {
+			m.ImagePrice = strconv.FormatFloat(*row.InputImageCost, 'g', -1, 64)
+		}
+		if row.OutputImageCost != nil && *row.OutputImageCost > 0 {
+			m.ImageOutputPrice = strconv.FormatFloat(*row.OutputImageCost, 'g', -1, 64)
+		}
 		out = append(out, m)
 	}
 	return out, nil
@@ -602,14 +803,8 @@ func parseLiteLLMModelGroupInfo(b []byte) ([]catalogModel, error) {
 func parseLiteLLMModelInfo(b []byte) ([]catalogModel, error) {
 	var doc struct {
 		Data []struct {
-			ModelName string `json:"model_name"`
-			ModelInfo struct {
-				MaxInputTokens float64  `json:"max_input_tokens"`
-				InputCost      *float64 `json:"input_cost_per_token"`
-				OutputCost     *float64 `json:"output_cost_per_token"`
-				SupportsVision bool     `json:"supports_vision"`
-				SupportsAudio  bool     `json:"supports_audio_input"`
-			} `json:"model_info"`
+			ModelName string                     `json:"model_name"`
+			ModelInfo map[string]json.RawMessage `json:"model_info"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
@@ -621,19 +816,51 @@ func parseLiteLLMModelInfo(b []byte) ([]catalogModel, error) {
 		if id == "" {
 			continue
 		}
-		m := catalogModel{ID: id, SeesImages: row.ModelInfo.SupportsVision, HearsAudio: row.ModelInfo.SupportsAudio}
-		if row.ModelInfo.MaxInputTokens > 0 {
-			m.ContextLimit = int(row.ModelInfo.MaxInputTokens)
+		mi := row.ModelInfo
+		m := catalogModel{ID: id}
+		if raw, ok := mi["max_input_tokens"]; ok {
+			var n float64
+			if json.Unmarshal(raw, &n) == nil && n > 0 {
+				m.ContextLimit = int(n)
+			}
 		}
-		if row.ModelInfo.InputCost != nil && *row.ModelInfo.InputCost >= 0 {
-			m.PromptPrice = strconv.FormatFloat(*row.ModelInfo.InputCost, 'g', -1, 64)
+		if raw, ok := mi["supports_vision"]; ok {
+			_ = json.Unmarshal(raw, &m.SeesImages)
 		}
-		if row.ModelInfo.OutputCost != nil && *row.ModelInfo.OutputCost >= 0 {
-			m.CompletionPrice = strconv.FormatFloat(*row.ModelInfo.OutputCost, 'g', -1, 64)
+		if raw, ok := mi["supports_audio_input"]; ok {
+			_ = json.Unmarshal(raw, &m.HearsAudio)
 		}
+		m.PromptPrice = litellmPrice(mi, "input_cost_per_token", "prompt_cost_per_token")
+		m.CompletionPrice = litellmPrice(mi, "output_cost_per_token", "completion_cost_per_token")
+		m.RequestPrice = litellmPrice(mi, "input_cost_per_request", "output_cost_per_request", "cost_per_request", "request_cost")
+		m.InputCacheReadPrice = litellmPrice(mi, "cache_read_input_token_cost", "input_cache_read_cost_per_token")
+		m.InputCacheWritePrice = litellmPrice(mi, "cache_creation_input_token_cost", "input_cache_write_cost_per_token", "cache_write_input_token_cost")
+		m.InputCacheWrite1hPrice = litellmPrice(mi, "cache_creation_input_token_cost_above_1hr", "cache_creation_input_token_cost_1h", "input_cache_write_1h_cost_per_token")
+		m.InputAudioCachePrice = litellmPrice(mi, "input_audio_cache_cost_per_token", "cache_read_input_audio_token_cost")
+		m.ImagePrice = litellmPrice(mi, "input_cost_per_image")
+		m.ImageTokenPrice = litellmPrice(mi, "input_cost_per_image_token", "image_token_cost")
+		m.ImageOutputPrice = litellmPrice(mi, "output_cost_per_image", "image_output_cost")
+		m.AudioPrice = litellmPrice(mi, "input_cost_per_audio_token", "audio_input_cost_per_token")
+		m.AudioOutputPrice = litellmPrice(mi, "output_cost_per_audio_token", "audio_output_cost_per_token")
+		m.WebSearchPrice = litellmPrice(mi, "web_search_cost_per_request", "search_cost_per_request", "web_search_cost")
+		m.InternalReasoningPrice = litellmPrice(mi, "internal_reasoning_cost_per_token", "output_cost_per_reasoning_token", "reasoning_cost_per_token")
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// litellmPrice returns the first configured, non-negative price among names.
+func litellmPrice(mi map[string]json.RawMessage, names ...string) string {
+	for _, name := range names {
+		raw, ok := mi[name]
+		if !ok {
+			continue
+		}
+		if s := catalogPrice(raw); s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func catalogModelByID(list []catalogModel, id string) *catalogModel {

@@ -38,3 +38,46 @@ test("modelPayload keeps generation and delegate flags", () => {
   assert.equal(legacy.flags_set, false);
   assert.equal(legacy.delegate, true);
 });
+
+test("modelPayload preserves the full pricing schema", () => {
+  const context = {};
+  vm.createContext(context);
+  vm.runInContext(codeOf("modelPayload"), context);
+  const row = context.modelPayload({
+    id: "m",
+    prompt_price: "0.000001",
+    completion_price: "0.000002",
+    request_price: "0.1",
+    input_cache_read_price: "0.0000001",
+    input_cache_write_price: "0.0000005",
+    input_cache_write_1h_price: "0.000001",
+    input_audio_cache_price: "0.0000002",
+    image_price: "0.000003",
+    image_token_price: "0.0000001",
+    image_output_price: "0.00003",
+    image_request_price: "0.02",
+    audio_price: "0.000004",
+    audio_output_price: "0.00005",
+    internal_reasoning_price: "0.000003",
+    web_search_price: "0.014",
+    pricing_tiers: [{ min_prompt_tokens: 200000, prompt_price: "0.000005" }],
+  });
+  assert.equal(row.request_price, "0.1");
+  assert.equal(row.input_cache_write_1h_price, "0.000001");
+  assert.equal(row.image_output_price, "0.00003");
+  assert.equal(row.web_search_price, "0.014");
+  assert.equal(row.pricing_tiers.length, 1);
+});
+
+test("model form exposes the full pricing controls", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
+  for (const id of [
+    "prov-model-request-price", "prov-model-cache-read-price", "prov-model-cache-write-price",
+    "prov-model-cache-write-1h-price", "prov-model-audio-cache-price", "prov-model-image-price",
+    "prov-model-image-token-price", "prov-model-image-output-price", "prov-model-audio-price",
+    "prov-model-audio-output-price", "prov-model-reasoning-price", "prov-model-web-search-price",
+    "prov-model-pricing-tiers", "prov-model-pricing-warning",
+  ]) {
+    assert.ok(html.includes('id="' + id + '"'), id + " missing from index.html");
+  }
+});

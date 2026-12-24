@@ -219,7 +219,7 @@ func (c *Client) readMessagesStream(model string, r io.Reader) (Response, error)
 	}
 	blocks := map[int]*block{}
 	var order []int
-	var inTokens, outTokens int64
+	var msgUsage messagesUsageDetails
 	visible := false
 	blockFor := func(index int, kind string) *block {
 		b, ok := blocks[index]
@@ -235,10 +235,7 @@ func (c *Client) readMessagesStream(model string, r io.Reader) (Response, error)
 			Type    string `json:"type"`
 			Index   int    `json:"index"`
 			Message *struct {
-				Usage struct {
-					InputTokens  int64 `json:"input_tokens"`
-					OutputTokens int64 `json:"output_tokens"`
-				} `json:"usage"`
+				Usage messagesUsageDetails `json:"usage"`
 			} `json:"message"`
 			ContentBlock *struct {
 				Type string `json:"type"`
@@ -251,9 +248,7 @@ func (c *Client) readMessagesStream(model string, r io.Reader) (Response, error)
 				Thinking    string `json:"thinking"`
 				PartialJSON string `json:"partial_json"`
 			} `json:"delta"`
-			Usage *struct {
-				OutputTokens int64 `json:"output_tokens"`
-			} `json:"usage"`
+			Usage *messagesUsageDetails `json:"usage"`
 			Error *struct {
 				Message string `json:"message"`
 				Type    string `json:"type"`
@@ -275,8 +270,7 @@ func (c *Client) readMessagesStream(model string, r io.Reader) (Response, error)
 			return fmt.Errorf("Messages API error: %s", truncate(msg, 800))
 		case "message_start":
 			if e.Message != nil {
-				inTokens = e.Message.Usage.InputTokens
-				outTokens = e.Message.Usage.OutputTokens
+				msgUsage = e.Message.Usage
 			}
 		case "content_block_start":
 			if e.ContentBlock != nil {
@@ -310,8 +304,8 @@ func (c *Client) readMessagesStream(model string, r io.Reader) (Response, error)
 				c.streamProgress(start, e.Delta.PartialJSON, "tool")
 			}
 		case "message_delta":
-			if e.Usage != nil && e.Usage.OutputTokens > 0 {
-				outTokens = e.Usage.OutputTokens
+			if e.Usage != nil {
+				mergeMessagesUsage(&msgUsage, *e.Usage)
 			}
 		}
 		return nil
@@ -341,7 +335,7 @@ func (c *Client) readMessagesStream(model string, r io.Reader) (Response, error)
 	if text.Len() == 0 && len(calls) == 0 {
 		return Response{}, fmt.Errorf("Messages stream ended without content")
 	}
-	return c.finishChatResponse(model, text.String(), calls, inTokens, outTokens, visible), nil
+	return c.finishChatResponseWithUsage(model, text.String(), calls, messagesUsageToUsage(msgUsage), visible), nil
 }
 
 func (c *Client) messagesJSON(model string, data []byte) (Response, error) {
@@ -353,10 +347,7 @@ func (c *Client) messagesJSON(model string, data []byte) (Response, error) {
 			Name  string          `json:"name"`
 			Input json.RawMessage `json:"input"`
 		} `json:"content"`
-		Usage struct {
-			InputTokens  int64 `json:"input_tokens"`
-			OutputTokens int64 `json:"output_tokens"`
-		} `json:"usage"`
+		Usage messagesUsageDetails `json:"usage"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return Response{}, fmt.Errorf("invalid Messages answer: %w", err)
@@ -375,5 +366,5 @@ func (c *Client) messagesJSON(model string, data []byte) (Response, error) {
 			calls = append(calls, chatCall{ID: block.ID, Name: block.Name, Arguments: args})
 		}
 	}
-	return c.finishChatResponse(model, text.String(), calls, doc.Usage.InputTokens, doc.Usage.OutputTokens, false), nil
+	return c.finishChatResponseWithUsage(model, text.String(), calls, messagesUsageToUsage(doc.Usage), false), nil
 }

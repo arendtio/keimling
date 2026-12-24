@@ -27,7 +27,12 @@ type Client struct {
 	InputTokens   int64
 	OutputTokens  int64
 	LastMainUsage MainUsage
-	StreamText    func(string)
+	// SessionUsage aggregates detailed usage for the session cost line.
+	SessionUsage       usageInfo
+	SessionCostUSD     float64
+	SessionCostCalls   int64
+	SessionCostSamples int64
+	StreamText         func(string)
 	// StreamThinking is the readable reasoning text as it arrives.
 	StreamThinking func(string)
 	// StreamProgress reports streamed rune counts by kind: thinking | text | tool.
@@ -52,7 +57,36 @@ type Client struct {
 	offeredToolNames []string
 }
 
-// spendUsage reports the usage of one completed response to the ledger hook.
+// accountUsage updates the session counters and reports one completed response
+// to the spend ledger hook.
+func (c *Client) accountUsage(call, model string, u usageInfo) {
+	if c == nil {
+		return
+	}
+	if u.Requests == 0 {
+		u.Requests = 1
+	}
+	c.InputTokens += u.InputTokens
+	c.OutputTokens += u.OutputTokens
+	c.SessionUsage.add(u)
+	if u.ProviderCostUSD != nil {
+		c.SessionCostUSD += *u.ProviderCostUSD
+		c.SessionCostCalls++
+	}
+	c.SessionCostSamples++
+	if c.Spend == nil {
+		return
+	}
+	rec := spendRecord{
+		Provider: detectProviderKind(c.BaseURL, ""),
+		Model:    model,
+		Call:     call,
+	}
+	rec.setUsage(u)
+	c.Spend(rec)
+}
+
+// spendUsage is the token-only compatibility entry point.
 func (c *Client) spendUsage(call, model string, inputTokens, outputTokens int64) {
 	if c == nil || c.Spend == nil || (inputTokens <= 0 && outputTokens <= 0) {
 		return
@@ -61,6 +95,7 @@ func (c *Client) spendUsage(call, model string, inputTokens, outputTokens int64)
 		Provider:     detectProviderKind(c.BaseURL, ""),
 		Model:        model,
 		Call:         call,
+		Requests:     1,
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
 	})
@@ -86,16 +121,7 @@ type Response struct {
 	Error        json.RawMessage   `json:"error"`
 	Incomplete   json.RawMessage   `json:"incomplete_details"`
 	Output       []json.RawMessage `json:"output"`
-	Usage        struct {
-		InputTokens  int64 `json:"input_tokens"`
-		OutputTokens int64 `json:"output_tokens"`
-		InputDetails struct {
-			CachedTokens int64 `json:"cached_tokens"`
-		} `json:"input_tokens_details"`
-		OutputDetails struct {
-			ReasoningTokens int64 `json:"reasoning_tokens"`
-		} `json:"output_tokens_details"`
-	} `json:"usage"`
+	Usage        responseUsage     `json:"usage"`
 }
 type Item struct {
 	Type      string `json:"type"`
@@ -311,9 +337,7 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 					return out, e
 				}
 				// Account every successful HTTP response once, including failed generations.
-				c.InputTokens += out.Usage.InputTokens
-				c.OutputTokens += out.Usage.OutputTokens
-				c.spendUsage("chat", model, out.Usage.InputTokens, out.Usage.OutputTokens)
+				c.accountUsage("chat", model, responseUsageToUsage(out.Usage))
 				if out.Usage.InputTokens > 0 || out.Usage.OutputTokens > 0 {
 					c.LastMainUsage = MainUsage{Available: true, InputTokens: out.Usage.InputTokens, OutputTokens: out.Usage.OutputTokens, CachedTokens: out.Usage.InputDetails.CachedTokens, ReasoningTokens: out.Usage.OutputDetails.ReasoningTokens, EstimatedBefore: estimatedBefore}
 				}
@@ -597,9 +621,7 @@ func (c *Client) Summarize(ctx context.Context, model, source string, targetToke
 				if summary == "" {
 					return "", fmt.Errorf("summarization returned no text")
 				}
-				c.InputTokens += parsed.Usage.InputTokens
-				c.OutputTokens += parsed.Usage.OutputTokens
-				c.spendUsage("compaction", model, parsed.Usage.InputTokens, parsed.Usage.OutputTokens)
+				c.accountUsage("compaction", model, responseUsageToUsage(parsed.Usage))
 				return summary, nil
 			}
 		}
@@ -689,8 +711,6 @@ func (c *Client) FilterOutput(ctx context.Context, model, task, command, focus, 
 	if text == "" {
 		return "", fmt.Errorf("empty filtered output")
 	}
-	c.InputTokens += parsed.Usage.InputTokens
-	c.OutputTokens += parsed.Usage.OutputTokens
-	c.spendUsage("filter", model, parsed.Usage.InputTokens, parsed.Usage.OutputTokens)
+	c.accountUsage("filter", model, responseUsageToUsage(parsed.Usage))
 	return text, nil
 }

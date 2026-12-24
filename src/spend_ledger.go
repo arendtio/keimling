@@ -41,18 +41,67 @@ var spendConfigFile = filepath.Join(keimlingConfigDir(), "config.json")
 
 // spendRecord is one completed model response.
 type spendRecord struct {
-	Time         string   `json:"time"` // RFC3339 UTC
-	Provider     string   `json:"provider"`
-	Model        string   `json:"model"`
-	Call         string   `json:"call,omitempty"` // chat | compaction | filter
-	InputTokens  int64    `json:"input_tokens"`
-	OutputTokens int64    `json:"output_tokens"`
-	USD          *float64 `json:"usd,omitempty"`
-	Priced       bool     `json:"priced"`
+	Time               string   `json:"time"` // RFC3339 UTC
+	Provider           string   `json:"provider"`
+	Model              string   `json:"model"`
+	Call               string   `json:"call,omitempty"` // chat | compaction | filter
+	Requests           int64    `json:"requests,omitempty"`
+	InputTokens        int64    `json:"input_tokens"`
+	OutputTokens       int64    `json:"output_tokens"`
+	CachedReadTokens   int64    `json:"cached_read_tokens,omitempty"`
+	CacheWriteTokens   int64    `json:"cache_write_tokens,omitempty"`
+	CacheWrite1hTokens int64    `json:"cache_write_1h_tokens,omitempty"`
+	AudioCacheTokens   int64    `json:"audio_cache_tokens,omitempty"`
+	ImageInputTokens   int64    `json:"image_input_tokens,omitempty"`
+	AudioInputTokens   int64    `json:"audio_input_tokens,omitempty"`
+	ImageOutputTokens  int64    `json:"image_output_tokens,omitempty"`
+	AudioOutputTokens  int64    `json:"audio_output_tokens,omitempty"`
+	ReasoningTokens    int64    `json:"reasoning_tokens,omitempty"`
+	WebSearchRequests  int64    `json:"web_search_requests,omitempty"`
+	ProviderCostUSD    *float64 `json:"provider_cost_usd,omitempty"`
+	USD                *float64 `json:"usd,omitempty"`
+	Priced             bool     `json:"priced"`
+	CostSource         string   `json:"cost_source,omitempty"` // provider | estimated
 	// AgentID and ThreadID name who caused the call. Empty for the human's own
 	// chat and for helper calls, so old records stay valid.
 	AgentID  string `json:"agent_id,omitempty"`
 	ThreadID string `json:"thread_id,omitempty"`
+}
+
+func (rec spendRecord) usage() usageInfo {
+	return usageInfo{
+		Requests:           rec.Requests,
+		InputTokens:        rec.InputTokens,
+		OutputTokens:       rec.OutputTokens,
+		CachedReadTokens:   rec.CachedReadTokens,
+		CacheWriteTokens:   rec.CacheWriteTokens,
+		CacheWrite1hTokens: rec.CacheWrite1hTokens,
+		AudioCacheTokens:   rec.AudioCacheTokens,
+		ImageInputTokens:   rec.ImageInputTokens,
+		AudioInputTokens:   rec.AudioInputTokens,
+		ImageOutputTokens:  rec.ImageOutputTokens,
+		AudioOutputTokens:  rec.AudioOutputTokens,
+		ReasoningTokens:    rec.ReasoningTokens,
+		WebSearchRequests:  rec.WebSearchRequests,
+		ProviderCostUSD:    rec.ProviderCostUSD,
+	}
+}
+
+func (rec *spendRecord) setUsage(u usageInfo) {
+	rec.Requests = u.Requests
+	rec.InputTokens = u.InputTokens
+	rec.OutputTokens = u.OutputTokens
+	rec.CachedReadTokens = u.CachedReadTokens
+	rec.CacheWriteTokens = u.CacheWriteTokens
+	rec.CacheWrite1hTokens = u.CacheWrite1hTokens
+	rec.AudioCacheTokens = u.AudioCacheTokens
+	rec.ImageInputTokens = u.ImageInputTokens
+	rec.AudioInputTokens = u.AudioInputTokens
+	rec.ImageOutputTokens = u.ImageOutputTokens
+	rec.AudioOutputTokens = u.AudioOutputTokens
+	rec.ReasoningTokens = u.ReasoningTokens
+	rec.WebSearchRequests = u.WebSearchRequests
+	rec.ProviderCostUSD = u.ProviderCostUSD
 }
 
 // spendBudgetRecord is one real provider budget fetch, not a cache hit.
@@ -144,20 +193,34 @@ func agentSpendToday(agentID string) float64 {
 // recordModelSpend prices and appends one model response. Without a known
 // model price the record is kept with priced:false and no invented amount.
 func recordModelSpend(dir string, rec spendRecord) {
-	if rec.InputTokens <= 0 && rec.OutputTokens <= 0 {
+	if rec.usage().empty() {
 		return
 	}
 	if strings.TrimSpace(rec.Time) == "" {
 		rec.Time = time.Now().UTC().Format(time.RFC3339)
 	}
+	if rec.Requests == 0 {
+		rec.Requests = 1
+	}
+	at, err := time.Parse(time.RFC3339, rec.Time)
+	if err != nil {
+		at = time.Now().UTC()
+	}
 	rec.Model = strings.TrimSpace(rec.Model)
-	if pm, kind := spendPriceFor(rec.Model); pm != nil {
-		if usd, ok := estimateSessionUSD(rec.InputTokens, rec.OutputTokens, pm); ok {
-			rec.USD = usd
+	pm, kind := spendPriceFor(rec.Model)
+	if kind != "" {
+		rec.Provider = kind
+	}
+	if rec.ProviderCostUSD != nil {
+		usd := *rec.ProviderCostUSD
+		rec.USD = &usd
+		rec.Priced = true
+		rec.CostSource = "provider"
+	} else if pm != nil {
+		if usd, ok := priceUsage(rec.usage(), pm, at); ok {
+			rec.USD = &usd
 			rec.Priced = true
-		}
-		if kind != "" {
-			rec.Provider = kind
+			rec.CostSource = "estimated"
 		}
 	}
 	if strings.TrimSpace(rec.Provider) == "" {
@@ -165,10 +228,6 @@ func recordModelSpend(dir string, rec spendRecord) {
 	}
 	if rec.Model == "" {
 		rec.Model = "unknown"
-	}
-	at, err := time.Parse(time.RFC3339, rec.Time)
-	if err != nil {
-		at = time.Now().UTC()
 	}
 	line, err := json.Marshal(rec)
 	if err != nil {
@@ -236,7 +295,7 @@ func spendPriceIn(path, model string) (*providerModel, string) {
 			if strings.TrimSpace(m.ID) != model {
 				continue
 			}
-			if strings.TrimSpace(m.PromptPrice) != "" || strings.TrimSpace(m.CompletionPrice) != "" {
+			if m.hasPricing() {
 				match := m
 				return &match, kind
 			}

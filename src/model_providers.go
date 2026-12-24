@@ -158,18 +158,34 @@ func publicModelProviders(list []modelProvider) []map[string]any {
 		models := make([]map[string]any, 0, len(p.Models))
 		for _, m := range p.Models {
 			row := map[string]any{
-				"id":               m.ID,
-				"name":             m.Name,
-				"context_limit":    m.ContextLimit,
-				"reasoning":        m.Reasoning,
-				"prompt_price":     m.PromptPrice,
-				"completion_price": m.CompletionPrice,
-				"instructions":     m.Instructions,
-				"transcribes":      m.Transcribes,
-				"speaks":           m.Speaks,
-				"realtime":         m.Realtime,
-				"delegate":         m.delegateAvailable(),
-				"flags_set":        m.FlagsSet,
+				"id":                         m.ID,
+				"name":                       m.Name,
+				"context_limit":              m.ContextLimit,
+				"reasoning":                  m.Reasoning,
+				"prompt_price":               m.PromptPrice,
+				"completion_price":           m.CompletionPrice,
+				"request_price":              m.RequestPrice,
+				"input_cache_read_price":     m.InputCacheReadPrice,
+				"input_cache_write_price":    m.InputCacheWritePrice,
+				"input_cache_write_1h_price": m.InputCacheWrite1hPrice,
+				"input_audio_cache_price":    m.InputAudioCachePrice,
+				"image_price":                m.ImagePrice,
+				"image_token_price":          m.ImageTokenPrice,
+				"image_output_price":         m.ImageOutputPrice,
+				"image_request_price":        m.ImageRequestPrice,
+				"audio_price":                m.AudioPrice,
+				"audio_output_price":         m.AudioOutputPrice,
+				"web_search_price":           m.WebSearchPrice,
+				"internal_reasoning_price":   m.InternalReasoningPrice,
+				"instructions":               m.Instructions,
+				"transcribes":                m.Transcribes,
+				"speaks":                     m.Speaks,
+				"realtime":                   m.Realtime,
+				"delegate":                   m.delegateAvailable(),
+				"flags_set":                  m.FlagsSet,
+			}
+			if len(m.PricingTiers) > 0 {
+				row["pricing_tiers"] = m.PricingTiers
 			}
 			if m.GeneratesImages {
 				row["generates_images"] = true
