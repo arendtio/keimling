@@ -19,7 +19,7 @@ func TestSessionSpendUsesForkedRunClientUsage(t *testing.T) {
 		ModelProviders: []modelProvider{{
 			ID: "p1", Name: "OpenAI", BaseURL: "https://api.openai.com/v1", Kind: "openai",
 			APIKey: "k", ActiveModelID: "gpt",
-			Models: []providerModel{{ID: "gpt", PromptPrice: "0.001", CompletionPrice: "0.002"}},
+			Models: []providerModel{{ID: "gpt", modelPriceFields: modelPriceFields{PromptPrice: "0.001", CompletionPrice: "0.002"}}},
 		}},
 	})
 	ws, err := ensureWorkspaceForRoot(t.TempDir())
@@ -72,8 +72,8 @@ func TestSessionSpendSumsThreadCallsAcrossModels(t *testing.T) {
 				ID: "p1", Name: "OpenAI", BaseURL: "https://api.openai.com/v1", Kind: "openai",
 				APIKey: "k", ActiveModelID: active,
 				Models: []providerModel{
-					{ID: "sonnet", PromptPrice: "0.000002", CompletionPrice: "0.000010"},
-					{ID: "cheap", PromptPrice: "0.000000018", CompletionPrice: "0.00000045"},
+					{ID: "sonnet", modelPriceFields: modelPriceFields{PromptPrice: "0.000002", CompletionPrice: "0.000010"}},
+					{ID: "cheap", modelPriceFields: modelPriceFields{PromptPrice: "0.000000018", CompletionPrice: "0.00000045"}},
 				},
 			}},
 		})
@@ -112,7 +112,7 @@ func TestForkedRunSpendUsesRunThread(t *testing.T) {
 		ModelProviders: []modelProvider{{
 			ID: "p1", Name: "OpenAI", BaseURL: "https://api.openai.com/v1", Kind: "openai",
 			APIKey: "k", ActiveModelID: "gpt",
-			Models: []providerModel{{ID: "gpt", PromptPrice: "0.001", CompletionPrice: "0.002"}},
+			Models: []providerModel{{ID: "gpt", modelPriceFields: modelPriceFields{PromptPrice: "0.001", CompletionPrice: "0.002"}}},
 		}},
 	})
 	ws, err := ensureWorkspaceForRoot(t.TempDir())

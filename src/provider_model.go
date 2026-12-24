@@ -5,38 +5,43 @@ import (
 	"strings"
 )
 
+// modelPriceFields is the shared per-model and per-tier price schema.
+// Empty strings mean "not configured"; "0" means free. Token prices are USD
+// per token, matching OpenRouter's /models pricing.
+type modelPriceFields struct {
+	PromptPrice            string `json:"prompt_price,omitempty"`               // USD per input token (OpenRouter-style string)
+	CompletionPrice        string `json:"completion_price,omitempty"`           // USD per output token
+	RequestPrice           string `json:"request_price,omitempty"`              // USD per API request
+	InputCacheReadPrice    string `json:"input_cache_read_price,omitempty"`     // USD per cached input token read
+	InputCacheWritePrice   string `json:"input_cache_write_price,omitempty"`    // USD per cache-write token (5m/default)
+	InputCacheWrite1hPrice string `json:"input_cache_write_1h_price,omitempty"` // USD per 1h cache-write token
+	InputAudioCachePrice   string `json:"input_audio_cache_price,omitempty"`    // USD per cached audio input token
+	ImagePrice             string `json:"image_price,omitempty"`                // USD per input image
+	ImageTokenPrice        string `json:"image_token_price,omitempty"`          // USD per image token
+	ImageOutputPrice       string `json:"image_output_price,omitempty"`         // USD per output image
+	ImageRequestPrice      string `json:"image_request_price,omitempty"`        // USD per image-route request
+	AudioPrice             string `json:"audio_price,omitempty"`                // USD per audio input token
+	AudioOutputPrice       string `json:"audio_output_price,omitempty"`         // USD per audio output token
+	WebSearchPrice         string `json:"web_search_price,omitempty"`           // USD per web search
+	InternalReasoningPrice string `json:"internal_reasoning_price,omitempty"`   // USD per internal reasoning token
+}
+
 // providerModel is a manually curated model favorite on a provider.
 type providerModel struct {
-	ID              string `json:"id"`
-	Name            string `json:"name,omitempty"`
-	ContextLimit    int    `json:"context_limit,omitempty"`
-	Reasoning       string `json:"reasoning,omitempty"`
-	PromptPrice     string `json:"prompt_price,omitempty"`     // USD per input token (OpenRouter-style string)
-	CompletionPrice string `json:"completion_price,omitempty"` // USD per output token
-	// Full pricing schema. Empty strings mean "not configured"; "0" means free.
-	// Token prices are USD per token, matches OpenRouter's /models pricing.
-	RequestPrice           string           `json:"request_price,omitempty"`              // USD per API request
-	InputCacheReadPrice    string           `json:"input_cache_read_price,omitempty"`     // USD per cached input token read
-	InputCacheWritePrice   string           `json:"input_cache_write_price,omitempty"`    // USD per cache-write token (5m/default)
-	InputCacheWrite1hPrice string           `json:"input_cache_write_1h_price,omitempty"` // USD per 1h cache-write token
-	InputAudioCachePrice   string           `json:"input_audio_cache_price,omitempty"`    // USD per cached audio input token
-	ImagePrice             string           `json:"image_price,omitempty"`                // USD per input image
-	ImageTokenPrice        string           `json:"image_token_price,omitempty"`          // USD per image token
-	ImageOutputPrice       string           `json:"image_output_price,omitempty"`         // USD per output image
-	ImageRequestPrice      string           `json:"image_request_price,omitempty"`        // USD per image-route request
-	AudioPrice             string           `json:"audio_price,omitempty"`                // USD per audio input token
-	AudioOutputPrice       string           `json:"audio_output_price,omitempty"`         // USD per audio output token
-	WebSearchPrice         string           `json:"web_search_price,omitempty"`           // USD per web search
-	InternalReasoningPrice string           `json:"internal_reasoning_price,omitempty"`   // USD per internal reasoning token
-	PricingTiers           []modelPriceTier `json:"pricing_tiers,omitempty"`
-	SeesImages             bool             `json:"sees_images,omitempty"`
-	HearsAudio             bool             `json:"hears_audio,omitempty"`
-	UseImages              *bool            `json:"use_images,omitempty"` // nil means on when SeesImages
-	UseAudio               *bool            `json:"use_audio,omitempty"`
-	Instructions           string           `json:"instructions,omitempty"`
-	Transcribes            bool             `json:"transcribes,omitempty"`
-	Speaks                 bool             `json:"speaks,omitempty"`
-	Realtime               bool             `json:"realtime,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name,omitempty"`
+	ContextLimit int    `json:"context_limit,omitempty"`
+	Reasoning    string `json:"reasoning,omitempty"`
+	modelPriceFields
+	PricingTiers []modelPriceTier `json:"pricing_tiers,omitempty"`
+	SeesImages   bool             `json:"sees_images,omitempty"`
+	HearsAudio   bool             `json:"hears_audio,omitempty"`
+	UseImages    *bool            `json:"use_images,omitempty"` // nil means on when SeesImages
+	UseAudio     *bool            `json:"use_audio,omitempty"`
+	Instructions string           `json:"instructions,omitempty"`
+	Transcribes  bool             `json:"transcribes,omitempty"`
+	Speaks       bool             `json:"speaks,omitempty"`
+	Realtime     bool             `json:"realtime,omitempty"`
 	// Generation capabilities and delegate allow-list opt-in.
 	GeneratesImages bool  `json:"generates_images,omitempty"`
 	GeneratesVideo  bool  `json:"generates_video,omitempty"`
@@ -57,25 +62,11 @@ type providerModel struct {
 // modelPriceTier is one conditional OpenRouter pricing override. Empty price
 // fields inherit the base model price.
 type modelPriceTier struct {
-	MinPromptTokens        int      `json:"min_prompt_tokens,omitempty"`
-	UTCStart               *int     `json:"utc_start,omitempty"`
-	UTCEnd                 *int     `json:"utc_end,omitempty"`
-	UTCDays                []string `json:"utc_days,omitempty"`
-	PromptPrice            string   `json:"prompt_price,omitempty"`
-	CompletionPrice        string   `json:"completion_price,omitempty"`
-	RequestPrice           string   `json:"request_price,omitempty"`
-	InputCacheReadPrice    string   `json:"input_cache_read_price,omitempty"`
-	InputCacheWritePrice   string   `json:"input_cache_write_price,omitempty"`
-	InputCacheWrite1hPrice string   `json:"input_cache_write_1h_price,omitempty"`
-	InputAudioCachePrice   string   `json:"input_audio_cache_price,omitempty"`
-	ImagePrice             string   `json:"image_price,omitempty"`
-	ImageTokenPrice        string   `json:"image_token_price,omitempty"`
-	ImageOutputPrice       string   `json:"image_output_price,omitempty"`
-	ImageRequestPrice      string   `json:"image_request_price,omitempty"`
-	AudioPrice             string   `json:"audio_price,omitempty"`
-	AudioOutputPrice       string   `json:"audio_output_price,omitempty"`
-	WebSearchPrice         string   `json:"web_search_price,omitempty"`
-	InternalReasoningPrice string   `json:"internal_reasoning_price,omitempty"`
+	MinPromptTokens int      `json:"min_prompt_tokens,omitempty"`
+	UTCStart        *int     `json:"utc_start,omitempty"`
+	UTCEnd          *int     `json:"utc_end,omitempty"`
+	UTCDays         []string `json:"utc_days,omitempty"`
+	modelPriceFields
 }
 
 // hasPricing reports whether any price field is configured. A model with no

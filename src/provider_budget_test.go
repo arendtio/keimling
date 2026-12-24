@@ -125,7 +125,7 @@ func TestBudgetFollowsTheChatModel(t *testing.T) {
 				APIKey: "chat", ManagementKey: "mgmt", ActiveModelID: "other",
 				Models: []providerModel{
 					{ID: "other", Name: "Other"},
-					{ID: "deepseek", Name: "DeepSeek", PromptPrice: "0.000002", CompletionPrice: "0.000008"},
+					{ID: "deepseek", Name: "DeepSeek", modelPriceFields: modelPriceFields{PromptPrice: "0.000002", CompletionPrice: "0.000008"}},
 				},
 			},
 		},
@@ -240,7 +240,7 @@ func TestHandleProviderBudgetUnsupported(t *testing.T) {
 		fc.ModelProviders = []modelProvider{{
 			ID: "p1", Name: "OpenAI", BaseURL: "https://api.openai.com/v1", APIKey: "k",
 			Kind: "openai", Model: "gpt", ActiveModelID: "gpt",
-			Models: []providerModel{{ID: "gpt", PromptPrice: "0.001", CompletionPrice: "0.002"}},
+			Models: []providerModel{{ID: "gpt", modelPriceFields: modelPriceFields{PromptPrice: "0.001", CompletionPrice: "0.002"}}},
 		}}
 		fc.ActiveModelProviderID = "p1"
 	}); err != nil {

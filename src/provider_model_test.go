@@ -70,7 +70,7 @@ func TestDetectProviderKind(t *testing.T) {
 }
 
 func TestEstimateSessionUSD(t *testing.T) {
-	m := &providerModel{PromptPrice: "0.001", CompletionPrice: "0.002"}
+	m := &providerModel{modelPriceFields: modelPriceFields{PromptPrice: "0.001", CompletionPrice: "0.002"}}
 	usd, ok := estimateSessionUSD(1000, 500, m)
 	if !ok || usd == nil {
 		t.Fatal("expected estimate")
@@ -106,7 +106,7 @@ func TestPublicModelProvidersIncludesModels(t *testing.T) {
 	out := publicModelProviders([]modelProvider{{
 		ID: "1", Name: "N", BaseURL: "https://openrouter.ai/api/v1", APIKey: "secret",
 		Kind: "auto", ActiveModelID: "m1",
-		Models: []providerModel{{ID: "m1", ContextLimit: 64000, PromptPrice: "0.1", GeneratesImages: true, Delegate: boolPtr(true), Endpoints: []string{"/api/v1/chat/completions"}}},
+		Models: []providerModel{{ID: "m1", ContextLimit: 64000, modelPriceFields: modelPriceFields{PromptPrice: "0.1"}, GeneratesImages: true, Delegate: boolPtr(true), Endpoints: []string{"/api/v1/chat/completions"}}},
 	}})
 	if len(out) != 1 {
 		t.Fatal(out)

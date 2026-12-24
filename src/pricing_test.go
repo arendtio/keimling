@@ -13,7 +13,7 @@ func usdClose(got, want float64) bool {
 }
 
 func TestPriceUsageFixedRequestFee(t *testing.T) {
-	m := &providerModel{ID: "google/lyria-4", PromptPrice: "0", CompletionPrice: "0", RequestPrice: "0.1"}
+	m := &providerModel{ID: "google/lyria-4", modelPriceFields: modelPriceFields{PromptPrice: "0", CompletionPrice: "0", RequestPrice: "0.1"}}
 	usd, ok := priceUsage(usageInfo{Requests: 1}, m, time.Now().UTC())
 	if !ok || !usdClose(usd, 0.1) {
 		t.Fatalf("usd=%v ok=%v, want 0.1 true", usd, ok)
@@ -25,19 +25,21 @@ func TestPriceUsageFixedRequestFee(t *testing.T) {
 
 func TestPriceUsageAllCategories(t *testing.T) {
 	m := &providerModel{
-		PromptPrice:            "0.000001",
-		CompletionPrice:        "0.000002",
-		RequestPrice:           "0.001",
-		InputCacheReadPrice:    "0.0000001",
-		InputCacheWritePrice:   "0.0000005",
-		InputCacheWrite1hPrice: "0.000001",
-		InputAudioCachePrice:   "0.0000002",
-		ImageTokenPrice:        "0.0000003",
-		AudioPrice:             "0.0000004",
-		ImageOutputPrice:       "0.00001",
-		AudioOutputPrice:       "0.00002",
-		InternalReasoningPrice: "0.000003",
-		WebSearchPrice:         "0.01",
+		modelPriceFields: modelPriceFields{
+			PromptPrice:            "0.000001",
+			CompletionPrice:        "0.000002",
+			RequestPrice:           "0.001",
+			InputCacheReadPrice:    "0.0000001",
+			InputCacheWritePrice:   "0.0000005",
+			InputCacheWrite1hPrice: "0.000001",
+			InputAudioCachePrice:   "0.0000002",
+			ImageTokenPrice:        "0.0000003",
+			AudioPrice:             "0.0000004",
+			ImageOutputPrice:       "0.00001",
+			AudioOutputPrice:       "0.00002",
+			InternalReasoningPrice: "0.000003",
+			WebSearchPrice:         "0.01",
+		},
 	}
 	u := usageInfo{
 		Requests:           1,
@@ -68,7 +70,7 @@ func TestPriceUsageAllCategories(t *testing.T) {
 }
 
 func TestPriceUsageSpecializedPricesFallBackToBase(t *testing.T) {
-	m := &providerModel{PromptPrice: "0.000001", CompletionPrice: "0.000002"}
+	m := &providerModel{modelPriceFields: modelPriceFields{PromptPrice: "0.000001", CompletionPrice: "0.000002"}}
 	u := usageInfo{
 		Requests:          1,
 		InputTokens:       100,
@@ -90,7 +92,7 @@ func TestPriceUsageSpecializedPricesFallBackToBase(t *testing.T) {
 
 func TestPriceUsagePrefersProviderCost(t *testing.T) {
 	cost := 0.42
-	m := &providerModel{PromptPrice: "0.000001", CompletionPrice: "0.000002"}
+	m := &providerModel{modelPriceFields: modelPriceFields{PromptPrice: "0.000001", CompletionPrice: "0.000002"}}
 	usd, ok := priceUsage(usageInfo{Requests: 1, InputTokens: 1000, OutputTokens: 1000, ProviderCostUSD: &cost}, m, time.Now().UTC())
 	if !ok || usd != 0.42 {
 		t.Fatalf("usd=%v ok=%v want provider cost 0.42", usd, ok)
@@ -99,11 +101,13 @@ func TestPriceUsagePrefersProviderCost(t *testing.T) {
 
 func TestPriceUsageTierSelection(t *testing.T) {
 	m := &providerModel{
-		PromptPrice:     "0.000001",
-		CompletionPrice: "0.000002",
+		modelPriceFields: modelPriceFields{
+			PromptPrice:     "0.000001",
+			CompletionPrice: "0.000002",
+		},
 		PricingTiers: []modelPriceTier{
-			{MinPromptTokens: 1000, PromptPrice: "0.000004", CompletionPrice: "0.000008"},
-			{MinPromptTokens: 500, PromptPrice: "0.000003", CompletionPrice: "0.000006"},
+			{MinPromptTokens: 1000, modelPriceFields: modelPriceFields{PromptPrice: "0.000004", CompletionPrice: "0.000008"}},
+			{MinPromptTokens: 500, modelPriceFields: modelPriceFields{PromptPrice: "0.000003", CompletionPrice: "0.000006"}},
 		},
 	}
 	at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
@@ -130,11 +134,13 @@ func TestPriceUsageTimeWindowTier(t *testing.T) {
 	start, end := 1630, 30
 	weekday := []string{"monday", "tuesday", "wednesday", "thursday", "friday"}
 	m := &providerModel{
-		PromptPrice:     "0.000001",
-		CompletionPrice: "0.000002",
+		modelPriceFields: modelPriceFields{
+			PromptPrice:     "0.000001",
+			CompletionPrice: "0.000002",
+		},
 		PricingTiers: []modelPriceTier{{
 			UTCStart: &start, UTCEnd: &end, UTCDays: weekday,
-			PromptPrice: "0.0000005", CompletionPrice: "0.000001",
+			modelPriceFields: modelPriceFields{PromptPrice: "0.0000005", CompletionPrice: "0.000001"},
 		}},
 	}
 	inside := time.Date(2026, 6, 1, 17, 0, 0, 0, time.UTC) // Monday 17:00 UTC
