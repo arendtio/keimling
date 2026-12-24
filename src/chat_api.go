@@ -388,9 +388,17 @@ func (c *Client) streamProgress(start time.Time, s, kind string) {
 	}
 }
 
-// finishChatResponse assembles the Response the agent commits. Status stays
-// "completed", so a foreign finish reason never looks like a truncated answer.
+// finishChatResponse assembles the Response the agent commits for transports
+// that only know input/output token counts.
 func (c *Client) finishChatResponse(model, text string, calls []chatCall, inTokens, outTokens int64, streamed bool) Response {
+	return c.finishChatResponseWithUsage(model, text, calls, usageInfo{
+		Requests: 1, InputTokens: inTokens, OutputTokens: outTokens,
+	}, streamed)
+}
+
+// finishChatResponseWithUsage assembles the Response and accounts the detailed
+// usage of one completed response.
+func (c *Client) finishChatResponseWithUsage(model, text string, calls []chatCall, u usageInfo, streamed bool) Response {
 	out := Response{Status: "completed", StreamedText: streamed}
 	if strings.TrimSpace(text) != "" {
 		b, _ := json.Marshal(chatMessageItem(text))
@@ -404,12 +412,26 @@ func (c *Client) finishChatResponse(model, text string, calls []chatCall, inToke
 		b, _ := json.Marshal(chatCallItem(id, call.Name, call.Arguments, call.Signature))
 		out.Output = append(out.Output, b)
 	}
-	out.Usage.InputTokens = inTokens
-	out.Usage.OutputTokens = outTokens
-	c.addUsage(inTokens, outTokens)
-	c.spendUsage("chat", model, inTokens, outTokens)
-	if inTokens > 0 || outTokens > 0 {
-		c.LastMainUsage = MainUsage{Available: true, InputTokens: inTokens, OutputTokens: outTokens}
+	if u.Requests == 0 {
+		u.Requests = 1
+	}
+	out.Usage.InputTokens = u.InputTokens
+	out.Usage.OutputTokens = u.OutputTokens
+	out.Usage.InputDetails.CachedTokens = u.CachedReadTokens
+	out.Usage.InputDetails.CacheWriteTokens = u.CacheWriteTokens + u.CacheWrite1hTokens
+	out.Usage.InputDetails.AudioTokens = u.AudioInputTokens
+	out.Usage.InputDetails.ImageTokens = u.ImageInputTokens
+	out.Usage.OutputDetails.ReasoningTokens = u.ReasoningTokens
+	out.Usage.OutputDetails.AudioTokens = u.AudioOutputTokens
+	out.Usage.OutputDetails.ImageTokens = u.ImageOutputTokens
+	out.Usage.ServerToolUseDetails.WebSearchRequests = u.WebSearchRequests
+	if u.ProviderCostUSD != nil {
+		cost := *u.ProviderCostUSD
+		out.Usage.Cost = &cost
+	}
+	c.accountUsage("chat", model, u)
+	if u.InputTokens > 0 || u.OutputTokens > 0 {
+		c.LastMainUsage = MainUsage{Available: true, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedReadTokens, ReasoningTokens: u.ReasoningTokens}
 	}
 	return out
 }

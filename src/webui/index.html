@@ -210,6 +210,52 @@
             <label>Completion price (USD / million tokens)
               <input id="prov-model-completion-price" type="text" autocomplete="off" placeholder="8" inputmode="decimal">
             </label>
+            <label>Request price (USD / call)
+              <input id="prov-model-request-price" type="text" autocomplete="off" placeholder="0.1" inputmode="decimal">
+            </label>
+            <details id="prov-model-advanced-pricing">
+              <summary>Advanced pricing</summary>
+              <label>Cache read (USD / million tokens)
+                <input id="prov-model-cache-read-price" type="text" autocomplete="off" placeholder="0.3" inputmode="decimal">
+              </label>
+              <label>Cache write, 5m/default (USD / million tokens)
+                <input id="prov-model-cache-write-price" type="text" autocomplete="off" placeholder="3.75" inputmode="decimal">
+              </label>
+              <label>Cache write, 1h TTL (USD / million tokens)
+                <input id="prov-model-cache-write-1h-price" type="text" autocomplete="off" placeholder="6" inputmode="decimal">
+              </label>
+              <label>Audio cache (USD / million tokens)
+                <input id="prov-model-audio-cache-price" type="text" autocomplete="off" placeholder="0.075" inputmode="decimal">
+              </label>
+              <label>Image input (USD / million tokens)
+                <input id="prov-model-image-price" type="text" autocomplete="off" placeholder="1.5" inputmode="decimal">
+              </label>
+              <label>Image token (USD / million tokens)
+                <input id="prov-model-image-token-price" type="text" autocomplete="off" placeholder="1.5" inputmode="decimal">
+              </label>
+              <label>Image output (USD / million tokens)
+                <input id="prov-model-image-output-price" type="text" autocomplete="off" placeholder="30" inputmode="decimal">
+              </label>
+              <label>Image request (USD / call)
+                <input id="prov-model-image-request-price" type="text" autocomplete="off" placeholder="0" inputmode="decimal">
+              </label>
+              <label>Audio input (USD / million tokens)
+                <input id="prov-model-audio-price" type="text" autocomplete="off" placeholder="1.5" inputmode="decimal">
+              </label>
+              <label>Audio output (USD / million tokens)
+                <input id="prov-model-audio-output-price" type="text" autocomplete="off" placeholder="64" inputmode="decimal">
+              </label>
+              <label>Internal reasoning (USD / million tokens)
+                <input id="prov-model-reasoning-price" type="text" autocomplete="off" placeholder="7.5" inputmode="decimal">
+              </label>
+              <label>Web search (USD / search)
+                <input id="prov-model-web-search-price" type="text" autocomplete="off" placeholder="0.014" inputmode="decimal">
+              </label>
+              <label>Pricing overrides (JSON, prices USD per token)
+                <textarea id="prov-model-pricing-tiers" rows="2" placeholder="[]"></textarea>
+              </label>
+            </details>
+            <p id="prov-model-pricing-warning" class="hint" hidden><strong>Warning:</strong> No pricing is saved for this model. Spend estimates stay unpriced until you add prices.</p>
             <label class="check"><input id="prov-model-images" type="checkbox"> Looks at images</label>
             <label class="check"><input id="prov-model-audio" type="checkbox"> Hears audio</label>
             <label class="check"><input id="prov-model-transcribes" type="checkbox"> Transcribes speech</label>

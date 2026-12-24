@@ -19,9 +19,17 @@ remote catalogs.
 ## Models (per provider)
 
 - Manually curated favorites: `id` (API model string), `name`, `context_limit`,
-  `reasoning`, optional `prompt_price` / `completion_price` (USD per token),
-  optional `base_url` (model-only endpoint, which also selects the wire
-  format; see Wire formats).
+  `reasoning`, optional pricing, optional `base_url` (model-only endpoint, which
+  also selects the wire format; see Wire formats). Pricing stores USD per token
+  for `prompt_price` / `completion_price`, optional `request_price` (per call),
+  cache prices (`input_cache_read_price`, `input_cache_write_price`,
+  `input_cache_write_1h_price`, `input_audio_cache_price`), modality prices
+  (`image_price`, `image_token_price`, `image_output_price`, `audio_price`,
+  `audio_output_price`), `internal_reasoning_price`, `web_search_price`, and
+  conditional `pricing_tiers` (`min_prompt_tokens` and UTC time/day conditions).
+  The form shows token prices per million tokens and per-call/per-search prices
+  as USD per unit. Catalog prefill fills every pricing field the provider
+  reports, including OpenRouter `pricing` and `pricing.overrides`.
 - Prefill: Settings can request upstream `/models` (OpenRouter returns
   `context_length` + pricing; OpenAI-compatible often only ids) and fill the
   edit form — catalogs are not persisted wholesale. An OpenRouter request asks
@@ -82,9 +90,12 @@ subscription.
 
 ## Budget / spend
 
-- **Session spend:** accumulate billed tokens for the process/thread; estimate
-  USD from the model this chat is using. Settings is the fallback when the
-  chat has not chosen its own model.
+- **Session spend:** accumulate detailed billed usage for the process/thread;
+  estimate USD with the shared pricing engine from the model this chat is using
+  (provider-reported `usage.cost` wins when every session call reported it).
+  Settings is the fallback when the chat has not chosen its own model. The same
+  engine handles OpenAI, OpenRouter, LiteLLM and direct provider responses
+  (Responses, Chat Completions, Messages, Gemini).
 - **Provider remaining:** optional capability by `kind`:
   - OpenRouter: `GET {base}/key` with the chat key → `limit_remaining`
     (that key's cap). `GET {base}/credits` with the provider's management

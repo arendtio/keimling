@@ -81,25 +81,6 @@ func (c *providerBudgetCache) invalidate() {
 	c.fetchedAt = time.Time{}
 }
 
-func estimateSessionUSD(inputTokens, outputTokens int64, m *providerModel) (*float64, bool) {
-	if m == nil {
-		return nil, false
-	}
-	pin, okIn := parseUSDPerToken(m.PromptPrice)
-	pout, okOut := parseUSDPerToken(m.CompletionPrice)
-	if !okIn && !okOut {
-		return nil, false
-	}
-	var usd float64
-	if okIn {
-		usd += float64(inputTokens) * pin
-	}
-	if okOut {
-		usd += float64(outputTokens) * pout
-	}
-	return &usd, true
-}
-
 func fetchProviderBudget(ctx context.Context, kind, baseURL, apiKey, managementKey string) providerBudgetInfo {
 	info := providerBudgetInfo{Kind: kind}
 	switch kind {

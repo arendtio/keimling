@@ -503,7 +503,7 @@ func (c *Client) Delegate(ctx context.Context, model, effort string, a DelegateA
 	if err = json.Unmarshal(raw, &parsed); err != nil {
 		return "", err
 	}
-	c.addUsage(parsed.Usage.InputTokens, parsed.Usage.OutputTokens)
+	c.accountUsage("delegate", model, responseUsageToUsage(parsed.Usage))
 	if parsed.Status != "completed" {
 		return "", fmt.Errorf("delegate status %s", parsed.Status)
 	}

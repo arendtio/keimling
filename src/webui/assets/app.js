@@ -401,6 +401,21 @@
   var provModelReasoning = document.getElementById("prov-model-reasoning");
   var provModelPromptPrice = document.getElementById("prov-model-prompt-price");
   var provModelCompletionPrice = document.getElementById("prov-model-completion-price");
+  var provModelRequestPrice = document.getElementById("prov-model-request-price");
+  var provModelCacheReadPrice = document.getElementById("prov-model-cache-read-price");
+  var provModelCacheWritePrice = document.getElementById("prov-model-cache-write-price");
+  var provModelCacheWrite1hPrice = document.getElementById("prov-model-cache-write-1h-price");
+  var provModelAudioCachePrice = document.getElementById("prov-model-audio-cache-price");
+  var provModelImagePrice = document.getElementById("prov-model-image-price");
+  var provModelImageTokenPrice = document.getElementById("prov-model-image-token-price");
+  var provModelImageOutputPrice = document.getElementById("prov-model-image-output-price");
+  var provModelImageRequestPrice = document.getElementById("prov-model-image-request-price");
+  var provModelAudioPrice = document.getElementById("prov-model-audio-price");
+  var provModelAudioOutputPrice = document.getElementById("prov-model-audio-output-price");
+  var provModelReasoningPrice = document.getElementById("prov-model-reasoning-price");
+  var provModelWebSearchPrice = document.getElementById("prov-model-web-search-price");
+  var provModelPricingTiers = document.getElementById("prov-model-pricing-tiers");
+  var provModelPricingWarning = document.getElementById("prov-model-pricing-warning");
   var provModelInstructions = document.getElementById("prov-model-instructions");
   var provModelTranscribes = document.getElementById("prov-model-transcribes");
   var provModelSpeaks = document.getElementById("prov-model-speaks");
@@ -1878,6 +1893,21 @@
     if (provModelReasoning) provModelReasoning.value = "";
     if (provModelPromptPrice) provModelPromptPrice.value = "";
     if (provModelCompletionPrice) provModelCompletionPrice.value = "";
+    if (provModelRequestPrice) provModelRequestPrice.value = "";
+    if (provModelCacheReadPrice) provModelCacheReadPrice.value = "";
+    if (provModelCacheWritePrice) provModelCacheWritePrice.value = "";
+    if (provModelCacheWrite1hPrice) provModelCacheWrite1hPrice.value = "";
+    if (provModelAudioCachePrice) provModelAudioCachePrice.value = "";
+    if (provModelImagePrice) provModelImagePrice.value = "";
+    if (provModelImageTokenPrice) provModelImageTokenPrice.value = "";
+    if (provModelImageOutputPrice) provModelImageOutputPrice.value = "";
+    if (provModelImageRequestPrice) provModelImageRequestPrice.value = "";
+    if (provModelAudioPrice) provModelAudioPrice.value = "";
+    if (provModelAudioOutputPrice) provModelAudioOutputPrice.value = "";
+    if (provModelReasoningPrice) provModelReasoningPrice.value = "";
+    if (provModelWebSearchPrice) provModelWebSearchPrice.value = "";
+    if (provModelPricingTiers) provModelPricingTiers.value = "";
+    if (provModelPricingWarning) provModelPricingWarning.hidden = true;
     if (provModelInstructions) provModelInstructions.value = "";
     setModelCapabilities(null);
     if (provModelFlagsWarning) provModelFlagsWarning.hidden = true;
@@ -1894,6 +1924,21 @@
     if (provModelReasoning) provModelReasoning.value = m.reasoning || "";
     if (provModelPromptPrice) provModelPromptPrice.value = usdPerMillionFromToken(m.prompt_price);
     if (provModelCompletionPrice) provModelCompletionPrice.value = usdPerMillionFromToken(m.completion_price);
+    if (provModelRequestPrice) provModelRequestPrice.value = m.request_price || "";
+    if (provModelCacheReadPrice) provModelCacheReadPrice.value = usdPerMillionFromToken(m.input_cache_read_price);
+    if (provModelCacheWritePrice) provModelCacheWritePrice.value = usdPerMillionFromToken(m.input_cache_write_price);
+    if (provModelCacheWrite1hPrice) provModelCacheWrite1hPrice.value = usdPerMillionFromToken(m.input_cache_write_1h_price);
+    if (provModelAudioCachePrice) provModelAudioCachePrice.value = usdPerMillionFromToken(m.input_audio_cache_price);
+    if (provModelImagePrice) provModelImagePrice.value = usdPerMillionFromToken(m.image_price);
+    if (provModelImageTokenPrice) provModelImageTokenPrice.value = usdPerMillionFromToken(m.image_token_price);
+    if (provModelImageOutputPrice) provModelImageOutputPrice.value = usdPerMillionFromToken(m.image_output_price);
+    if (provModelImageRequestPrice) provModelImageRequestPrice.value = m.image_request_price || "";
+    if (provModelAudioPrice) provModelAudioPrice.value = usdPerMillionFromToken(m.audio_price);
+    if (provModelAudioOutputPrice) provModelAudioOutputPrice.value = usdPerMillionFromToken(m.audio_output_price);
+    if (provModelReasoningPrice) provModelReasoningPrice.value = usdPerMillionFromToken(m.internal_reasoning_price);
+    if (provModelWebSearchPrice) provModelWebSearchPrice.value = m.web_search_price || "";
+    if (provModelPricingTiers) provModelPricingTiers.value = Array.isArray(m.pricing_tiers) && m.pricing_tiers.length ? JSON.stringify(m.pricing_tiers) : "";
+    if (provModelPricingWarning) provModelPricingWarning.hidden = modelHasPricing(m);
     if (provModelInstructions) provModelInstructions.value = m.instructions || "";
     setModelCapabilities(m);
     if (provModelFlagsWarning) provModelFlagsWarning.hidden = m.flags_set !== false;
@@ -2013,6 +2058,7 @@
         if (m.generates_video) meta.push("video gen");
         if (m.generates_audio) meta.push("audio gen");
         if (!m.flags_set) meta.push("flags missing");
+        if (!modelHasPricing(m)) meta.push("pricing missing");
         if ((!m.endpoints || !m.endpoints.length) && ((p.resolved_kind || p.kind || "") === "openrouter" || /openrouter\.ai/i.test(p.base_url || ""))) meta.push("endpoints missing");
         if (m.transcribes) meta.push("transcribes");
         if (m.realtime) meta.push("realtime");
@@ -2067,10 +2113,67 @@
     }
     var promptPrice = usdPerTokenFromMillion(provModelPromptPrice ? provModelPromptPrice.value : "");
     var completionPrice = usdPerTokenFromMillion(provModelCompletionPrice ? provModelCompletionPrice.value : "");
+    var tokenPriceFields = [
+      ["Cache read", provModelCacheReadPrice], ["Cache write", provModelCacheWritePrice],
+      ["Cache write 1h", provModelCacheWrite1hPrice], ["Audio cache", provModelAudioCachePrice],
+      ["Image input", provModelImagePrice], ["Image token", provModelImageTokenPrice],
+      ["Image output", provModelImageOutputPrice], ["Audio input", provModelAudioPrice],
+      ["Audio output", provModelAudioOutputPrice], ["Internal reasoning", provModelReasoningPrice],
+    ];
+    var tokenPrices = {
+      input_cache_read_price: usdPerTokenFromMillion(provModelCacheReadPrice ? provModelCacheReadPrice.value : ""),
+      input_cache_write_price: usdPerTokenFromMillion(provModelCacheWritePrice ? provModelCacheWritePrice.value : ""),
+      input_cache_write_1h_price: usdPerTokenFromMillion(provModelCacheWrite1hPrice ? provModelCacheWrite1hPrice.value : ""),
+      input_audio_cache_price: usdPerTokenFromMillion(provModelAudioCachePrice ? provModelAudioCachePrice.value : ""),
+      image_price: usdPerTokenFromMillion(provModelImagePrice ? provModelImagePrice.value : ""),
+      image_token_price: usdPerTokenFromMillion(provModelImageTokenPrice ? provModelImageTokenPrice.value : ""),
+      image_output_price: usdPerTokenFromMillion(provModelImageOutputPrice ? provModelImageOutputPrice.value : ""),
+      audio_price: usdPerTokenFromMillion(provModelAudioPrice ? provModelAudioPrice.value : ""),
+      audio_output_price: usdPerTokenFromMillion(provModelAudioOutputPrice ? provModelAudioOutputPrice.value : ""),
+      internal_reasoning_price: usdPerTokenFromMillion(provModelReasoningPrice ? provModelReasoningPrice.value : ""),
+    };
     if (promptPrice == null || completionPrice == null) {
       gateErr.hidden = false;
       gateErr.textContent = "Enter the price in USD per million tokens";
       return;
+    }
+    for (var tp = 0; tp < tokenPriceFields.length; tp++) {
+      if (tokenPrices[Object.keys(tokenPrices)[tp]] == null) {
+        gateErr.hidden = false;
+        gateErr.textContent = "Enter a non-negative number for " + tokenPriceFields[tp][0];
+        return;
+      }
+    }
+    var unitPriceFields = [
+      ["Request price", provModelRequestPrice, "request_price"],
+      ["Image request price", provModelImageRequestPrice, "image_request_price"],
+      ["Web search price", provModelWebSearchPrice, "web_search_price"],
+    ];
+    var unitPrices = {};
+    for (var up = 0; up < unitPriceFields.length; up++) {
+      var uv = unitPriceFromInput(unitPriceFields[up][1] ? unitPriceFields[up][1].value : "");
+      if (uv == null) {
+        gateErr.hidden = false;
+        gateErr.textContent = "Enter a non-negative number for " + unitPriceFields[up][0];
+        return;
+      }
+      unitPrices[unitPriceFields[up][2]] = uv;
+    }
+    var pricingTiers = [];
+    var tiersRaw = provModelPricingTiers ? provModelPricingTiers.value.trim() : "";
+    if (tiersRaw) {
+      try {
+        pricingTiers = JSON.parse(tiersRaw);
+      } catch (e) {
+        gateErr.hidden = false;
+        gateErr.textContent = "Pricing overrides must be valid JSON";
+        return;
+      }
+      if (!Array.isArray(pricingTiers)) {
+        gateErr.hidden = false;
+        gateErr.textContent = "Pricing overrides must be a JSON array";
+        return;
+      }
     }
     var row = {
       id: id,
@@ -2080,6 +2183,20 @@
       reasoning: provModelReasoning ? provModelReasoning.value : "",
       prompt_price: promptPrice,
       completion_price: completionPrice,
+      request_price: unitPrices.request_price,
+      input_cache_read_price: tokenPrices.input_cache_read_price,
+      input_cache_write_price: tokenPrices.input_cache_write_price,
+      input_cache_write_1h_price: tokenPrices.input_cache_write_1h_price,
+      input_audio_cache_price: tokenPrices.input_audio_cache_price,
+      image_price: tokenPrices.image_price,
+      image_token_price: tokenPrices.image_token_price,
+      image_output_price: tokenPrices.image_output_price,
+      image_request_price: unitPrices.image_request_price,
+      audio_price: tokenPrices.audio_price,
+      audio_output_price: tokenPrices.audio_output_price,
+      internal_reasoning_price: tokenPrices.internal_reasoning_price,
+      web_search_price: unitPrices.web_search_price,
+      pricing_tiers: pricingTiers,
       instructions: provModelInstructions ? provModelInstructions.value.trim() : "",
       transcribes: !!(provModelTranscribes && provModelTranscribes.checked),
       speaks: !!(provModelSpeaks && provModelSpeaks.checked),
@@ -2156,6 +2273,21 @@
     if (provModelBaseURL) provModelBaseURL.value = entry.base_url || "";
     if (provModelPromptPrice && entry.prompt_price) provModelPromptPrice.value = usdPerMillionFromToken(entry.prompt_price);
     if (provModelCompletionPrice && entry.completion_price) provModelCompletionPrice.value = usdPerMillionFromToken(entry.completion_price);
+    if (provModelRequestPrice) provModelRequestPrice.value = entry.request_price || "";
+    if (provModelCacheReadPrice) provModelCacheReadPrice.value = entry.input_cache_read_price ? usdPerMillionFromToken(entry.input_cache_read_price) : "";
+    if (provModelCacheWritePrice) provModelCacheWritePrice.value = entry.input_cache_write_price ? usdPerMillionFromToken(entry.input_cache_write_price) : "";
+    if (provModelCacheWrite1hPrice) provModelCacheWrite1hPrice.value = entry.input_cache_write_1h_price ? usdPerMillionFromToken(entry.input_cache_write_1h_price) : "";
+    if (provModelAudioCachePrice) provModelAudioCachePrice.value = entry.input_audio_cache_price ? usdPerMillionFromToken(entry.input_audio_cache_price) : "";
+    if (provModelImagePrice) provModelImagePrice.value = entry.image_price ? usdPerMillionFromToken(entry.image_price) : "";
+    if (provModelImageTokenPrice) provModelImageTokenPrice.value = entry.image_token_price ? usdPerMillionFromToken(entry.image_token_price) : "";
+    if (provModelImageOutputPrice) provModelImageOutputPrice.value = entry.image_output_price ? usdPerMillionFromToken(entry.image_output_price) : "";
+    if (provModelImageRequestPrice) provModelImageRequestPrice.value = entry.image_request_price || "";
+    if (provModelAudioPrice) provModelAudioPrice.value = entry.audio_price ? usdPerMillionFromToken(entry.audio_price) : "";
+    if (provModelAudioOutputPrice) provModelAudioOutputPrice.value = entry.audio_output_price ? usdPerMillionFromToken(entry.audio_output_price) : "";
+    if (provModelReasoningPrice) provModelReasoningPrice.value = entry.internal_reasoning_price ? usdPerMillionFromToken(entry.internal_reasoning_price) : "";
+    if (provModelWebSearchPrice) provModelWebSearchPrice.value = entry.web_search_price || "";
+    if (provModelPricingTiers) provModelPricingTiers.value = Array.isArray(entry.pricing_tiers) && entry.pricing_tiers.length ? JSON.stringify(entry.pricing_tiers) : "";
+    if (provModelPricingWarning) provModelPricingWarning.hidden = modelHasPricing(entry);
     if (Array.isArray(entry.endpoints)) provModelEndpoints = entry.endpoints.slice();
     updateModelEndpointsWarning();
     if (entry.capabilities_known) setModelCapabilities(entry);
@@ -2681,6 +2813,20 @@
       reasoning: m.reasoning || "",
       prompt_price: m.prompt_price || "",
       completion_price: m.completion_price || "",
+      request_price: m.request_price || "",
+      input_cache_read_price: m.input_cache_read_price || "",
+      input_cache_write_price: m.input_cache_write_price || "",
+      input_cache_write_1h_price: m.input_cache_write_1h_price || "",
+      input_audio_cache_price: m.input_audio_cache_price || "",
+      image_price: m.image_price || "",
+      image_token_price: m.image_token_price || "",
+      image_output_price: m.image_output_price || "",
+      image_request_price: m.image_request_price || "",
+      audio_price: m.audio_price || "",
+      audio_output_price: m.audio_output_price || "",
+      internal_reasoning_price: m.internal_reasoning_price || "",
+      web_search_price: m.web_search_price || "",
+      pricing_tiers: Array.isArray(m.pricing_tiers) ? m.pricing_tiers : [],
       instructions: m.instructions || "",
       transcribes: !!m.transcribes,
       speaks: !!m.speaks,
@@ -8122,6 +8268,27 @@
     paintTranscript();
   }
 
+  function unitPriceFromInput(s) {
+    s = String(s || "").trim();
+    if (!s) return "";
+    var n = Number(s);
+    if (!isFinite(n) || n < 0) return null;
+    return s;
+  }
+  function modelHasPricing(m) {
+    if (!m) return false;
+    var keys = [
+      "prompt_price", "completion_price", "request_price",
+      "input_cache_read_price", "input_cache_write_price", "input_cache_write_1h_price",
+      "input_audio_cache_price", "image_price", "image_token_price", "image_output_price",
+      "image_request_price", "audio_price", "audio_output_price", "internal_reasoning_price",
+      "web_search_price",
+    ];
+    for (var i = 0; i < keys.length; i++) {
+      if (String(m[keys[i]] || "").trim() !== "") return true;
+    }
+    return Array.isArray(m.pricing_tiers) && m.pricing_tiers.length > 0;
+  }
   function usdPerMillionFromToken(s) {
     s = String(s || "").trim();
     if (!s) return "";

@@ -135,7 +135,7 @@ func (c *Client) compactionAsk(ctx context.Context, model, instructions, input s
 			}
 			return "", fmt.Errorf("compaction response had no output text (after 3 attempts)")
 		}
-		c.addUsage(parsed.Usage.InputTokens, parsed.Usage.OutputTokens)
+		c.accountUsage("compaction", model, responseUsageToUsage(parsed.Usage))
 		return out, nil
 	}
 	return "", fmt.Errorf("compaction request failed")
