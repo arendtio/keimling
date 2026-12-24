@@ -153,7 +153,7 @@ func (a *Agent) runDelegateGeneration(ctx context.Context, modelID string, p *mo
 	case "video":
 		out, err = generateVideo(gctx, c, kind, base, modelID, prompt)
 	case "audio":
-		out, err = generateAudio(gctx, c, base, modelID, prompt, strings.TrimSpace(args.Voice))
+		out, err = generateAudio(gctx, c, kind, base, modelID, prompt, strings.TrimSpace(args.Voice))
 	default:
 		err = fmt.Errorf("unsupported generation modality %q", modality)
 	}
@@ -501,17 +501,26 @@ func generateImage(ctx context.Context, c *Client, kind, base, model, prompt str
 	return out, nil
 }
 
-func generateAudio(ctx context.Context, c *Client, base, model, prompt, voice string) (generationOut, error) {
+func generateAudio(ctx context.Context, c *Client, kind, base, model, prompt, voice string) (generationOut, error) {
 	body := map[string]any{
 		"model":           model,
 		"input":           prompt,
 		"response_format": "mp3",
 	}
-	if strings.TrimSpace(voice) != "" {
-		body["voice"] = strings.TrimSpace(voice)
+	if v := strings.TrimSpace(voice); v != "" {
+		body["voice"] = v
 	}
 	raw, header, err := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/audio/speech"), body, true)
 	if err != nil {
+		if kind == "openrouter" {
+			// OpenRouter's audio-output chat models (e.g. Lyria 4) are not on
+			// /audio/speech; they stream audio chunks from /chat/completions.
+			if out, chatErr := generateOpenRouterChatAudio(ctx, c, base, model, prompt, voice); chatErr == nil {
+				return out, nil
+			} else {
+				return generationOut{}, fmt.Errorf("%v; chat audio: %v", err, chatErr)
+			}
+		}
 		return generationOut{}, err
 	}
 	ct := ""
@@ -543,6 +552,103 @@ func generateAudio(ctx context.Context, c *Client, base, model, prompt, voice st
 		return generationOut{}, errors.New("audio response was empty")
 	}
 	return generationOut{Data: raw, Ext: sniffGeneratedExt(raw, "audio")}, nil
+}
+
+func generateOpenRouterChatAudio(ctx context.Context, c *Client, base, model, prompt, voice string) (generationOut, error) {
+	body := map[string]any{
+		"model":      model,
+		"messages":   []map[string]any{{"role": "user", "content": prompt}},
+		"modalities": []string{"audio", "text"},
+		"stream":     true,
+	}
+	if v := strings.TrimSpace(voice); v != "" {
+		body["audio"] = map[string]any{"voice": v}
+	}
+	raw, _, err := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/chat/completions"), body, true)
+	if err != nil {
+		return generationOut{}, err
+	}
+	var chunks []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "" || payload == "[DONE]" {
+			continue
+		}
+		var doc struct {
+			Choices []struct {
+				Delta struct {
+					Audio *struct {
+						Data string `json:"data"`
+					} `json:"audio"`
+				} `json:"delta"`
+				Message struct {
+					Audio *struct {
+						Data string `json:"data"`
+					} `json:"audio"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal([]byte(payload), &doc) != nil {
+			continue
+		}
+		for _, ch := range doc.Choices {
+			if ch.Delta.Audio != nil && ch.Delta.Audio.Data != "" {
+				chunks = append(chunks, ch.Delta.Audio.Data)
+			}
+			if ch.Message.Audio != nil && ch.Message.Audio.Data != "" {
+				chunks = append(chunks, ch.Message.Audio.Data)
+			}
+		}
+	}
+	if len(chunks) == 0 {
+		return generationOut{}, errors.New("audio response contained no audio data")
+	}
+	data, err := decodeAudioChunks(chunks)
+	if err != nil {
+		return generationOut{}, err
+	}
+	return generationOut{Data: data, Ext: sniffGeneratedExt(data, "audio")}, nil
+}
+
+func decodeAudioChunks(chunks []string) ([]byte, error) {
+	clean := make([]string, 0, len(chunks))
+	for _, ch := range chunks {
+		ch = strings.TrimSpace(ch)
+		if strings.HasPrefix(ch, "data:") {
+			if _, body, ok := splitDataURL(ch); ok {
+				ch = body
+			}
+		}
+		if ch != "" {
+			clean = append(clean, ch)
+		}
+	}
+	if len(clean) == 0 {
+		return nil, errors.New("no audio data")
+	}
+	if b, err := decodeBase64Flexible(strings.Join(clean, "")); err == nil {
+		return b, nil
+	}
+	var out []byte
+	for _, ch := range clean {
+		b, err := decodeBase64Flexible(ch)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b...)
+	}
+	return out, nil
+}
+
+func decodeBase64Flexible(s string) ([]byte, error) {
+	if b, err := base64.StdEncoding.DecodeString(s); err == nil {
+		return b, nil
+	}
+	return base64.RawStdEncoding.DecodeString(s)
 }
 
 func generateVideo(ctx context.Context, c *Client, kind, base, model, prompt string) (generationOut, error) {

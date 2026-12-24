@@ -195,8 +195,11 @@ to it.
 - Providers: OpenAI-compatible `/images/generations`, `/audio/speech`, and
   `/videos` (create, poll, content); OpenRouter image-capable chat models use
   `/chat/completions` with `modalities: ["image","text"]` (falling back to
-  `/images`). Exact OpenRouter/video response shapes should still be verified
-  against live provider docs before relying on them.
+  `/images`); OpenRouter audio chats fall back from `/audio/speech` to
+  streaming `/chat/completions` with `modalities: ["audio","text"]` and
+  `stream: true` (Lyria 4), accumulating `delta.audio.data` base64 chunks.
+  Exact OpenRouter/video response shapes should still be verified against live
+  provider docs before relying on them.
 - OpenRouter routing variants such as `:floor` and `:nitro` are suffixes on
   the model id, not separate catalog entries. Model lookup and catalog prefill
   match the base id against a saved variant, and the configured variant id is
