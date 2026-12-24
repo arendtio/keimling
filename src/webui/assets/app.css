@@ -3059,6 +3059,7 @@ body.media-overlay-open { overflow: hidden; }
   scrollbar-gutter: stable;
   padding: 0.6rem 0.9rem 0.9rem;
   display: grid;
+  align-content: start;
   gap: 0.9rem;
 }
 .overview-group h3 {
