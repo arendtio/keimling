@@ -131,6 +131,43 @@ func (p watchPlace) enqueue(watchID, message, body string) {
 	_ = enqueueThreadWake(p.ws, p.thread, text, watchID, 0)
 }
 
+// enqueueJob queues a background job's finish wake. Parallel jobs finishing in
+// the same burst share one pending wake instead of starting one run each.
+func (p watchPlace) enqueueJob(message, body string) {
+	text := strings.TrimSpace(body)
+	message = strings.TrimSpace(message)
+	if message != "" {
+		if text != "" {
+			text += "\n\n"
+		}
+		text += message
+	}
+	if text == "" {
+		return
+	}
+	if old := p.takeQueueItems(func(it AgentQueueItem) bool {
+		return it.From == "job" && it.Kind == "watch"
+	}); len(old) > 0 {
+		prev := ""
+		for _, it := range old {
+			if s := strings.TrimSpace(it.Text); s != "" {
+				if prev != "" {
+					prev += "\n"
+				}
+				prev += s
+			}
+		}
+		if prev != "" {
+			text = prev + "\n" + text
+		}
+	}
+	if p.instance != "" {
+		_ = enqueueAgentQueueItem(p.instance, AgentQueueItem{Text: text, From: "job", Kind: "watch"})
+		return
+	}
+	_ = enqueueThreadItem(p.ws, p.thread, AgentQueueItem{Text: text, From: "job", Kind: "watch"})
+}
+
 var agentAlarmsMu sync.Mutex
 
 func readAgentAlarms(instanceID string) ([]AgentAlarm, error) {

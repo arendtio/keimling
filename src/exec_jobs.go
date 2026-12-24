@@ -63,6 +63,7 @@ type execJobStore struct {
 
 type execJob struct {
 	ID       string
+	watchID  string
 	Command  string
 	Dir      string
 	Started  time.Time
@@ -153,9 +154,10 @@ func execExitResult(err error) (int, string) {
 func backgroundJobNotice(job *execJob, watchID string) string {
 	line := "The command is still running after " + execForegroundGrace.String() + " and continues in the background. Do not repeat it. "
 	if watchID != "" {
-		line += "Watch " + watchID + " is armed and wakes you when the job finishes. "
+		line += "Watch " + watchID + " is armed and wakes you when the job finishes; do not poll job_status, end the turn and wait for the wake. Use job_status only for an on-demand check or job_stop to cancel.\n"
+	} else {
+		line += "Call job_status with job_id=\"" + job.ID + "\" (wait_seconds 0-30) to inspect status/output, or job_stop to cancel.\n"
 	}
-	line += "Call job_status with job_id=\"" + job.ID + "\" (wait_seconds 0-30) to inspect status/output, or job_stop to cancel.\n"
 	return "background_job=" + job.ID + "\n" + line + formatJobStatus(job, true)
 }
 
@@ -183,8 +185,59 @@ func (s *execJobStore) armJobWatch(job *execJob) string {
 	if err := addAgentWatch(place.path, w); err != nil {
 		return ""
 	}
+	s.mu.Lock()
+	job.watchID = w.ID
+	s.mu.Unlock()
 	a.ensureLiveWatchesAt(place)
 	return w.ID
+}
+
+// runningNotice lists the jobs still running, for the context of the next
+// request. The finish watch is named so the model need not rediscover it.
+func (s *execJobStore) runningNotice() string {
+	if s == nil {
+		return ""
+	}
+	type entry struct {
+		id, watch, command string
+		secrets            []string
+		elapsed, timeout   time.Duration
+	}
+	s.mu.Lock()
+	var rows []entry
+	for _, id := range s.ids {
+		job := s.jobs[id]
+		if job == nil || !job.running {
+			continue
+		}
+		rows = append(rows, entry{
+			id: id, watch: job.watchID, command: job.Command, secrets: job.secrets,
+			elapsed: time.Since(job.Started), timeout: job.Timeout,
+		})
+	}
+	s.mu.Unlock()
+	if len(rows) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Background exec jobs still running (a finish watch wakes this chat when one ends):\n")
+	for _, r := range rows {
+		cmd := strings.Join(strings.Fields(redactAllSecrets(r.command, r.secrets)), " ")
+		cmd = clipText(cmd, 160)
+		fmt.Fprintf(&b, "- %s running elapsed=%s timeout=%s", r.id, r.elapsed.Round(time.Second), r.timeout)
+		if r.watch != "" {
+			fmt.Fprintf(&b, " watch=%s", r.watch)
+		}
+		fmt.Fprintf(&b, " command=%s\n", cmd)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (a *Agent) runningJobsNotice() string {
+	if a == nil {
+		return ""
+	}
+	return a.jobStore().runningNotice()
 }
 
 func (s *execJobStore) status(jobID string, wait time.Duration) string {
@@ -399,7 +452,7 @@ func (a *Agent) jobStopTool(args string) string {
 func jobToolDefs() []map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return []map[string]any{
-		toolDef("job_status", "Inspect a background exec job started by the exec tool. Returns state (running/exited/timed_out/error), exit code, timing, and output. Pass an empty job_id to list jobs. wait_seconds 0 returns immediately; 1-30 waits for a running job to finish.", map[string]any{
+		toolDef("job_status", "Inspect a background exec job started by the exec tool. A background job has a finish watch that wakes you when it ends, so use job_status only for an on-demand check instead of polling. Returns state (running/exited/timed_out/error), exit code, timing, and output. Pass an empty job_id to list jobs. wait_seconds 0 returns immediately; 1-30 waits briefly for a running job to finish.", map[string]any{
 			"job_id":       str("Job id from the exec result, or empty to list jobs"),
 			"wait_seconds": map[string]any{"type": "integer", "description": "0 for immediate, or 1-30 to wait for a running job to finish"},
 		}, "job_id", "wait_seconds"),

@@ -579,6 +579,9 @@ func (a *Agent) volatileInstructions() string {
 	if note := strings.TrimSpace(a.mcpStatusNotice()); note != "" {
 		parts = append(parts, note)
 	}
+	if jobs := strings.TrimSpace(a.runningJobsNotice()); jobs != "" {
+		parts = append(parts, jobs)
+	}
 	return strings.Join(parts, "\n\n")
 }
 
