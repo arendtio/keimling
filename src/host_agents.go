@@ -12,6 +12,58 @@ import (
 	"time"
 )
 
+type agentRecipeBody struct {
+	ID                string           `json:"id"`
+	Name              string           `json:"name"`
+	Instructions      string           `json:"instructions"`
+	Model             *string          `json:"model"`
+	Tools             *[]string        `json:"tools"`
+	Peers             *[]string        `json:"peers"`
+	Mode              string           `json:"mode"`
+	ReviewPrompt      *string          `json:"review_prompt"`
+	ReviewPromptReset *bool            `json:"review_prompt_reset"`
+	Storage           string           `json:"storage"`
+	Tests             []DefinitionTest `json:"tests"`
+}
+
+func applyAgentRecipeFields(rec *AgentRecipe, scope storeScope, body agentRecipeBody) error {
+	if body.Model != nil {
+		rec.Model = strings.TrimSpace(*body.Model)
+	}
+	if body.Tools != nil {
+		tools, err := cleanToolNames(*body.Tools)
+		if err != nil {
+			return err
+		}
+		rec.Tools = &tools
+	}
+	if body.Peers != nil {
+		peers, err := recipeRefs(scope, *body.Peers)
+		if err != nil {
+			return err
+		}
+		rec.Peers = peers
+	}
+	reset := body.ReviewPromptReset != nil && *body.ReviewPromptReset
+	if body.Mode != "" || body.ReviewPrompt != nil || reset {
+		mode, err := normalizeAgentMode(body.Mode)
+		if err != nil {
+			return err
+		}
+		rec.Mode = mode
+		if reset {
+			rec.ReviewPrompt = ""
+		} else if body.ReviewPrompt != nil {
+			stored, err := normalizeReviewPrompt(*body.ReviewPrompt)
+			if err != nil {
+				return err
+			}
+			rec.ReviewPrompt = stored
+		}
+	}
+	return nil
+}
+
 func (h *Host) handleAgentRecipes(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -23,18 +75,7 @@ func (h *Host) handleAgentRecipes(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"recipes": list, "tools": agentToolCatalog(), "groups": agentToolGroups(), "review_prompt_factory": defaultPolicy})
 	case http.MethodPost:
-		var body struct {
-			Name              string           `json:"name"`
-			Instructions      string           `json:"instructions"`
-			Model             *string          `json:"model"`
-			Tools             *[]string        `json:"tools"`
-			Peers             *[]string        `json:"peers"`
-			Mode              string           `json:"mode"`
-			ReviewPrompt      *string          `json:"review_prompt"`
-			ReviewPromptReset *bool            `json:"review_prompt_reset"`
-			Storage           string           `json:"storage"`
-			Tests             []DefinitionTest `json:"tests"`
-		}
+		var body agentRecipeBody
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil && err != io.EOF {
 			http.Error(w, "invalid json", http.StatusBadRequest)
 			return
@@ -66,43 +107,9 @@ func (h *Host) handleAgentRecipes(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if body.Model != nil {
-			rec.Model = strings.TrimSpace(*body.Model)
-		}
-		if body.Tools != nil {
-			tools, err := cleanToolNames(*body.Tools)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			rec.Tools = &tools
-		}
-		if body.Peers != nil {
-			peers, err := recipeRefs(scope, *body.Peers)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			rec.Peers = peers
-		}
-		reset := body.ReviewPromptReset != nil && *body.ReviewPromptReset
-		if body.Mode != "" || body.ReviewPrompt != nil || reset {
-			mode, err := normalizeAgentMode(body.Mode)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			rec.Mode = mode
-			if reset {
-				rec.ReviewPrompt = ""
-			} else if body.ReviewPrompt != nil {
-				stored, err := normalizeReviewPrompt(*body.ReviewPrompt)
-				if err != nil {
-					http.Error(w, err.Error(), http.StatusBadRequest)
-					return
-				}
-				rec.ReviewPrompt = stored
-			}
+		if err := applyAgentRecipeFields(&rec, scope, body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		for _, test := range body.Tests {
 			test.LastRuns = nil
@@ -415,18 +422,7 @@ func (h *Host) handleAgentRecipeUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	var body struct {
-		ID                string    `json:"id"`
-		Name              string    `json:"name"`
-		Instructions      string    `json:"instructions"`
-		Model             *string   `json:"model"`
-		Tools             *[]string `json:"tools"`
-		Peers             *[]string `json:"peers"`
-		Mode              string    `json:"mode"`
-		ReviewPrompt      *string   `json:"review_prompt"`
-		ReviewPromptReset *bool     `json:"review_prompt_reset"`
-		Storage           string    `json:"storage"`
-	}
+	var body agentRecipeBody
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
 		http.Error(w, "id required", http.StatusBadRequest)
 		return
@@ -447,43 +443,9 @@ func (h *Host) handleAgentRecipeUpdate(w http.ResponseWriter, r *http.Request) {
 	if body.Instructions != "" {
 		rec.Instructions = strings.TrimSpace(body.Instructions)
 	}
-	if body.Model != nil {
-		rec.Model = strings.TrimSpace(*body.Model)
-	}
-	if body.Tools != nil {
-		tools, err := cleanToolNames(*body.Tools)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		rec.Tools = &tools
-	}
-	if body.Peers != nil {
-		peers, err := recipeRefs(scope, *body.Peers)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		rec.Peers = peers
-	}
-	reset := body.ReviewPromptReset != nil && *body.ReviewPromptReset
-	if body.Mode != "" || body.ReviewPrompt != nil || reset {
-		mode, err := normalizeAgentMode(body.Mode)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		rec.Mode = mode
-		if reset {
-			rec.ReviewPrompt = ""
-		} else if body.ReviewPrompt != nil {
-			stored, err := normalizeReviewPrompt(*body.ReviewPrompt)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			rec.ReviewPrompt = stored
-		}
+	if err := applyAgentRecipeFields(&rec, scope, body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	if storage := strings.TrimSpace(body.Storage); storage != "" {
 		rec.Storage = storage

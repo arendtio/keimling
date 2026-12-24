@@ -346,6 +346,30 @@ func (s *appServer) Handler() http.Handler {
 	})
 }
 
+func requirePost(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return false
+	}
+	return true
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	if err := json.NewDecoder(io.LimitReader(r.Body, limit)).Decode(dst); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func (s *appServer) requireAgent(w http.ResponseWriter) bool {
+	if s.agent == nil {
+		http.Error(w, "no agent", http.StatusServiceUnavailable)
+		return false
+	}
+	return true
+}
+
 func (s *appServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -1474,8 +1498,7 @@ func (s *appServer) handleSkills(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if s.agent == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
+	if !s.requireAgent(w) {
 		return
 	}
 	s.agent.refreshSkills()
@@ -1500,12 +1523,7 @@ func (s *appServer) handleSkills(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handleSkillEnabled(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if s.agent == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
+	if !requirePost(w, r) || !s.requireAgent(w) {
 		return
 	}
 	var body struct {
@@ -1527,19 +1545,13 @@ func (s *appServer) handleSkillEnabled(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handleSkillPolicy(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if s.agent == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
+	if !requirePost(w, r) || !s.requireAgent(w) {
 		return
 	}
 	var body struct {
 		AutoEnableNew bool `json:"auto_enable_new"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	if err := s.agent.setSkillAutoEnable(body.AutoEnableNew); err != nil {
@@ -2051,20 +2063,14 @@ func (s *appServer) handleMCPLog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handleSkillsAdd(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if s.agent == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
+	if !requirePost(w, r) || !s.requireAgent(w) {
 		return
 	}
 	var body struct {
 		Path  string `json:"path"`
 		Scope string `json:"scope"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	scope := SkillScopeUser
@@ -2083,19 +2089,13 @@ func (s *appServer) handleSkillsAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handleSkillsSearch(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if s.agent == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
+	if !requirePost(w, r) || !s.requireAgent(w) {
 		return
 	}
 	var body struct {
 		Query string `json:"query"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	if !s.agent.Cfg.Web || !s.agent.Cfg.Search.enabled() {
@@ -2131,20 +2131,14 @@ func (s *appServer) resolveSkillCandidateURL(candidateID, fallbackURL string) st
 }
 
 func (s *appServer) handleSkillsPreview(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if s.agent == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
+	if !requirePost(w, r) || !s.requireAgent(w) {
 		return
 	}
 	var body struct {
 		URL         string `json:"url"`
 		CandidateID string `json:"candidate_id"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	sourceURL := s.resolveSkillCandidateURL(body.CandidateID, body.URL)
@@ -2183,19 +2177,13 @@ func (s *appServer) handleSkillsPreviewFile(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *appServer) handleSkillsReview(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if s.agent == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
+	if !requirePost(w, r) || !s.requireAgent(w) {
 		return
 	}
 	var body struct {
 		PreviewID string `json:"preview_id"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	prev := s.skillPreviews.Get(body.PreviewID)
@@ -2219,12 +2207,7 @@ func (s *appServer) handleSkillsReview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handleSkillsInstall(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if s.agent == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
+	if !requirePost(w, r) || !s.requireAgent(w) {
 		return
 	}
 	var body struct {
@@ -2233,8 +2216,7 @@ func (s *appServer) handleSkillsInstall(w http.ResponseWriter, r *http.Request) 
 		PreviewID   string `json:"preview_id"`
 		Scope       string `json:"scope"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	scope := SkillScopeUser
@@ -2269,19 +2251,13 @@ func (s *appServer) handleSkillsInstall(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *appServer) handleSkillsRemove(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if s.agent == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
+	if !requirePost(w, r) || !s.requireAgent(w) {
 		return
 	}
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	cwd := s.agent.skillCwd()
@@ -2295,19 +2271,13 @@ func (s *appServer) handleSkillsRemove(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handleSkillsCheckUpdate(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if s.agent == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
+	if !requirePost(w, r) || !s.requireAgent(w) {
 		return
 	}
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	cwd := s.agent.skillCwd()
@@ -2321,19 +2291,13 @@ func (s *appServer) handleSkillsCheckUpdate(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *appServer) handleSkillsUpdate(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if s.agent == nil {
-		http.Error(w, "no agent", http.StatusServiceUnavailable)
+	if !requirePost(w, r) || !s.requireAgent(w) {
 		return
 	}
 	var body struct {
 		Name string `json:"name"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	cwd := s.agent.skillCwd()
