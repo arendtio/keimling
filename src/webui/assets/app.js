@@ -186,10 +186,12 @@
   var overviewClose = document.getElementById("overview-close");
   var overviewRange = document.getElementById("overview-range");
   var overviewRangeValueEl = document.getElementById("overview-range-label");
+  var brandLogoBtn = document.getElementById("brand-logo-btn");
   var overviewMinutes = 48 * 60;
   var overviewRequestSeq = 0;
   var overviewLoadTimer = 0;
   var overviewDrawnSig = "";
+  var overviewOrder = { groups: [], items: [] };
   var definitionsCache = [];
   var teamsCache = [];
   var teamSelectIDs = {};
@@ -11549,6 +11551,9 @@
   if (overviewToggle) {
     overviewToggle.addEventListener("click", openOverview);
   }
+  if (brandLogoBtn) {
+    brandLogoBtn.addEventListener("click", openOverview);
+  }
   if (overviewClose) {
     overviewClose.addEventListener("click", closeOverview);
   }
@@ -12242,8 +12247,10 @@
   }
 
   // One group per workspace, items newest first. Threads and agents mix in the
-  // same list so the workspace heading is the only grouping.
-  function overviewGroups(data) {
+  // same list so the workspace heading is the only grouping. A stable order
+  // keeps rows from jumping while the overlay is open; only a range change
+  // clears it.
+  function overviewGroups(data, stable) {
     var groups = {};
     var order = [];
     function add(wsID, wsName, item) {
@@ -12256,6 +12263,7 @@
     }
     ((data && data.threads) || []).forEach(function (th) {
       add(th.workspace_id, th.workspace_name, {
+        key: "t:" + (th.workspace_id || "") + ":" + th.id,
         kind: "thread", id: th.id, title: th.title || th.id,
         workspace_id: th.workspace_id, updated_at: th.updated_at,
         running: th.running, needs_you: th.needs_you, approval_tool: th.approval_tool,
@@ -12263,19 +12271,47 @@
     });
     ((data && data.agents) || []).forEach(function (ag) {
       add(ag.workspace_id, ag.workspace_name, {
+        key: "a:" + (ag.workspace_id || "") + ":" + ag.id,
         kind: "agent", id: ag.id, title: ag.name || ag.id, recipe_name: ag.recipe_name || "",
         workspace_id: ag.workspace_id, updated_at: ag.updated_at,
         phase: ag.phase, waiting: ag.waiting, call: ag.call,
         needs_you: ag.needs_you, approval_tool: ag.approval_tool, attached: ag.attached,
       });
     });
-    return order.map(function (key) {
+    var useOrder = !!(stable && stable.groups && stable.items);
+    if (useOrder) {
+      order.sort(function (a, b) {
+        var ia = stable.groups.indexOf(a);
+        var ib = stable.groups.indexOf(b);
+        if (ia >= 0 && ib >= 0) return ia - ib;
+        if (ia >= 0) return -1;
+        if (ib >= 0) return 1;
+        return 0;
+      });
+    }
+    var result = order.map(function (key) {
       var g = groups[key];
       g.items.sort(function (a, b) {
+        if (useOrder) {
+          var ia = stable.items.indexOf(a.key);
+          var ib = stable.items.indexOf(b.key);
+          if (ia >= 0 && ib >= 0) return ia - ib;
+          if (ia >= 0) return -1;
+          if (ib >= 0) return 1;
+        }
         return (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0);
       });
       return g;
     });
+    if (useOrder) {
+      result.forEach(function (g) {
+        if (stable.groups.indexOf(g.workspace_id) < 0) stable.groups.push(g.workspace_id);
+        g.items.forEach(function (item) {
+          if (stable.items.indexOf(item.key) < 0) stable.items.push(item.key);
+        });
+      });
+    }
+    return result;
   }
 
   function renderOverview(data) {
@@ -12287,7 +12323,7 @@
     ]);
     if (sig === overviewDrawnSig && overviewBody.childElementCount) return;
     overviewDrawnSig = sig;
-    var groups = overviewGroups(data);
+    var groups = overviewGroups(data, overviewOrder);
     var frag = document.createDocumentFragment();
     if (!groups.length) {
       var empty = document.createElement("p");
@@ -12332,8 +12368,10 @@
       });
       frag.appendChild(section);
     });
+    var scrollTop = overviewBody.scrollTop;
     overviewBody.textContent = "";
     overviewBody.appendChild(frag);
+    overviewBody.scrollTop = scrollTop;
   }
 
   function overviewIsOpen() {
@@ -12347,7 +12385,12 @@
 
   function readOverviewRange() {
     if (!overviewRange) return;
-    overviewMinutes = overviewMinutesFromSlider(overviewRange.value);
+    var next = overviewMinutesFromSlider(overviewRange.value);
+    if (next !== overviewMinutes) {
+      overviewMinutes = next;
+      overviewOrder = { groups: [], items: [] };
+      overviewDrawnSig = "";
+    }
     if (overviewRangeValueEl) overviewRangeValueEl.textContent = overviewRangeLabel(overviewMinutes);
   }
 
@@ -12391,6 +12434,8 @@
     if (!overviewDialog) return;
     syncOverviewRange();
     if (!overviewDialog.open) {
+      overviewOrder = { groups: [], items: [] };
+      overviewDrawnSig = "";
       if (overviewDialog.showModal) overviewDialog.showModal();
       else overviewDialog.setAttribute("open", "");
     }

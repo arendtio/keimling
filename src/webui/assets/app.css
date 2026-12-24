@@ -128,6 +128,19 @@ body {
   aspect-ratio: 1;
   max-height: none;
 }
+.brand-logo-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+}
+.brand-logo-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  outline-offset: 2px;
+}
 .brand-sidebar .brand-name {
   font-size: 1.45rem;
   line-height: 1.1;
@@ -2985,6 +2998,7 @@ body.media-overlay-open { overflow: hidden; }
 .overview-dialog {
   width: min(880px, 92vw);
   max-width: 92vw;
+  height: 86vh;
   max-height: 86vh;
   padding: 0;
   border: 1px solid var(--line);
@@ -2999,7 +3013,8 @@ body.media-overlay-open { overflow: hidden; }
 .overview-panel {
   display: flex;
   flex-direction: column;
-  max-height: 86vh;
+  height: 100%;
+  max-height: 100%;
 }
 .overview-head {
   display: flex;
@@ -3032,9 +3047,16 @@ body.media-overlay-open { overflow: hidden; }
   margin: 0;
   accent-color: var(--accent);
 }
+.overview-range:focus,
+.overview-range:focus-visible {
+  outline: none;
+}
 .overview-head button { flex: 0 0 auto; }
 .overview-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   padding: 0.6rem 0.9rem 0.9rem;
   display: grid;
   gap: 0.9rem;

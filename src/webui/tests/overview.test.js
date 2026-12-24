@@ -46,6 +46,33 @@ test("overview status names what is running, waiting, or needs you", () => {
   assert.equal(sandbox.overviewStatus({ kind: "agent", phase: "running" }).cls, "running");
 });
 
+test("overview order stays frozen while open until reset", () => {
+  const stable = { groups: [], items: [] };
+  const first = sandbox.overviewGroups({
+    threads: [
+      { id: "t1", title: "A", workspace_id: "w1", workspace_name: "Alpha", updated_at: "2026-12-24T09:00:00Z" },
+      { id: "t2", title: "B", workspace_id: "w2", workspace_name: "Beta", updated_at: "2026-12-24T08:00:00Z" },
+    ],
+    agents: [
+      { id: "a1", name: "Ada", workspace_id: "w1", workspace_name: "Alpha", updated_at: "2026-12-24T10:00:00Z", phase: "idle" },
+    ],
+  }, stable);
+  assert.equal(JSON.stringify(first[0].items.map((i) => i.id)), JSON.stringify(["a1", "t1"]));
+  // t1 becomes active and would sort above a1; the open overlay keeps the first order.
+  const second = sandbox.overviewGroups({
+    threads: [
+      { id: "t1", title: "A", workspace_id: "w1", workspace_name: "Alpha", updated_at: "2026-12-24T11:00:00Z", running: true },
+      { id: "t2", title: "B", workspace_id: "w2", workspace_name: "Beta", updated_at: "2026-12-24T11:00:00Z" },
+    ],
+    agents: [
+      { id: "a1", name: "Ada", workspace_id: "w1", workspace_name: "Alpha", updated_at: "2026-12-24T10:00:00Z", phase: "idle" },
+    ],
+  }, stable);
+  assert.equal(second[0].workspace_name, "Alpha");
+  assert.equal(JSON.stringify(second[0].items.map((i) => i.id)), JSON.stringify(["a1", "t1"]));
+  assert.equal(second[1].workspace_name, "Beta");
+});
+
 test("overview slider spans 1 minute to a week and lands on 48h by default", () => {
   assert.equal(sandbox.overviewMinutesFromSlider(0), 1);
   assert.equal(sandbox.overviewMinutesFromSlider(1000), 7 * 24 * 60);
