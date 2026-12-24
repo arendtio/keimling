@@ -253,6 +253,66 @@ func TestDelegateAudioAndVideoGeneration(t *testing.T) {
 	}
 }
 
+func TestDelegateOpenRouterChatAudio(t *testing.T) {
+	audioBytes := []byte("ID3lyria-audio-bytes")
+	b64 := base64.StdEncoding.EncodeToString(audioBytes)
+	mid := len(b64) / 2
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/audio/speech":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Model google/lyria-4 does not exist","code":400}}`))
+		case "/api/v1/chat/completions":
+			var body struct {
+				Model      string   `json:"model"`
+				Stream     bool     `json:"stream"`
+				Modalities []string `json:"modalities"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Model != "google/lyria-4" || !body.Stream {
+				t.Errorf("chat audio request %+v", body)
+			}
+			hasAudio := false
+			for _, m := range body.Modalities {
+				if m == "audio" {
+					hasAudio = true
+				}
+			}
+			if !hasAudio {
+				t.Errorf("missing audio modality: %+v", body)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(": OPENROUTER PROCESSING\n\n"))
+			_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"audio":{"data":"` + b64[:mid] + `"}}}]}` + "\n\n"))
+			_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"audio":{"data":"` + b64[mid:] + `"}}}]}` + "\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	providers := []modelProvider{{
+		ID: "or", Name: "OpenRouter", BaseURL: srv.URL + "/api/v1", Kind: "openrouter", ActiveModelID: "chat-model",
+		Models: []providerModel{
+			{ID: "chat-model"},
+			{ID: "google/lyria-4", GeneratesAudio: true, Delegate: boolPtr(true)},
+		},
+	}}
+	a := delegateAgentForTest(t, srv, providers)
+	out, err := a.runDelegate(context.Background(), DelegateArgs{Model: "google/lyria-4", Modality: "audio", Task: "a song", Profile: "fast"})
+	if err != nil || !strings.Contains(out, "Generated audio saved to") {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	path := strings.TrimSpace(strings.Split(strings.TrimPrefix(out, "Generated audio saved to "), "\n")[0])
+	if !strings.HasSuffix(path, ".mp3") {
+		t.Fatalf("audio path %q", path)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != string(audioBytes) {
+		t.Fatalf("audio file %q: %v %q", path, err, data)
+	}
+}
+
 func TestDelegateAudioInputIsSent(t *testing.T) {
 	var mu sync.Mutex
 	var body string
