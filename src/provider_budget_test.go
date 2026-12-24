@@ -134,9 +134,14 @@ func TestBudgetFollowsTheChatModel(t *testing.T) {
 	if err := writeThreadMeta(wsID, ThreadMeta{ID: thID, ModelProviderID: "or", ModelID: "deepseek"}); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	prevSpend := spendConfigFile
+	spendConfigFile = cfgPath
+	defer func() { spendConfigFile = prevSpend }()
+	recordModelSpend(spendDir(), spendRecord{Time: time.Now().UTC().Format(time.RFC3339), Provider: "openrouter", Model: "deepseek", ThreadID: thID, InputTokens: 1000})
 	s := &appServer{agent: &Agent{
 		Cfg:    Config{ConfigPath: cfgPath, WorkspaceID: wsID, ThreadID: thID},
-		Client: &Client{InputTokens: 1000},
+		Client: &Client{},
 	}}
 	snap := s.budgetSnapshot(context.Background(), true)
 	spend := snap["session"].(sessionSpendInfo)
@@ -241,9 +246,14 @@ func TestHandleProviderBudgetUnsupported(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	prevSpend := spendConfigFile
+	spendConfigFile = cfgPath
+	defer func() { spendConfigFile = prevSpend }()
+	recordModelSpend(spendDir(), spendRecord{Time: time.Now().UTC().Format(time.RFC3339), Model: "gpt", ThreadID: "th-budget", InputTokens: 1000, OutputTokens: 100})
 	a := &Agent{
-		Cfg:    Config{ConfigPath: cfgPath, Model: "gpt", Key: "k", BaseURL: "https://api.openai.com/v1"},
-		Client: &Client{InputTokens: 1000, OutputTokens: 100},
+		Cfg:    Config{ConfigPath: cfgPath, ThreadID: "th-budget", Model: "gpt", Key: "k", BaseURL: "https://api.openai.com/v1"},
+		Client: &Client{},
 	}
 	srv := newAppServer(appServerOpts{AccessSecret: "s", Agent: a})
 	rec := httptest.NewRecorder()

@@ -25,8 +25,7 @@ func TestFileTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := executeTool(context.Background(), "read_file", `{"path":"test.txt","start_line":2,"end_line":2}`)
-	hash := hashBytes([]byte("beta\n"))
-	if !strings.Contains(got, hash) || !strings.HasSuffix(got, "beta\n") {
+	if !strings.HasPrefix(got, "test.txt:2-2\n") || !strings.HasSuffix(got, "beta\n") {
 		t.Fatal(got)
 	}
 	args := `{"path":"test.txt","old_string":"beta\n","new_string":"delta\n","replace_all":false}`
@@ -56,7 +55,7 @@ func TestReadFileShortensARangePastTheEnd(t *testing.T) {
 	}
 	got := executeTool(context.Background(), "read_file", `{"path":"test.txt","start_line":2,"end_line":50}`)
 	want := []byte("beta\ngamma\n")
-	if !strings.Contains(got, "test.txt:2-3") || !strings.Contains(got, hashBytes(want)) || !strings.HasSuffix(got, string(want)) {
+	if !strings.Contains(got, "test.txt:2-3") || !strings.HasSuffix(got, string(want)) {
 		t.Fatalf("shortened: %s", got)
 	}
 	got = executeTool(context.Background(), "read_file", `{"path":"test.txt","start_line":9,"end_line":50}`)
@@ -91,14 +90,14 @@ func TestReadFileLargeWholeFileIsAPreview(t *testing.T) {
 		t.Fatalf("whole file preview must say the tail is missing: %s", got)
 	}
 	got = executeTool(context.Background(), "read_file", `{"path":"big.txt","start_line":2001,"end_line":2001}`)
-	if !strings.Contains(got, "MARKER-TAIL") || !strings.Contains(got, "hash:") {
+	if !strings.Contains(got, "MARKER-TAIL") || strings.Contains(got, "hash:") {
 		t.Fatalf("range: %s", got)
 	}
 	if err := os.WriteFile("small.txt", []byte("exact\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got = executeTool(context.Background(), "read_file", `{"path":"small.txt","start_line":0,"end_line":0}`)
-	if !strings.Contains(got, "exact\n") || !strings.Contains(got, "hash:") {
+	if !strings.Contains(got, "exact\n") || strings.Contains(got, "hash:") {
 		t.Fatalf("small: %s", got)
 	}
 }

@@ -623,28 +623,8 @@ func (h *Host) handleAgentInstanceAccess(w http.ResponseWriter, r *http.Request)
 		if rec.ID != "" {
 			defTools = rec.Tools
 		}
-		defAllMCP, defIDs := mcpGrantIDs(defTools)
-		grantedAll, grantedIDs := defAllMCP, append([]string(nil), defIDs...)
-		if !follows {
-			grantedAll, grantedIDs = mcpGrantIDs(m.Tools)
-			if grantedAll && !defAllMCP {
-				grantedAll = false
-				grantedIDs = append([]string(nil), defIDs...)
-			}
-			if !defAllMCP {
-				allow := map[string]bool{}
-				for _, id := range defIDs {
-					allow[id] = true
-				}
-				kept := make([]string, 0, len(grantedIDs))
-				for _, id := range grantedIDs {
-					if allow[id] {
-						kept = append(kept, id)
-					}
-				}
-				grantedIDs = kept
-			}
-		}
+		defAllMCP, defServers, defToolsMCP := mcpGrantParts(defTools)
+		grantedAll, grantedServers, grantedToolsMCP := effectiveMCPGrants(defTools, m.Tools, follows)
 		others, err := listAgentInstances()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -669,10 +649,12 @@ func (h *Host) handleAgentInstanceAccess(w http.ResponseWriter, r *http.Request)
 			"spend_limit_usd":    m.SpendLimitUSD,
 			"spend_limit_tokens": m.SpendLimitTokens,
 			"mcp": map[string]any{
-				"allowed_all": defAllMCP,
-				"allowed":     defIDs,
-				"granted_all": grantedAll,
-				"granted":     grantedIDs,
+				"allowed_all":   defAllMCP,
+				"allowed":       defServers,
+				"allowed_tools": defToolsMCP,
+				"granted_all":   grantedAll,
+				"granted":       grantedServers,
+				"granted_tools": grantedToolsMCP,
 			},
 		})
 	case http.MethodPost:

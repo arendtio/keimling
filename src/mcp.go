@@ -293,18 +293,34 @@ func (m *MCPManager) connectOne(ctx context.Context, name string, cfg MCPServerC
 	sess.cfg = cfg
 	cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	cli, kind, instructions, err := dialMCP(cctx, cfg, m.serverLog(name))
+	var listed *mcp.ListToolsResult
+	connect := func() (cli *mcpclient.Client, kind, instructions string, err error) {
+		cli, kind, instructions, err = dialMCP(cctx, cfg, m.serverLog(name))
+		if err != nil {
+			return
+		}
+		if listed, err = cli.ListTools(cctx, mcp.ListToolsRequest{}); err != nil {
+			_ = cli.Close()
+			err = fmt.Errorf("list tools: %w", err)
+		}
+		return
+	}
+	cli, kind, instructions, err := connect()
+	// The server can reject a token before its stated expiry.
+	if mcpAuthRejected(err) && oauthCanRefresh(cfg.OAuth) {
+		renewed, rerr := prepareMCPConnectionMode(cctx, name, cfg, true)
+		if rerr != nil {
+			fail(rerr)
+			return
+		}
+		cfg, sess.cfg = renewed, renewed
+		cli, kind, instructions, err = connect()
+	}
 	if kind != "" {
 		sess.cfg.Type = kind
 	}
 	if err != nil {
 		fail(err)
-		return
-	}
-	listed, err := cli.ListTools(cctx, mcp.ListToolsRequest{})
-	if err != nil {
-		_ = cli.Close()
-		fail(fmt.Errorf("list tools: %w", err))
 		return
 	}
 	sess.client = cli
@@ -498,6 +514,29 @@ func (m *MCPManager) ToolDefs() []map[string]any {
 	out := make([]map[string]any, len(m.defs))
 	copy(out, m.defs)
 	return out
+}
+
+// DeclaredParams lists the argument names a loaded MCP tool declares, so a
+// secret is only injected into an argument the tool actually accepts.
+func (m *MCPManager) DeclaredParams(exposed string) map[string]bool {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, d := range m.defs {
+		if n, _ := d["name"].(string); n != exposed {
+			continue
+		}
+		params, _ := d["parameters"].(map[string]any)
+		props, _ := params["properties"].(map[string]any)
+		out := make(map[string]bool, len(props))
+		for k := range props {
+			out[k] = true
+		}
+		return out
+	}
+	return nil
 }
 
 func (m *MCPManager) noteAllow(name string, tools []string) {

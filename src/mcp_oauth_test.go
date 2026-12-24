@@ -93,6 +93,7 @@ func TestMCPDiscoverAndRegister(t *testing.T) {
 		switch r.URL.Path {
 		case "/.well-known/oauth-authorization-server":
 			_ = json.NewEncoder(w).Encode(mcpAuthServer{
+				Issuer:                asURL,
 				AuthorizationEndpoint: asURL + "/auth",
 				TokenEndpoint:         asURL + "/token",
 				RegistrationEndpoint:  asURL + "/register",
@@ -134,6 +135,113 @@ func TestMCPDiscoverAndRegister(t *testing.T) {
 	id, err := mcpRegisterClient(context.Background(), resource.Client(), got, "", mcpLoopbackRedirect(), "")
 	if err != nil || id != "keimling-client" {
 		t.Fatalf("%q %v", id, err)
+	}
+}
+
+func TestMCPMetadataHTTPErrorIncludesContext(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<!DOCTYPE html><html><body>Login</body></html>")
+	}))
+	defer srv.Close()
+	_, err := mcpGetJSON[mcpAuthServer](context.Background(), srv.Client(), srv.URL+"/.well-known/oauth-authorization-server")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	msg := err.Error()
+	for _, want := range []string{"text/html", "not JSON", "<!DOCTYPE html>"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("missing %q in %q", want, msg)
+		}
+	}
+}
+
+func TestMCPAuthMetadataURLOrder(t *testing.T) {
+	got := mcpAuthMetadataURLs("https://auth.example.com/tenant1/")
+	want := []string{
+		"https://auth.example.com/.well-known/oauth-authorization-server/tenant1",
+		"https://auth.example.com/.well-known/openid-configuration/tenant1",
+		"https://auth.example.com/tenant1/.well-known/openid-configuration",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("path issuer URLs:\n%s", strings.Join(got, "\n"))
+	}
+	got = mcpAuthMetadataURLs("https://auth.example.com")
+	want = []string{
+		"https://auth.example.com/.well-known/oauth-authorization-server",
+		"https://auth.example.com/.well-known/openid-configuration",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("root issuer URLs:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+func TestMCPAuthServerDiscoveryUsesPathInsertionAndSkipsHTML(t *testing.T) {
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/oauth-authorization-server/tenant1" {
+			_ = json.NewEncoder(w).Encode(mcpAuthServer{
+				Issuer:                srvURL + "/tenant1",
+				AuthorizationEndpoint: srvURL + "/auth",
+				TokenEndpoint:         srvURL + "/token",
+				CodeChallengeMethods:  []string{"S256"},
+			})
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<!DOCTYPE html><html><head><title>SPA</title></head></html>")
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+	as, err := mcpFetchAuthServer(context.Background(), srv.Client(), srv.URL+"/tenant1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if as.Issuer != srv.URL+"/tenant1" || as.TokenEndpoint != srv.URL+"/token" {
+		t.Fatalf("metadata %+v", as)
+	}
+}
+
+func TestMCPAuthServerRejectsIssuerMismatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(mcpAuthServer{
+			Issuer:                "https://honest.example",
+			AuthorizationEndpoint: "https://honest.example/auth",
+			TokenEndpoint:         "https://honest.example/token",
+			CodeChallengeMethods:  []string{"S256"},
+		})
+	}))
+	defer srv.Close()
+	_, err := mcpFetchAuthServer(context.Background(), srv.Client(), srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "issuer") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestMCPResourceMetadataFallsBackToRootWellKnown(t *testing.T) {
+	var resourceURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/oauth-protected-resource":
+			_ = json.NewEncoder(w).Encode(mcpResourceMeta{
+				Resource:             resourceURL + "/mcp",
+				AuthorizationServers: []string{"https://auth.example"},
+			})
+		case "/.well-known/oauth-protected-resource/mcp":
+			http.NotFound(w, r)
+		default:
+			w.Header().Set("WWW-Authenticate", `Bearer realm="mcp"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+	resourceURL = srv.URL
+	meta, err := mcpFetchResourceMeta(context.Background(), srv.Client(), srv.URL+"/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(meta.AuthorizationServers) != 1 || meta.AuthorizationServers[0] != "https://auth.example" {
+		t.Fatalf("meta %+v", meta)
 	}
 }
 
@@ -187,6 +295,7 @@ func TestSignInUsesChallengeScopeNotStoredScope(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(mcpAuthServer{
+			Issuer:                asURL,
 			AuthorizationEndpoint: asURL + "/auth",
 			TokenEndpoint:         asURL + "/token",
 			RegistrationEndpoint:  asURL + "/register",
@@ -423,6 +532,7 @@ func TestSignInRequestsOfflineAccessWhenAdvertised(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(mcpAuthServer{
+			Issuer:                asURL,
 			AuthorizationEndpoint: asURL + "/auth",
 			TokenEndpoint:         asURL + "/token",
 			CodeChallengeMethods:  []string{"S256"},
@@ -469,6 +579,7 @@ func TestSignInLeavesScopeAloneWithoutOfflineAccess(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(mcpAuthServer{
+			Issuer:                asURL,
 			AuthorizationEndpoint: asURL + "/auth",
 			TokenEndpoint:         asURL + "/token",
 			CodeChallengeMethods:  []string{"S256"},
@@ -511,5 +622,109 @@ func TestTokenSetWithoutLifetimeClearsTheOldExpiry(t *testing.T) {
 	}
 	if oauthAccessDue(oauth, time.Now()) {
 		t.Fatal("a token of unknown lifetime is not due")
+	}
+}
+
+func TestTokenSetStoresGrantedScope(t *testing.T) {
+	oauth := &MCPOAuth{Scope: "requested", AccessToken: "old", ExpiresAt: time.Now().Add(-time.Hour)}
+	applyTokenSet(oauth, mcpTokenSet{AccessToken: "new", Scope: "granted:read"}, time.Now())
+	if oauth.Scope != "granted:read" {
+		t.Fatalf("scope %q", oauth.Scope)
+	}
+	applyTokenSet(oauth, mcpTokenSet{AccessToken: "newer"}, time.Now())
+	if oauth.Scope != "granted:read" {
+		t.Fatalf("scope after omission %q", oauth.Scope)
+	}
+}
+
+func TestRefreshRetriesWithoutScopeWhenRejected(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+
+	var calls atomic.Int32
+	var scopes, resources []string
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		scopes = append(scopes, r.Form.Get("scope"))
+		resources = append(resources, r.Form.Get("resource"))
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(mcpTokenSet{
+				Error:     "invalid_scope",
+				ErrorDesc: "AADSTS70011: cannot request scope https://graph.microsoft.com/default not provided by refresh token",
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(mcpTokenSet{
+			AccessToken:  "fresh",
+			RefreshToken: "rotated",
+			ExpiresIn:    3600,
+			Scope:        "granted:read",
+		})
+	}))
+	defer tokenSrv.Close()
+
+	cfg := MCPServerConfig{
+		URL: "https://mcp.example/mcp",
+		OAuth: &MCPOAuth{
+			ClientID:     "entra-client",
+			TokenURL:     tokenSrv.URL,
+			RefreshToken: "old-refresh",
+			AccessToken:  "stale",
+			Resource:     "https://mcp.example/mcp",
+			Scope:        "https://graph.microsoft.com/default",
+			ExpiresAt:    time.Now().Add(-time.Hour),
+		},
+	}
+	if err := UpsertUserMCPServer("demo", cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := prepareMCPConnectionMode(context.Background(), "demo", cfg, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("token requests %d", calls.Load())
+	}
+	if scopes[0] != "https://graph.microsoft.com/default" || scopes[1] != "" {
+		t.Fatalf("scopes %v", scopes)
+	}
+	// MCP requires the resource on every token request (Entra: see
+	// TestRefreshResourceParameter).
+	if resources[0] != cfg.OAuth.Resource || resources[1] != cfg.OAuth.Resource {
+		t.Fatalf("resource parameter on refresh: %v", resources)
+	}
+	if got.Headers["Authorization"] != "Bearer fresh" {
+		t.Fatalf("dial header %v", got.Headers)
+	}
+	saved := LoadMCPServerConfigs("")["demo"]
+	if saved.OAuth == nil || saved.OAuth.AccessToken != "fresh" || saved.OAuth.RefreshToken != "rotated" || saved.OAuth.Scope != "granted:read" {
+		t.Fatalf("saved %#v", saved.OAuth)
+	}
+}
+
+func TestOAuthCallbackPageClosesAfterCountdown(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeOAuthCallbackPage(rec, "Signed in to <demo>", false)
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("content type %q", ct)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"<!DOCTYPE html>",
+		"Keimling sign-in",
+		"Closing this window in 5 seconds",
+		"window.close()",
+		"Signed in to &lt;demo&gt;",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in %s", want, body)
+		}
+	}
+	failed := httptest.NewRecorder()
+	writeOAuthCallbackPage(failed, "Sign-in failed: bad", true)
+	if !strings.Contains(failed.Body.String(), "Keimling sign-in failed") {
+		t.Fatalf("failure page %s", failed.Body.String())
 	}
 }

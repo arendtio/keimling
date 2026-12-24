@@ -48,6 +48,9 @@ func TestCameraShareFrameReachesTheChatModel(t *testing.T) {
 
 func TestCameraAndScreenShareAreIndependent(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	prevAuto, prevKeep := screenAutoFrame.Load(), screenKeepFrames.Load()
+	defer setScreenFrameOptions(prevAuto, prevKeep)
+	setScreenFrameOptions(true, true)
 	clearCameraShare()
 	endScreenShare(beginScreenShare())
 	gen := beginScreenShare()

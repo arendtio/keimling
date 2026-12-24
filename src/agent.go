@@ -227,6 +227,7 @@ func (a *Agent) noteAutopilot(action, reason, extra string) {
 func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (err error) {
 	defer func() { _ = a.updateHistoryIndex("") }()
 	defer a.finishRun(&err)
+	ctx = withTaskControl(ctx, a.Control)
 	// A run must never submit a dangling tool call, whatever woke it. This runs
 	// before the new user turn so the repair stays with the turn it belongs to.
 	if err := a.repairInterruptedCalls(); err != nil {
@@ -268,13 +269,14 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 	defer a.endRunChat()
 	// A pointer to earlier chats of this workspace, at turn start and once more
 	// after twelve model rounds. No content, no model call: the agent decides.
-	a.recallHints(message)
+	recallSeen := map[string]bool{}
+	a.recallHints(message, recallSeen)
 	pilotCycles := 0
 	lastPilotReport := ""
 	repeatedReports := 0
 	for step := 0; ; step++ {
 		if step == 12 {
-			a.recallHints(message)
+			a.recallHints(message, recallSeen)
 		}
 		if err := a.handleControls(ctx); err != nil {
 			return err
@@ -469,7 +471,7 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 		a.Client.StreamText = nil
 		a.Client.StreamThinking = nil
 		a.Client.StreamProgress = nil
-		if text := strings.TrimSpace(thought.String()); text != "" {
+		if text := strings.TrimSpace(thought.String()); text != "" && !responseHasReasoningText(resp.Output, text) {
 			_ = a.add(map[string]any{"type": "keimling_thinking", "text": text})
 		}
 		a.emitJSON("progress", map[string]any{"clear": true})

@@ -19,13 +19,60 @@ type taskControl struct {
 	done      chan error
 	finished  chan struct{}
 	// state=1: agent needs exclusive stdin; state=2: UI has released it.
-	state  atomic.Int32
-	resume chan struct{}
-	cancel context.CancelFunc
+	state     atomic.Int32
+	paused    atomic.Bool
+	resume    chan struct{}
+	pauseWake chan struct{}
+	cancel    context.CancelFunc
 }
 
 func newTaskControl(cancel context.CancelFunc) *taskControl {
-	return &taskControl{events: make(chan controlEvent, 64), approvals: make(chan approvalRequest, 1), done: make(chan error, 1), finished: make(chan struct{}), resume: make(chan struct{}, 1), cancel: cancel}
+	return &taskControl{events: make(chan controlEvent, 64), approvals: make(chan approvalRequest, 1), done: make(chan error, 1), finished: make(chan struct{}), resume: make(chan struct{}, 1), pauseWake: make(chan struct{}, 1), cancel: cancel}
+}
+
+func (c *taskControl) setPaused(v bool) {
+	if c == nil {
+		return
+	}
+	c.paused.Store(v)
+	select {
+	case c.pauseWake <- struct{}{}:
+	default:
+	}
+}
+
+func (c *taskControl) isPaused() bool { return c != nil && c.paused.Load() }
+
+// waitIfPaused blocks a run while paused and returns nil when it may continue.
+func (c *taskControl) waitIfPaused(ctx context.Context) error {
+	if c == nil {
+		return ctx.Err()
+	}
+	for c.paused.Load() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-c.pauseWake:
+		}
+	}
+	return ctx.Err()
+}
+
+type taskControlKey struct{}
+
+func withTaskControl(ctx context.Context, c *taskControl) context.Context {
+	if c == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, taskControlKey{}, c)
+}
+
+func taskControlFromContext(ctx context.Context) *taskControl {
+	if ctx == nil {
+		return nil
+	}
+	c, _ := ctx.Value(taskControlKey{}).(*taskControl)
+	return c
 }
 func (c *taskControl) takeTerminal() {
 	if !isTerminal(0) {
@@ -41,6 +88,9 @@ func (a *Agent) handleControls(ctx context.Context) error {
 		return ctx.Err()
 	}
 	for {
+		if err := a.Control.waitIfPaused(ctx); err != nil {
+			return err
+		}
 		select {
 		case ev := <-a.Control.events:
 			switch ev.kind {

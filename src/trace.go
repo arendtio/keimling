@@ -217,8 +217,8 @@ func traceToolDefs() []map[string]any {
 			"dir_reset":   map[string]any{"type": "boolean", "description": "Set true to restore the default directory"},
 			"match_reset": map[string]any{"type": "boolean", "description": "Set true to clear the filter and record every request"},
 		}, "state", "dir", "match", "dir_reset", "match_reset"),
-		toolDef("trace_log", "Read the recorded model requests of one chat, as written by the global tracing setting. chat is chat:workspace/thread, or empty for this chat. entry=0 lists the newest requests first; entry=n (1 is the newest) returns that request in full, including the exact body the provider received. limit caps the list, default 5. A long record is truncated in the reply; the reply names the file, which data_processing or read_file can scan in full. An agent instance writes agent-<instance>.jsonl into the same directory; the tracing tool lists the newest files there.", map[string]any{
-			"chat":  str("chat:workspace/thread, or empty for this chat"),
+		toolDef("trace_log", "Read the recorded model requests of one chat, as written by the global tracing setting. chat is chat:workspace/thread, agent:<instance-id>, or empty for this chat. entry=0 lists the newest requests first; entry=n (1 is the newest) returns that request in full, including the exact body the provider received. limit caps the list, default 5. A long record is truncated in the reply; the reply names the file, which data_processing or read_file can scan in full. An agent instance writes agent-<instance>.jsonl into the same directory; the tracing tool lists the newest files there.", map[string]any{
+			"chat":  str("chat:workspace/thread, agent:<instance-id>, or empty for this chat"),
 			"entry": map[string]any{"type": "integer", "description": "0 lists entries; n returns entry n, where 1 is the newest"},
 			"limit": map[string]any{"type": "integer", "description": "How many entries to list, default 5"},
 		}, "chat", "entry", "limit"),
@@ -327,10 +327,20 @@ func (a *Agent) tracePathForChat(chat string) (string, error) {
 		if p := tracePath(cfg, traceKey(a.Cfg.WorkspaceID, a.Cfg.ThreadID, a.Cfg.AgentInstanceID)); p != "" {
 			return p, nil
 		}
-		return "", fmt.Errorf("this chat has no trace file name; pass chat:workspace/thread")
+		return "", fmt.Errorf("this chat has no trace file name; pass chat:workspace/thread or agent:<instance-id>")
+	}
+	if strings.HasPrefix(strings.TrimSpace(chat), "agent:") {
+		id, ok := agentRefID(chat)
+		if !ok {
+			return "", fmt.Errorf("agent reference needs an instance id, like agent:<id>")
+		}
+		if _, err := readAgentInstanceMeta(id); err != nil {
+			return "", err
+		}
+		return tracePath(cfg, traceKey("", "", id)), nil
 	}
 	if !chatRef(chat) {
-		return "", fmt.Errorf("%q is not a chat reference; use chat:workspace/thread", chat)
+		return "", fmt.Errorf("%q is not a chat reference; use chat:workspace/thread or agent:<instance-id>", chat)
 	}
 	ws, thread, err := traceChatParts(chat)
 	if err != nil {

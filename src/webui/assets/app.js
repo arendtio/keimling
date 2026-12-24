@@ -180,6 +180,11 @@
   var threadsSearchTimer = null;
   var threadsSearchActive = false;
   var agentsCache = [];
+  var overviewDialog = document.getElementById("overview-dialog");
+  var overviewBody = document.getElementById("overview-body");
+  var overviewToggle = document.getElementById("overview-toggle");
+  var overviewClose = document.getElementById("overview-close");
+  var overviewRange = document.getElementById("overview-range");
   var definitionsCache = [];
   var teamsCache = [];
   var teamSelectIDs = {};
@@ -238,10 +243,12 @@
   var setToolAsk = document.getElementById("set-tool-ask");
   var setArtifactProxy = document.getElementById("set-artifact-proxy");
   var setTraceEnabled = document.getElementById("set-trace-enabled");
+  var setRealtimeDebug = document.getElementById("set-realtime-debug");
   var setTraceDir = document.getElementById("set-trace-dir");
   var setTraceMatch = document.getElementById("set-trace-match");
   var setSkillsSh = document.getElementById("set-skills-sh");
   var setOutputFilter = document.getElementById("set-output-filter");
+  var setDevcontainer = document.getElementById("set-devcontainer");
   var setOverrideAgentMode = document.getElementById("set-override-agent-mode");
   var editAutopilotText = document.getElementById("edit-autopilot-text");
   var editReviewText = document.getElementById("edit-review-text");
@@ -276,6 +283,10 @@
   var setMaxSteps = document.getElementById("set-max-steps");
   var setPictureQuality = document.getElementById("set-picture-quality");
   var setPictureQualityValue = document.getElementById("set-picture-quality-value");
+  var setScreenAuto = document.getElementById("set-screen-auto");
+  var setScreenKeep = document.getElementById("set-screen-keep");
+  var setSafetyPause = document.getElementById("set-safety-pause");
+  var setSafetyPauseValue = document.getElementById("set-safety-pause-value");
   // JPEG quality for shared and pasted pictures, refreshed from settings.
   var pictureQuality = 90;
   function applyPictureQuality(percent) {
@@ -288,6 +299,17 @@
   if (setPictureQuality) {
     setPictureQuality.addEventListener("input", function () {
       applyPictureQuality(setPictureQuality.value);
+    });
+  }
+  function applySafetyPause(seconds) {
+    var v = parseInt(seconds, 10);
+    if (!(v >= 0 && v <= 10)) v = 2;
+    if (setSafetyPause) setSafetyPause.value = String(Math.min(5, v));
+    if (setSafetyPauseValue) setSafetyPauseValue.textContent = String(v);
+  }
+  if (setSafetyPause) {
+    setSafetyPause.addEventListener("input", function () {
+      applySafetyPause(setSafetyPause.value);
     });
   }
   var setMCPParallel = document.getElementById("set-mcp-parallel");
@@ -469,6 +491,13 @@
   var callResponseSpeak = 0;
   var callPictureAt = 0;
   var callPicturePending = false;
+  var callPictureTimer = 0;
+  var callMaxMessageBytes = 0;
+  var callPictureSeq = 0;
+  var callPictureInFlight = false;
+  var callLastFrameDigest = "";
+  var callPictureCrop = null;
+  var callResponseActive = false;
   var callBgComment = "";
   var stopBtn = document.getElementById("stop");
   var composerMoreBtn = document.getElementById("composer-more");
@@ -1586,7 +1615,12 @@
     if (paneSpend) paneSpend.hidden = tab !== "spend";
     saveSettingsBtn.hidden = true;
     connectBtn.hidden = tab !== "connection";
-    if (tab === "secrets" && connected) loadCredentialsUI();
+    if (tab === "secrets" && connected) {
+      // The tool picker needs both lists; both loaders are cached elsewhere.
+      if (!mcpServersCache.length) loadMcpServers();
+      if (!agentToolCatalog.length) loadDefinitions().catch(function () {});
+      loadCredentialsUI();
+    }
     if (tab === "plugins" && connected) loadPlugins();
     if (tab === "skills" && connected) {
       loadSkillsList().catch(function (err) { showSkillsErr(String(err.message || err)); });
@@ -1692,7 +1726,10 @@
     if (credEditDescription) credEditDescription.value = c ? (c.description || "") : "";
     if (credEditType) credEditType.value = (c && c.type) || "password";
     if (credEditService) credEditService.value = c ? (c.service || "") : "";
-    if (credEditTools) credEditTools.value = c && c.allowed_tools ? c.allowed_tools.join(", ") : "";
+    var allowed = (c && c.allowed_tools) || [];
+    var concrete = toolPickerConcrete();
+    if (credEditTools) credEditTools.value = allowed.filter(function (n) { return !concrete[n]; }).join(", ");
+    renderToolPicker(document.getElementById("cred-edit-picker"), { selected: allowed, patterns: false });
     if (credEditInject) credEditInject.value = c ? (c.inject_arg || "") : "";
     if (credEditInjectEnv) credEditInjectEnv.value = c ? (c.inject_env || "") : "";
     if (credEditSecret) {
@@ -1726,7 +1763,7 @@
     if (credEditToolsHint) {
       credEditToolsHint.textContent = ssh
         ? "Write exec. Git and ssh run as a shell command."
-        : "Write exec for a shell command, or an MCP tool name such as mcp__server__tool. Separate several names with commas.";
+        : "Tick a tool or a whole server above, or write names and patterns here: exec, mcp__server, mcp__server__*, mcp__*__read_*.";
     }
     if (credEditSecretTitle) credEditSecretTitle.textContent = ssh ? "Private key" : "Secret";
     if (credEditSecretHint) {
@@ -1742,7 +1779,10 @@
   }
 
   function saveCredentialEditor() {
-    var tools = (credEditTools && credEditTools.value || "").split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+    var tools = checkedToolNames(document.getElementById("cred-edit-picker"));
+    splitToolList(credEditTools && credEditTools.value).forEach(function (n) {
+      if (tools.indexOf(n) < 0) tools.push(n);
+    });
     var body = {
       name: credEditName ? credEditName.value.trim() : "",
       description: credEditDescription ? credEditDescription.value.trim() : "",
@@ -2726,13 +2766,19 @@
     renderToolAsk(j.tool_ask);
     if (setArtifactProxy) setArtifactProxy.checked = !!j.artifact_proxy;
     if (setTraceEnabled) setTraceEnabled.checked = !!j.trace_enabled;
+    if (setRealtimeDebug) setRealtimeDebug.checked = !!j.realtime_debug;
+    applyRealtimeDebugSetting(!!j.realtime_debug);
     if (setTraceDir) setTraceDir.value = j.trace_dir || "";
     if (setTraceMatch) setTraceMatch.value = j.trace_match || "";
     if (setSkillsSh) setSkillsSh.checked = j.skills_sh !== false;
     if (setOutputFilter) setOutputFilter.checked = !!j.output_filter;
+    if (setDevcontainer) setDevcontainer.checked = j.devcontainer !== false;
     if (setOverrideAgentMode) setOverrideAgentMode.checked = !!j.override_agent_mode;
     if (setAutopilotInstructionsUndo) setAutopilotInstructionsUndo.hidden = true;
     applyPictureQuality(j.picture_quality != null ? j.picture_quality : 90);
+    if (setScreenAuto) setScreenAuto.checked = j.screen_auto_frame !== false;
+    if (setScreenKeep) setScreenKeep.checked = !!j.screen_keep_frames;
+    applySafetyPause(j.safety_pause_seconds != null ? j.safety_pause_seconds : 2);
     setMaxSteps.value = j.max_steps != null ? j.max_steps : 200;
     if (setMCPParallel) setMCPParallel.value = j.mcp_parallel != null ? j.mcp_parallel : 10;
     if (setContextLimit) setContextLimit.value = j.context_limit != null ? j.context_limit : 128000;
@@ -2918,11 +2964,16 @@
       autopilot: setAutopilot.checked,
       max_steps: parseInt(setMaxSteps.value, 10),
       picture_quality: pictureQuality,
+      screen_auto_frame: !!(setScreenAuto && setScreenAuto.checked),
+      screen_keep_frames: !!(setScreenKeep && setScreenKeep.checked),
+      realtime_debug: !!(setRealtimeDebug && setRealtimeDebug.checked),
+      safety_pause_seconds: setSafetyPause ? parseInt(setSafetyPause.value, 10) || 0 : 2,
       mcp_parallel: setMCPParallel ? parseInt(setMCPParallel.value, 10) : 10,
       idle_sound: !!(setIdleSound && setIdleSound.checked),
       idle_notify: !!(setIdleNotify && setIdleNotify.checked),
       skills_sh: !!(setSkillsSh && setSkillsSh.checked),
       output_filter: !!(setOutputFilter && setOutputFilter.checked),
+      devcontainer: !!(setDevcontainer && setDevcontainer.checked),
     };
     if (agentSettingsLoaded) {
       body.web = setWeb ? setWeb.checked : false;
@@ -3369,33 +3420,57 @@
     composerMoreMenu.style.bottom = "";
     composerMoreMenu.style.zIndex = "";
     composerMoreMenu.style.maxHeight = "";
+    composerMoreMenu.style.maxWidth = "";
     composerMoreMenu.style.overflowY = "";
+  }
+  function placeComposerMore() {
+    if (!composerMoreMenu || !composerMoreBtn || composerMoreMenu.hidden) return;
+    var margin = 8;
+    var gap = 6;
+    var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 768;
+    composerMoreMenu.style.maxWidth = Math.max(160, vw - margin * 2) + "px";
+    composerMoreMenu.style.maxHeight = "none";
+    composerMoreMenu.style.overflowY = "visible";
+    var r = composerMoreBtn.getBoundingClientRect();
+    var menuW = Math.min(composerMoreMenu.offsetWidth || 220, vw - margin * 2);
+    var naturalH = composerMoreMenu.offsetHeight || 0;
+    var above = Math.max(0, r.top - gap - margin);
+    var below = Math.max(0, vh - r.bottom - gap - margin);
+    var placeAbove = above >= naturalH || above >= below;
+    var top, maxH;
+    if (placeAbove) {
+      maxH = Math.max(48, above);
+      top = Math.max(margin, r.top - gap - Math.min(naturalH || maxH, maxH));
+    } else {
+      top = r.bottom + gap;
+      maxH = Math.max(48, below);
+    }
+    composerMoreMenu.style.left = Math.max(margin, Math.min(r.left, vw - menuW - margin)) + "px";
+    composerMoreMenu.style.top = Math.max(margin, Math.min(top, vh - margin - 48)) + "px";
+    composerMoreMenu.style.bottom = "auto";
+    composerMoreMenu.style.maxHeight = maxH + "px";
+    composerMoreMenu.style.overflowY = "auto";
   }
   function setComposerMore(open) {
     if (!composerMoreMenu || !composerMoreBtn) return;
     var home = moreMenuHome();
     composerMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
-    if (!(open && composerMobile)) {
+    if (!open) {
       if (home && composerMoreMenu.parentElement !== home) home.appendChild(composerMoreMenu);
       clearMoreMenuStyle();
-      composerMoreMenu.hidden = !open;
+      composerMoreMenu.hidden = true;
       return;
     }
+    // Portaled menus escape the composer's backdrop-filter stacking context and
+    // sit above the header; fixed coordinates keep the whole menu in view.
     document.body.appendChild(composerMoreMenu);
     composerMoreMenu.classList.add("is-portaled");
     composerMoreMenu.hidden = false;
     composerMoreMenu.style.position = "fixed";
     composerMoreMenu.style.right = "auto";
-    composerMoreMenu.style.zIndex = "70";
-    composerMoreMenu.style.maxHeight = "";
-    composerMoreMenu.style.overflowY = "auto";
-    var r = composerMoreBtn.getBoundingClientRect();
-    var menuW = composerMoreMenu.offsetWidth || 220;
-    var space = Math.max(96, r.top - 12);
-    composerMoreMenu.style.maxHeight = space + "px";
-    composerMoreMenu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - menuW - 8)) + "px";
-    composerMoreMenu.style.top = "auto";
-    composerMoreMenu.style.bottom = (window.innerHeight - r.top + 6) + "px";
+    composerMoreMenu.style.zIndex = "100";
+    placeComposerMore();
   }
 
   function composerPageList() {
@@ -3808,6 +3883,8 @@
     if (wasRun && agentState === "idle") {
       closeSideRun();
       collapseRunFolds();
+      screenPaused = false;
+      if (typeof hideSafetyCountdown === "function") hideSafetyCountdown();
       if (typeof noticeIdle === "function") noticeIdle();
     }
     stateEl.textContent = agentState;
@@ -3891,6 +3968,7 @@
         : "Record (Space/Enter on empty · F1). While recording: Space = draft, Enter = send");
     }
     placeComposerControls();
+    if (typeof paintScreenChrome === "function") paintScreenChrome();
     if (!waiting) hideApproval();
     if (currentAgentInstanceID && agentsCache.length) {
       var busyNow = agentState === "running" || agentState === "compacting";
@@ -4327,9 +4405,9 @@
   function switchWorkspace(id, force) {
     if (!id || (!force && id === currentWorkspaceID && !currentAgentInstanceID)) {
       setWorkspaceMenuOpen(false);
-      return;
+      return Promise.resolve();
     }
-    fetch(apiURL("/api/workspaces/switch"), {
+    return fetch(apiURL("/api/workspaces/switch"), {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({ id: id }),
@@ -4408,7 +4486,8 @@
   }
 
   function chatRefAddress() {
-    if (currentAgentInstanceID || !currentWorkspaceID || !currentThreadID || currentThreadID === "main") return "";
+    if (currentAgentInstanceID) return "agent:" + currentAgentInstanceID;
+    if (!currentWorkspaceID || !currentThreadID || currentThreadID === "main") return "";
     return "chat:" + currentWorkspaceID + "/" + currentThreadID;
   }
 
@@ -4426,14 +4505,24 @@
         break;
       }
     }
-    var threadName = "This chat";
-    for (var t = 0; t < threadsCache.length; t++) {
-      if (threadsCache[t].id === currentThreadID) {
-        threadName = threadsCache[t].title || threadsCache[t].name || threadName;
-        break;
+    var shownName = "This chat";
+    if (currentAgentInstanceID) {
+      shownName = currentAgentInstanceID;
+      for (var a = 0; a < agentsCache.length; a++) {
+        if (agentsCache[a].id === currentAgentInstanceID) {
+          shownName = agentsCache[a].name || agentsCache[a].recipe_name || shownName;
+          break;
+        }
+      }
+    } else {
+      for (var t = 0; t < threadsCache.length; t++) {
+        if (threadsCache[t].id === currentThreadID) {
+          shownName = threadsCache[t].title || threadsCache[t].name || shownName;
+          break;
+        }
       }
     }
-    label.textContent = wsName + " / " + threadName;
+    label.textContent = (wsName ? wsName + " / " : "") + shownName;
     label.title = addr;
   }
 
@@ -4824,6 +4913,7 @@
             currentAgentInstanceID = "";
           }
           syncChatDraft();
+          renderSideChatRef();
           var sig = agentsPollSig();
           if (opts.poll && sig === agentsPollDrawn) return;
           agentsPollDrawn = sig;
@@ -4849,6 +4939,7 @@
       if (sideTab === "agents" || sideTab === "now") loadAgentBoard();
       if (sideTab === "now") loadNowWatches();
       loadApprovals();
+      if (overviewIsOpen()) loadOverview();
       if (artifactPane && !artifactPane.hidden) {
         if (sideTab === "gateways") loadGateways();
         if (sideTab === "escalations") loadEscalations();
@@ -5235,59 +5326,34 @@
     return name;
   }
 
-  function capVisible(names, states) {
-    return (names || []).some(function (name) {
-      var st = states[name];
-      return st && st.allowed !== false;
-    });
-  }
-
-  function toolCapCell(names, granted, states, lock) {
-    var td = document.createElement("td");
-    var usable = [];
-    var labels = [];
-    var onNames = [];
-    (names || []).forEach(function (name) {
-      var st = states ? states[name] : null;
-      if (states && (!st || st.allowed === false)) return;
-      usable.push(name);
-      labels.push((st && st.label) || toolLabel(name));
-      var on = states ? !!(st && st.granted) : (granted == null || !!granted[name]);
-      if (on) onNames.push(name);
-    });
-    if (!usable.length) {
-      td.className = "agent-cap-empty";
-      td.textContent = "—";
-      return td;
+  function toolPatternMatch(pattern, tool) {
+    pattern = String(pattern || "").trim();
+    tool = String(tool || "").trim();
+    if (!pattern || !tool) return false;
+    if (pattern === "mcp") return tool.indexOf("mcp__") === 0;
+    if (pattern.indexOf("*") < 0 && pattern.indexOf("?") < 0) {
+      if (pattern === tool) return true;
+      return tool.indexOf(pattern + "__") === 0;
     }
-    var label = document.createElement("label");
-    label.className = "agent-cap";
-    var box = document.createElement("input");
-    box.type = "checkbox";
-    box.dataset.toolNames = usable.join(",");
-    var all = onNames.length === usable.length;
-    box.checked = all;
-    box.indeterminate = !all && onNames.length > 0;
-    if (box.indeterminate) box.dataset.partialNames = onNames.join(",");
-    if (lock) box.disabled = true;
-    box.addEventListener("change", function () {
-      box.indeterminate = false;
-      box.removeAttribute("data-partial-names");
-      markAgentAccessUnsaved();
-    });
-    var text = document.createElement("span");
-    var mixed = onNames.length > 0 && onNames.length < usable.length;
-    usable.forEach(function (name, i) {
-      if (i) text.appendChild(document.createTextNode(", "));
-      var bit = document.createElement("span");
-      bit.textContent = labels[i];
-      if (mixed && onNames.indexOf(name) < 0) bit.className = "agent-cap-off";
-      text.appendChild(bit);
-    });
-    label.appendChild(box);
-    label.appendChild(text);
-    td.appendChild(label);
-    return td;
+    var p = 0, i = 0, star = -1, mark = 0;
+    while (i < tool.length) {
+      if (p < pattern.length && (pattern[p] === "?" || pattern[p] === tool[i])) {
+        p++;
+        i++;
+      } else if (p < pattern.length && pattern[p] === "*") {
+        star = p;
+        mark = i;
+        p++;
+      } else if (star >= 0) {
+        p = star + 1;
+        mark++;
+        i = mark;
+      } else {
+        return false;
+      }
+    }
+    while (p < pattern.length && pattern[p] === "*") p++;
+    return p === pattern.length;
   }
 
   function renderToolMatrix(el, opts) {
@@ -5305,11 +5371,23 @@
       granted = {};
       opts.granted.forEach(function (name) { granted[name] = true; });
     }
+    function toolAllowed(name) {
+      if (!opts.states) return true;
+      var st = opts.states[name];
+      return !!(st && st.allowed !== false);
+    }
+    function toolGranted(name) {
+      if (opts.states) {
+        var st = opts.states[name];
+        return !!(st && st.allowed !== false && st.granted);
+      }
+      return opts.granted == null || !!granted[name];
+    }
     var table = document.createElement("table");
     table.className = "agent-tool-table";
     var head = document.createElement("thead");
     var hr = document.createElement("tr");
-    ["Topic", "Read", "Write"].forEach(function (title) {
+    ["Topic", "Read", "Write", "Tools"].forEach(function (title) {
       var th = document.createElement("th");
       th.scope = "col";
       th.textContent = title;
@@ -5317,16 +5395,137 @@
     });
     head.appendChild(hr);
     var body = document.createElement("tbody");
-    groups.forEach(function (g) {
-      if (opts.states && !capVisible(g.read, opts.states) && !capVisible(g.write, opts.states)) return;
+    groups.forEach(function (g, groupIndex) {
+      var readNames = (g.read || []).filter(toolAllowed);
+      var writeNames = (g.write || []).filter(toolAllowed);
+      if (opts.states && !readNames.length && !writeNames.length) return;
+      var detailBoxes = { read: [], write: [] };
+      var summaryBoxes = {};
+      function summaryCell(side, names) {
+        var td = document.createElement("td");
+        if (!names.length) {
+          td.className = "agent-cap-empty";
+          td.textContent = "—";
+          return td;
+        }
+        var label = document.createElement("label");
+        label.className = "agent-cap";
+        var box = document.createElement("input");
+        box.type = "checkbox";
+        box.dataset.toolNames = names.join(",");
+        box.dataset.toolSummary = "1";
+        var onNames = names.filter(toolGranted);
+        var allOn = onNames.length === names.length;
+        var someOn = onNames.length > 0;
+        box.checked = allOn;
+        box.indeterminate = !allOn && someOn;
+        if (opts.lock) box.disabled = true;
+        summaryBoxes[side] = box;
+        box.addEventListener("change", function () {
+          box.indeterminate = false;
+          box.removeAttribute("data-partial-names");
+          detailBoxes[side].forEach(function (sub) { sub.checked = box.checked; });
+          markAgentAccessUnsaved();
+        });
+        var text = document.createElement("span");
+        names.forEach(function (name, i) {
+          if (i) text.appendChild(document.createTextNode(", "));
+          var bit = document.createElement("span");
+          bit.textContent = toolLabel(name);
+          if (someOn && !allOn && onNames.indexOf(name) < 0) bit.className = "agent-cap-off";
+          text.appendChild(bit);
+        });
+        label.appendChild(box);
+        label.appendChild(text);
+        td.appendChild(label);
+        return td;
+      }
       var tr = document.createElement("tr");
       var topic = document.createElement("th");
       topic.scope = "row";
       topic.textContent = g.label || g.id;
       tr.appendChild(topic);
-      tr.appendChild(toolCapCell(g.read, granted, opts.states, opts.lock));
-      tr.appendChild(toolCapCell(g.write, granted, opts.states, opts.lock));
+      tr.appendChild(summaryCell("read", readNames));
+      tr.appendChild(summaryCell("write", writeNames));
+      var detailTr = document.createElement("tr");
+      detailTr.className = "agent-tool-detail";
+      var detailID = (el.id || "agent-tools") + "-" + g.id + "-" + groupIndex;
+      detailTr.id = detailID;
+      var expandTd = document.createElement("td");
+      expandTd.className = "agent-tool-actions";
+      var expand = document.createElement("button");
+      expand.type = "button";
+      expand.className = "ghost agent-tool-expand";
+      var expanded = (summaryBoxes.read && summaryBoxes.read.indeterminate) || (summaryBoxes.write && summaryBoxes.write.indeterminate);
+      detailTr.hidden = !expanded;
+      expand.setAttribute("aria-expanded", expanded ? "true" : "false");
+      expand.setAttribute("aria-controls", detailID);
+      expand.title = expanded ? "Hide tools" : "Show tools";
+      expand.setAttribute("aria-label", expand.title + " in " + (g.label || g.id));
+      expand.textContent = expanded ? "▾" : "▸";
+      expand.addEventListener("click", function () {
+        var open = detailTr.hidden;
+        detailTr.hidden = !open;
+        expand.setAttribute("aria-expanded", open ? "true" : "false");
+        expand.title = open ? "Hide tools" : "Show tools";
+        expand.setAttribute("aria-label", expand.title + " in " + (g.label || g.id));
+        expand.textContent = open ? "▾" : "▸";
+      });
+      expandTd.appendChild(expand);
+      tr.appendChild(expandTd);
+      var detailTd = document.createElement("td");
+      detailTd.colSpan = 4;
+      var detailGrid = document.createElement("div");
+      detailGrid.className = "agent-tool-detail-grid";
+      [["read", "Read", readNames], ["write", "Write", writeNames]].forEach(function (part) {
+        var side = part[0], sideLabel = part[1], names = part[2];
+        var col = document.createElement("div");
+        col.className = "agent-tool-detail-col";
+        var heading = document.createElement("span");
+        heading.className = "agent-tool-detail-label";
+        heading.textContent = sideLabel;
+        col.appendChild(heading);
+        if (!names.length) {
+          var none = document.createElement("span");
+          none.className = "hint";
+          none.textContent = "—";
+          col.appendChild(none);
+        }
+        names.forEach(function (name) {
+          var label = document.createElement("label");
+          label.className = "agent-cap agent-tool-sub";
+          var sub = document.createElement("input");
+          sub.type = "checkbox";
+          sub.dataset.toolNames = name;
+          sub.dataset.toolDetail = "1";
+          sub.checked = toolGranted(name);
+          if (opts.lock) sub.disabled = true;
+          sub.addEventListener("change", function () {
+            markAgentAccessUnsaved();
+            var summaryBox = summaryBoxes[side];
+            if (!summaryBox) return;
+            var boxes = detailBoxes[side];
+            var on = boxes.filter(function (box) { return box.checked; }).length;
+            summaryBox.checked = boxes.length > 0 && on === boxes.length;
+            summaryBox.indeterminate = on > 0 && on < boxes.length;
+            summaryBox.removeAttribute("data-partial-names");
+          });
+          label.appendChild(sub);
+          var text = document.createElement("span");
+          text.textContent = toolLabel(name);
+          var small = document.createElement("small");
+          small.textContent = name;
+          text.appendChild(small);
+          label.appendChild(text);
+          col.appendChild(label);
+          detailBoxes[side].push(sub);
+        });
+        detailGrid.appendChild(col);
+      });
+      detailTd.appendChild(detailGrid);
+      detailTr.appendChild(detailTd);
       body.appendChild(tr);
+      body.appendChild(detailTr);
     });
     table.appendChild(head);
     table.appendChild(body);
@@ -5341,88 +5540,236 @@
     return parts.length >= 3 ? parts.slice(2).join("__") : exposed;
   }
 
-  function serverChoiceOn(grant, opts) {
-    if (opts.mcp) {
-      if (opts.mcp.granted_all) return true;
-      return (opts.mcp.granted || []).indexOf(grant) >= 0;
+  // One tool selection for the whole app: credentials and agent grants use the
+  // same rows. A checkbox carries data-tool-names, so checkedToolNames reads it
+  // anywhere; the pattern field takes names that the rows do not list.
+  function splitToolList(text) {
+    return String(text || "").split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+
+  function toolPickerConcrete() {
+    var known = {};
+    (agentToolCatalog || []).forEach(function (t) { if (t && t.name) known[t.name] = true; });
+    (mcpServersCache || []).forEach(function (s) {
+      if (s && s.grant) known[s.grant] = true;
+      (s.tools || []).forEach(function (t) { known[t] = true; });
+    });
+    return known;
+  }
+
+  function toolPickerRow(labelText, value, checked, disabled, partial) {
+    var label = document.createElement("label");
+    label.className = "agent-cap";
+    var box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.toolNames = value;
+    box.checked = !!checked;
+    if (partial && partial.length) {
+      box.indeterminate = true;
+      box.dataset.partialNames = partial.join(",");
     }
-    var names = opts.granted;
-    if (!Array.isArray(names)) return true;
-    if (names.indexOf("mcp") >= 0) return true;
-    return names.indexOf(grant) >= 0;
+    if (disabled) box.disabled = true;
+    box.addEventListener("change", markAgentAccessUnsaved);
+    var text = document.createElement("span");
+    text.textContent = labelText;
+    label.appendChild(box);
+    label.appendChild(text);
+    return label;
   }
 
-  function serverChoiceAllowed(grant, opts) {
-    if (!opts.mcp) return true;
-    if (opts.mcp.allowed_all) return true;
-    return (opts.mcp.allowed || []).indexOf(grant) >= 0;
-  }
-
-  function renderMCPServers(el, opts) {
+  function toolPickerSection(titleText) {
     var block = document.createElement("section");
     block.className = "agent-mcp-block";
     var title = document.createElement("h3");
     title.className = "settings-section-title";
-    title.textContent = "MCP servers";
+    title.textContent = titleText;
     block.appendChild(title);
+    return block;
+  }
+
+  // renderToolPicker draws internal tools, every MCP server (whole server, single
+  // tools, collapsible details) and the pattern field. opts.selected is what is
+  // currently granted.
+  function renderToolPicker(el, opts) {
+    if (!el) return;
+    opts = opts || {};
+    var selected = opts.selected || [];
+    var on = {};
+    selected.forEach(function (n) { if (n) on[n] = true; });
+    var all = opts.all === true;
+    var concrete = toolPickerConcrete();
+    var mcpInfo = opts.mcp || null;
+    var mcpAllowedAll = !mcpInfo || mcpInfo.allowed_all === true;
+    var mcpAllowedServers = {};
+    var mcpAllowedPatterns = [];
+    if (mcpInfo) {
+      (mcpInfo.allowed || []).forEach(function (n) { if (n) mcpAllowedServers[n] = true; });
+      mcpAllowedPatterns = mcpInfo.allowed_tools || [];
+    }
+    function serverAllowed(grant, tools) {
+      if (mcpAllowedAll || mcpAllowedServers[grant]) return true;
+      if (!mcpAllowedPatterns.length) return false;
+      for (var i = 0; i < mcpAllowedPatterns.length; i++) {
+        var p = mcpAllowedPatterns[i];
+        if (toolPatternMatch(p, grant) || p.indexOf(grant + "__") === 0) return true;
+        for (var j = 0; j < (tools || []).length; j++) {
+          if (toolPatternMatch(p, tools[j])) return true;
+        }
+      }
+      return false;
+    }
+    function serverToolAllowed(grant, tool) {
+      if (mcpAllowedAll || mcpAllowedServers[grant]) return true;
+      for (var i = 0; i < mcpAllowedPatterns.length; i++) {
+        if (toolPatternMatch(mcpAllowedPatterns[i], tool)) return true;
+      }
+      return false;
+    }
+    el.innerHTML = "";
+
+    if (opts.internal !== false) {
+      var internal = toolPickerSection("Keimling tools");
+      var grid = document.createElement("div");
+      grid.className = "tool-picker-grid";
+      (agentToolCatalog || []).forEach(function (t) {
+        if (!t || !t.name) return;
+        var st = opts.states ? opts.states[t.name] : null;
+        if (opts.states && (!st || st.allowed === false)) return;
+        grid.appendChild(toolPickerRow(t.label || t.name, t.name, all || !!on[t.name], !!opts.lock));
+      });
+      internal.appendChild(grid);
+      el.appendChild(internal);
+    }
+
+    (mcpServersCache || []).forEach(function (s) {
+      var grant = s.grant || "";
+      if (!grant) return;
+      var tools = s.tools || [];
+      if (!serverAllowed(grant, tools)) return;
+      var block = document.createElement("section");
+      block.className = "agent-mcp-block";
+      var head = document.createElement("div");
+      head.className = "agent-mcp-head";
+      var title = document.createElement("h3");
+      title.className = "settings-section-title";
+      title.textContent = s.name || grant;
+      head.appendChild(title);
+      block.appendChild(head);
+
+      var allowWhole = mcpAllowedAll || !!mcpAllowedServers[grant];
+      var summaryDisabled = !!opts.lock || (mcpInfo && !allowWhole);
+      var detailBoxes = [];
+      var serverOn = all || !!on[grant];
+      var visibleTools = tools.filter(function (t) { return serverToolAllowed(grant, t); });
+      var checkedTools = visibleTools.filter(function (t) { return serverOn || !!on[t]; });
+      var whole = all || !!on[grant] || (visibleTools.length > 0 && checkedTools.length === visibleTools.length);
+      var partial = (!whole && checkedTools.length) ? checkedTools : null;
+      var summaryRow = toolPickerRow("Whole server", grant, whole, summaryDisabled, partial);
+      var summaryBox = summaryRow.querySelector("input");
+      summaryBox.dataset.mcpServer = grant;
+      summaryBox.addEventListener("change", function () {
+        summaryBox.indeterminate = false;
+        summaryBox.removeAttribute("data-partial-names");
+        detailBoxes.forEach(function (box) { box.checked = summaryBox.checked; });
+        markAgentAccessUnsaved();
+      });
+      block.appendChild(summaryRow);
+
+      if (visibleTools.length) {
+        var detailWrap = document.createElement("div");
+        detailWrap.className = "tool-picker-grid mcp-picker-tools";
+        var detailID = (el.id || "tool-picker") + "-" + grant + "-tools";
+        detailWrap.id = detailID;
+        visibleTools.forEach(function (t) {
+          var row = toolPickerRow(mcpShortTool(t, grant), t, serverOn || !!on[t], !!opts.lock);
+          var box = row.querySelector("input");
+          box.dataset.mcpParent = grant;
+          box.addEventListener("change", function () {
+            markAgentAccessUnsaved();
+            var onCount = detailBoxes.filter(function (b) { return b.checked; }).length;
+            summaryBox.checked = detailBoxes.length > 0 && onCount === detailBoxes.length;
+            summaryBox.indeterminate = onCount > 0 && onCount < detailBoxes.length;
+            summaryBox.removeAttribute("data-partial-names");
+          });
+          detailBoxes.push(box);
+          detailWrap.appendChild(row);
+        });
+        if (opts.collapsible) {
+          var expanded = !!partial;
+          detailWrap.hidden = !expanded;
+          var toggle = document.createElement("button");
+          toggle.type = "button";
+          toggle.className = "ghost agent-tool-expand";
+          toggle.setAttribute("aria-controls", detailID);
+          toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+          toggle.textContent = (expanded ? "▾ " : "▸ ") + visibleTools.length + (visibleTools.length === 1 ? " tool" : " tools");
+          toggle.title = expanded ? "Hide server tools" : "Show server tools";
+          toggle.addEventListener("click", function () {
+            var open = detailWrap.hidden;
+            detailWrap.hidden = !open;
+            toggle.setAttribute("aria-expanded", open ? "true" : "false");
+            toggle.textContent = (open ? "▾ " : "▸ ") + visibleTools.length + (visibleTools.length === 1 ? " tool" : " tools");
+            toggle.title = open ? "Hide server tools" : "Show server tools";
+          });
+          head.appendChild(toggle);
+        }
+        block.appendChild(detailWrap);
+      } else {
+        var none = document.createElement("p");
+        none.className = "hint";
+        none.textContent = s.error ? "Not connected" : "No tools yet";
+        block.appendChild(none);
+      }
+      el.appendChild(block);
+    });
+
+    if (opts.patterns === false) return;
+    var patterns = selected.filter(function (n) { return n && !concrete[n]; });
+    var wrap = document.createElement("label");
+    wrap.className = "tool-picker-patterns";
+    var hint = document.createElement("span");
+    hint.className = "hint";
+    hint.textContent = "More tools as names or patterns, comma separated: mcp__Operations, mcp__Operations__*, mcp__*__read_*.";
+    var input = document.createElement("input");
+    input.type = "text";
+    input.autocomplete = "off";
+    input.placeholder = "mcp__Operations__*";
+    input.value = all ? "" : patterns.join(", ");
+    input.setAttribute("data-tool-patterns", "1");
+    wrap.appendChild(hint);
+    wrap.appendChild(input);
+    el.appendChild(wrap);
+  }
+
+  function renderMCPServers(el, opts) {
+    if (!el) return;
+    opts = opts || {};
+    var block = toolPickerSection("MCP servers");
     var hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "A server is on or off as a whole. The names are that server’s tools.";
+    hint.textContent = "Enable a whole server or expand it to allow single tools. Partial server selections are saved as single tools.";
     block.appendChild(hint);
-    var known = mcpServersCache || [];
-    var servers = known.filter(function (s) {
-      return serverChoiceAllowed(s.grant || "", opts);
-    });
-    if (!servers.length) {
-      var empty = document.createElement("p");
-      empty.className = "hint";
-      empty.textContent = known.length ? "This definition has no MCP servers." : "No MCP servers.";
-      block.appendChild(empty);
-      el.appendChild(block);
-      return;
-    }
-    var table = document.createElement("table");
-    table.className = "agent-tool-table";
-    var head = document.createElement("thead");
-    var hr = document.createElement("tr");
-    ["Server", "Tools"].forEach(function (label) {
-      var th = document.createElement("th");
-      th.scope = "col";
-      th.textContent = label;
-      hr.appendChild(th);
-    });
-    head.appendChild(hr);
-    var body = document.createElement("tbody");
-    servers.forEach(function (s) {
-      var grant = s.grant || "";
-      var tr = document.createElement("tr");
-      var server = document.createElement("th");
-      server.scope = "row";
-      var label = document.createElement("label");
-      label.className = "agent-cap";
-      var box = document.createElement("input");
-      box.type = "checkbox";
-      box.dataset.toolNames = grant;
-      box.checked = serverChoiceOn(grant, opts);
-      if (opts.lock) box.disabled = true;
-      box.addEventListener("change", markAgentAccessUnsaved);
-      var name = document.createElement("span");
-      name.textContent = s.name || grant;
-      label.appendChild(box);
-      label.appendChild(name);
-      server.appendChild(label);
-      var tools = document.createElement("td");
-      var list = (s.tools || []).map(function (tool) { return mcpShortTool(tool, grant); });
-      tools.textContent = list.length ? list.join(", ") : (s.error ? "Not connected" : "No tools yet");
-      if (!list.length) tools.className = "agent-cap-empty";
-      tr.appendChild(server);
-      tr.appendChild(tools);
-      body.appendChild(tr);
-    });
-    table.appendChild(head);
-    table.appendChild(body);
-    block.appendChild(table);
+    var body = document.createElement("div");
+    block.appendChild(body);
     el.appendChild(block);
+    var selected = [];
+    var all = true;
+    if (opts.mcp) {
+      all = !!opts.mcp.granted_all;
+      selected = (opts.mcp.granted || []).concat(opts.mcp.granted_tools || []);
+    } else if (Array.isArray(opts.granted)) {
+      all = false;
+      selected = opts.granted;
+    }
+    renderToolPicker(body, {
+      internal: false,
+      selected: selected,
+      all: all,
+      states: opts.states,
+      lock: opts.lock,
+      mcp: opts.mcp,
+      collapsible: true,
+    });
   }
 
   function checkedToolNames(el) {
@@ -5434,13 +5781,25 @@
       names.push(name);
     }
     if (!el) return names;
+    var wholeServers = {};
+    el.querySelectorAll("input[type=checkbox][data-mcp-server]").forEach(function (box) {
+      if (!box.disabled && box.checked && !box.indeterminate) wholeServers[box.dataset.mcpServer] = true;
+    });
+    Object.keys(wholeServers).forEach(add);
     el.querySelectorAll("input[type=checkbox][data-tool-names]").forEach(function (box) {
       if (box.disabled) return;
+      if (box.dataset.toolSummary === "1") return;
+      if (box.dataset.mcpServer) return;
+      if (box.dataset.mcpParent && wholeServers[box.dataset.mcpParent]) return;
       if (box.indeterminate) {
         (box.dataset.partialNames || "").split(",").forEach(add);
         return;
       }
       if (box.checked) (box.dataset.toolNames || "").split(",").forEach(add);
+    });
+    // The same selection also takes names and patterns the rows do not list.
+    el.querySelectorAll("input[data-tool-patterns]").forEach(function (input) {
+      splitToolList(input.value).forEach(add);
     });
     return names;
   }
@@ -5658,6 +6017,138 @@
           renderTeamList();
         });
       });
+  }
+
+  // Not every mobile browser shows native <datalist> suggestions, so each
+  // input[list] gets a plain dropdown that behaves the same on every platform.
+  function enhanceSuggestions(input) {
+    var listID = input.getAttribute("list");
+    if (!listID) return;
+    var list = document.getElementById(listID);
+    if (!list) return;
+    input.removeAttribute("list");
+    if (!input.getAttribute("autocomplete")) input.setAttribute("autocomplete", "off");
+    var menu = document.createElement("div");
+    menu.className = "suggest-menu";
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+    (input.closest("dialog") || document.body).appendChild(menu);
+    var items = [];
+    var active = -1;
+
+    function options() {
+      var out = [];
+      var opts = list.querySelectorAll("option");
+      for (var i = 0; i < opts.length; i++) {
+        var v = opts[i].value || opts[i].textContent || "";
+        if (!v) continue;
+        out.push({ value: v, label: opts[i].label || "" });
+      }
+      return out;
+    }
+    function hide() {
+      menu.hidden = true;
+      menu.textContent = "";
+      items = [];
+      active = -1;
+    }
+    function place() {
+      var r = input.getBoundingClientRect();
+      var below = window.innerHeight - r.bottom - 10;
+      menu.style.left = Math.max(6, r.left) + "px";
+      menu.style.width = r.width + "px";
+      if (below < 140 && r.top > below) {
+        menu.style.top = "auto";
+        menu.style.bottom = (window.innerHeight - r.top + 4) + "px";
+        menu.style.maxHeight = Math.max(90, Math.min(r.top - 12, 260)) + "px";
+      } else {
+        menu.style.bottom = "auto";
+        menu.style.top = (r.bottom + 4) + "px";
+        menu.style.maxHeight = Math.max(90, Math.min(below, 260)) + "px";
+      }
+    }
+    function show() {
+      var q = input.value.trim().toLowerCase();
+      var all = options();
+      items = [];
+      for (var i = 0; i < all.length && items.length < 80; i++) {
+        if (q && all[i].value.toLowerCase().indexOf(q) < 0 && all[i].label.toLowerCase().indexOf(q) < 0) continue;
+        items.push(all[i]);
+      }
+      if (!items.length) { hide(); return; }
+      menu.textContent = "";
+      items.forEach(function (o, idx) {
+        var row = document.createElement("div");
+        row.className = "suggest-item";
+        row.setAttribute("role", "option");
+        var main = document.createElement("span");
+        main.className = "suggest-value";
+        main.textContent = o.value;
+        row.appendChild(main);
+        if (o.label && o.label !== o.value) {
+          var sub = document.createElement("span");
+          sub.className = "suggest-label";
+          sub.textContent = o.label;
+          row.appendChild(sub);
+        }
+        row.addEventListener("pointerdown", function (e) {
+          e.preventDefault();
+          pick(idx);
+        });
+        menu.appendChild(row);
+      });
+      active = -1;
+      menu.hidden = false;
+      place();
+    }
+    function setActive(n) {
+      var rows = menu.children;
+      if (!rows.length) return;
+      if (n < 0) n = rows.length - 1;
+      if (n >= rows.length) n = 0;
+      if (active >= 0 && rows[active]) rows[active].classList.remove("active");
+      active = n;
+      rows[active].classList.add("active");
+      menu.scrollTop = Math.max(0, rows[active].offsetTop + rows[active].offsetHeight - menu.clientHeight);
+    }
+    function pick(idx) {
+      var o = items[idx];
+      if (!o) return;
+      input.value = o.value;
+      hide();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    input.addEventListener("focus", show);
+    input.addEventListener("click", function () { if (menu.hidden) show(); });
+    input.addEventListener("input", show);
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (menu.hidden) { show(); return; }
+        e.preventDefault();
+        setActive(active + (e.key === "ArrowDown" ? 1 : -1));
+        return;
+      }
+      if (e.key === "Enter" && !menu.hidden && active >= 0) {
+        e.preventDefault();
+        pick(active);
+        return;
+      }
+      if (e.key === "Escape" && !menu.hidden) {
+        e.stopPropagation();
+        hide();
+        return;
+      }
+      if (e.key === "Tab") hide();
+    });
+    input.addEventListener("blur", hide);
+    function reposition() {
+      if (menu.hidden) return;
+      if (document.activeElement !== input) { hide(); return; }
+      place();
+    }
+    window.addEventListener("resize", reposition);
+    document.addEventListener("scroll", reposition, true);
   }
 
   function openAgentDialog() {
@@ -6604,6 +7095,7 @@
     if (!inputBody) inputBody = "—";
     var wrap = document.createElement("details");
     wrap.className = "tool-line";
+    wrap.dataset.toolName = name;
     if (m.pending) wrap.className += " pending";
     var filtered = !!m.filtered && !!(m.raw && m.raw !== m.result);
     var fullBody = filtered ? (m.raw || "") : (m.raw || m.result || "");
@@ -6666,8 +7158,22 @@
     return wrap.innerHTML;
   }
 
-  function renderAssistantHTML(text) {
+  // One rendering path for all markdown. Streaming deltas skip both the cache
+  // and highlight.js; settled text is highlighted once and cached.
+  function renderAssistantHTML(text, streaming) {
     var raw = text || "";
+    var cache = renderAssistantHTML.cache;
+    if (!cache) {
+      cache = renderAssistantHTML.cache = new Map();
+      renderAssistantHTML.cacheSize = 0;
+    }
+    if (!streaming && cache.has(raw)) {
+      var hit = cache.get(raw);
+      cache.delete(raw);
+      cache.set(raw, hit);
+      return hit;
+    }
+    var out = null;
     try {
       if (typeof marked !== "undefined" && marked.parse) {
         var options = { async: false, gfm: true, breaks: true };
@@ -6689,10 +7195,22 @@
             FORBID_ATTR: ["style"],
           });
         }
-        return wrapChatTables(highlightFences(html));
+        out = wrapChatTables(streaming ? html : highlightFences(html));
       }
     } catch (e) {}
-    return window.ansiToHtml(raw);
+    if (out == null) out = window.ansiToHtml(raw);
+    if (!streaming && typeof out === "string") {
+      cache.set(raw, out);
+      renderAssistantHTML.cacheSize += raw.length + out.length;
+      var limit = 8 << 20;
+      while (renderAssistantHTML.cacheSize > limit && cache.size > 1) {
+        var oldest = cache.keys().next().value;
+        var old = cache.get(oldest);
+        cache.delete(oldest);
+        renderAssistantHTML.cacheSize -= oldest.length + (old ? old.length : 0);
+      }
+    }
+    return out;
   }
 
   function wrapChatTables(html) {
@@ -7314,20 +7832,42 @@
     heldOpen = prevHeld;
   }
 
+  // Reuse existing nodes when only the live tail changed. Chapter changes and
+  // session swaps still take the off-screen rebuild below.
+  function syncTranscriptInPlace() {
+    if (typeof activeChapter === "undefined" || activeChapter) return false;
+    if (typeof chapters === "undefined" || !thread || !thread.querySelector) return false;
+    if (thread.dataset && thread.dataset.rebuild === "1") return false;
+    if (typeof syncMessageList !== "function" || typeof ensureDomKey !== "function" || typeof messageSig !== "function" || typeof sameMessageShape !== "function") return false;
+    if (chapters.length) {
+      var block = thread.querySelector(":scope > .chapter-block");
+      var tail = thread.querySelector(":scope > .thread-tail");
+      if (!block || !tail || block.dataset.sig !== chapterBlockSig()) return false;
+      return syncMessageList(tail, messagesOutsideChapters());
+    }
+    if (thread.querySelector(".chapter-block, .thread-tail")) return false;
+    return syncMessageList(thread, messages);
+  }
+
   // The one place that paints the transcript. Nothing else may touch its
   // nodes: emptying them makes the browser clamp the page to the top, which is
-  // what a reader saw as "the chat jumps to the start". Every paint builds
-  // off-screen, swaps once, and puts the reader back where they were.
+  // what a reader saw as "the chat jumps to the start". Incremental paints
+  // patch the live nodes in place; a full rebuild builds off-screen, swaps
+  // once, and puts the reader back where they were.
   function renderThread() {
     var follow = followWanted();
     var el = document.scrollingElement || document.documentElement;
     var top = el.scrollTop;
     heldOpen = openMapFrom(thread);
-    var replacement = document.createElement("div");
-    renderThreadContents(replacement);
-    var fragment = document.createDocumentFragment();
-    while (replacement.firstChild) fragment.appendChild(replacement.firstChild);
-    thread.replaceChildren(fragment);
+    var synced = false;
+    if (typeof syncTranscriptInPlace === "function") synced = syncTranscriptInPlace();
+    if (!synced) {
+      var replacement = document.createElement("div");
+      renderThreadContents(replacement);
+      var fragment = document.createDocumentFragment();
+      while (replacement.firstChild) fragment.appendChild(replacement.firstChild);
+      thread.replaceChildren(fragment);
+    }
     delete thread.dataset.rebuild;
     var afterSwap = (document.scrollingElement || document.documentElement).scrollTop;
     requestAnimationFrame(function () {
@@ -7427,28 +7967,77 @@
     if (follow) scrollTranscript(true);
   }
 
-  // Patch only the open streaming bubble — full rebuild per token freezes the UI.
-  function patchStreamingBubble() {
-    var last = messages[messages.length - 1];
-    if (!last || last.role !== "assistant" || !last.streaming) {
-      paintTranscript();
-      return;
+  // The backend agent's stream is separate from old Realtime API call captions
+  // (which may still use live:true bubbles). Only the newest non-live assistant
+  // stream belongs to the normal structured message flow.
+  function openBackendStream() {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      var m = messages[i];
+      if (!m || m.live) continue;
+      if (m.role === "assistant") {
+        if (m.streaming) return m;
+        break;
+      }
+      if (m.role === "tool_group" || m.role === "user" || m.role === "system") break;
     }
-    var nodes = thread.querySelectorAll(".msg.assistant.streaming");
-    var el = nodes.length ? nodes[nodes.length - 1] : null;
+    return null;
+  }
+
+  // Patch one live markdown bubble in place. Assistant and Thinking streams
+  // share this path so rendering policy cannot drift between them.
+  function patchLiveMessage(selector, bodySelector, m) {
+    if (!m || typeof thread === "undefined" || !thread || !thread.querySelectorAll) return null;
+    var el = null;
+    if (m.domKey && thread.querySelector) {
+      try { el = thread.querySelector('.msg[data-dom-key="' + m.domKey + '"]'); } catch (e) { el = null; }
+    }
     if (!el) {
+      var nodes = thread.querySelectorAll(selector);
+      el = nodes.length ? nodes[nodes.length - 1] : null;
+    }
+    var body = el && el.querySelector(bodySelector);
+    if (!body) return null;
+    // Same markdown as the settled message, so lists and checkboxes do not jump when the reply ends.
+    var follow = followWanted();
+    body.innerHTML = renderAssistantHTML(m.text || "", true);
+    if (follow) scrollTranscript(true);
+    return el;
+  }
+
+  // Patch only the open streaming bubble — full rebuild per token freezes the UI.
+  function patchStreamingBubble(target) {
+    var last = target || openBackendStream();
+    if (!last || last.role !== "assistant" || !last.streaming || last.live) {
       paintTranscript();
       return;
     }
-    var body = el.querySelector(".body");
+    if (!patchLiveMessage(".msg.assistant.streaming", ".body", last)) paintTranscript();
+  }
+
+  // Patch only the pending tool card's output while it runs; a full transcript
+  // rebuild per output chunk freezes the UI.
+  function patchToolOutput(live) {
+    if (!live) return;
+    if (typeof thread === "undefined" || !thread || !thread.querySelectorAll || typeof messageSig !== "function") {
+      paintTranscript();
+      return;
+    }
+    var name = live.name || "tool";
+    var cards = thread.querySelectorAll(".tool-line.pending");
+    var card = null;
+    for (var i = cards.length - 1; i >= 0; i--) {
+      if (cards[i].dataset.toolName === name) { card = cards[i]; break; }
+    }
+    var body = card && card.querySelector(".tool-box-raw .tool-body");
     if (!body) {
       paintTranscript();
       return;
     }
-    // Same markdown as the settled message, so lists and checkboxes do not jump when the reply ends.
-    var follow = followWanted();
-    body.innerHTML = renderAssistantHTML(last.text || "");
-    if (follow) scrollTranscript(true);
+    var pendingText = live.reviewing ? "Waiting for the approval review…" : live.waiting ? "Waiting for your approval…" : "Running…";
+    body.innerHTML = live.result ? window.ansiToHtml(live.result) : esc(pendingText);
+    card.dataset.sig = messageSig(live);
+    var follow = typeof followWanted === "function" ? followWanted() : false;
+    if (follow && typeof scrollTranscript === "function") scrollTranscript(true);
   }
 
   function patchThinking() {
@@ -7457,16 +8046,11 @@
       paintTranscript();
       return;
     }
-    var nodes = thread.querySelectorAll(".msg.thinking");
-    var el = nodes.length ? nodes[nodes.length - 1] : null;
-    var body = el && el.querySelector(".thinking-body");
-    if (!body) {
+    var el = patchLiveMessage(".msg.thinking", ".thinking-body", last);
+    if (!el) {
       paintTranscript();
       return;
     }
-    var follow = followWanted();
-    body.innerHTML = renderAssistantHTML(last.text || "");
-    if (follow) scrollTranscript(true);
     if (followThinking && last.streaming && followDismissedKey !== ensureDomKey(last)) {
       var fold = el.querySelector(".thinking-fold");
       if (fold && !fold.open) {
@@ -7516,19 +8100,26 @@
     var role = payload.role || "assistant";
     finishLiveThinking();
     if (payload.delta) {
-      var last = messages[messages.length - 1];
-      if (last && last.role === "assistant" && last.streaming) {
-        last.text = (last.text || "") + text;
-        patchStreamingBubble();
+      var stream = openBackendStream();
+      if (stream) {
+        stream.text = (stream.text || "") + text;
+        patchStreamingBubble(stream);
       } else {
+        var tail = messages[messages.length - 1];
+        if (tail && tail.live && tail.streaming) {
+          tail.liveDone = true;
+          delete tail.streaming;
+          if (tail.role === "assistant") assistantLive = "";
+          else if (tail.role === "user") userLive = "";
+        }
         messages.push({ role: "assistant", text: text, streaming: true });
         paintTranscript();
       }
       return;
     }
     if (payload.replace) {
-      var stream = messages[messages.length - 1];
-      if (stream && stream.role === "assistant" && stream.streaming) {
+      var stream = openBackendStream();
+      if (stream) {
         stream.text = text;
         delete stream.streaming;
       } else if (String(text).trim()) {
@@ -7538,9 +8129,11 @@
       noteGrowthMessage(payload);
       return;
     }
-    // Drop an unfinished stream bubble if a full message arrives.
-    if (messages.length && messages[messages.length - 1].streaming) {
-      messages.pop();
+    // Drop an unfinished backend stream bubble if a full message arrives.
+    var open = openBackendStream();
+    if (open) {
+      var openIndex = messages.indexOf(open);
+      if (openIndex >= 0) messages.splice(openIndex, 1);
     }
     if (!String(text).trim()) return;
     if (role === "system" && String(text).trim() === "Stopped") {
@@ -7589,9 +8182,20 @@
     if (payload && payload.thread_id && payload.thread_id !== currentThreadID) return;
     finishLiveThinking();
     if (payload.phase === "start") {
-      // Finalize any open stream so tool sits in the monologue correctly.
-      var open = messages[messages.length - 1];
-      if (open && open.streaming) delete open.streaming;
+      // Finalize the open backend stream, or the active live caption line, so
+      // the tool card sits in the message flow cleanly.
+      var open = openBackendStream();
+      if (open) {
+        delete open.streaming;
+      } else {
+        var last = messages[messages.length - 1];
+        if (last && last.streaming) {
+          last.liveDone = true;
+          delete last.streaming;
+          if (last.role === "assistant") assistantLive = "";
+          else if (last.role === "user") userLive = "";
+        }
+      }
       messages.push({
         role: "tool_group",
         name: payload.name || "tool",
@@ -7647,7 +8251,8 @@
       var live = pendingToolCard(payload.name);
       if (!live) return;
       live.result = payload.result || "";
-      paintTranscript();
+      if (typeof patchToolOutput === "function") patchToolOutput(live);
+      else paintTranscript();
       return;
     }
     if (payload.phase !== "result") return;
@@ -7738,9 +8343,9 @@
     var parts = [];
     var sess = budget.session || {};
     if (sess.priced && sess.estimate_usd != null) {
-      parts.push("session " + formatUSD(sess.estimate_usd));
+      parts.push("chat " + formatUSD(sess.estimate_usd));
     } else if ((sess.input_tokens || 0) + (sess.output_tokens || 0) > 0) {
-      parts.push("session " + ((sess.input_tokens || 0) + (sess.output_tokens || 0)) + " tok");
+      parts.push("chat " + ((sess.input_tokens || 0) + (sess.output_tokens || 0)) + " tok");
     }
     var prov = budget.provider || {};
     if (prov.supported) {
@@ -7760,7 +8365,7 @@
     }
     budgetLineEl.textContent = parts.length ? parts.join(" · ") : "—";
     var tip = [];
-    if (sess.priced && sess.estimate_usd != null) tip.push("Session estimate from token usage × model prices");
+    if (sess.priced && sess.estimate_usd != null) tip.push("Chat cost from recorded model calls");
     if (prov.supported && prov.error) tip.push(prov.error);
     if (prov.account_remaining_usd != null) tip.push("OpenRouter account credits minus usage");
     if (prov.account_error) tip.push(prov.account_error);
@@ -8447,6 +9052,10 @@
               if (ev === "message") handleStructuredMessage(payload);
               if (ev === "thinking") handleThinking(payload);
               if (ev === "realtime_inject") speakText(payload && payload.text);
+              if (ev === "screen_overlay") handleScreenOverlay(payload);
+              if (ev === "control") handleControlEvent(payload);
+              if (ev === "safety_countdown") showSafetyCountdown(payload);
+              if (ev === "calibration_click") handleCalibrationClick(payload);
               if (ev === "tool") handleStructuredTool(payload);
               if (ev === "growth") handleGrowth(payload);
               if (ev === "timings") handleTimings(payload);
@@ -10928,6 +11537,20 @@
   if (artifactClose) {
     artifactClose.addEventListener("click", closeArtifactPane);
   }
+  if (overviewToggle) {
+    overviewToggle.addEventListener("click", openOverview);
+  }
+  if (overviewClose) {
+    overviewClose.addEventListener("click", closeOverview);
+  }
+  if (overviewRange) {
+    overviewRange.addEventListener("change", loadOverview);
+  }
+  if (overviewDialog) {
+    overviewDialog.addEventListener("click", function (e) {
+      if (e.target === overviewDialog) closeOverview();
+    });
+  }
   if (artifactBackdrop) {
     artifactBackdrop.addEventListener("click", closeArtifactPane);
   }
@@ -11550,6 +12173,168 @@
       .catch(function () { renderApprovals([]); });
   }
 
+  // Overview overlay: recent threads and agents across workspaces (48h).
+  function overviewAgo(iso) {
+    var t = Date.parse(iso);
+    if (isNaN(t)) return "";
+    var sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (sec < 60) return "just now";
+    var min = Math.round(sec / 60);
+    if (min < 60) return min + "m ago";
+    var hrs = Math.round(min / 60);
+    if (hrs < 48) return hrs + "h ago";
+    return Math.round(hrs / 24) + "d ago";
+  }
+
+  function overviewStatus(item) {
+    if (item.needs_you) {
+      return { label: item.approval_tool ? "Needs you · " + item.approval_tool : "Needs you", cls: "awaiting_approval" };
+    }
+    if (item.kind === "agent") {
+      if (item.call) return { label: "On a call", cls: "running" };
+      return { label: agentPhaseLabel(item), cls: item.phase === "running" ? "running" : (item.phase === "waiting" ? "waiting" : "") };
+    }
+    if (item.running) return { label: "Running", cls: "running" };
+    return { label: "Idle", cls: "" };
+  }
+
+  // One group per workspace, items newest first. Threads and agents mix in the
+  // same list so the workspace heading is the only grouping.
+  function overviewGroups(data) {
+    var groups = {};
+    var order = [];
+    function add(wsID, wsName, item) {
+      var key = wsID || "";
+      if (!groups[key]) {
+        groups[key] = { workspace_id: key, workspace_name: wsName || key || "Workspace", items: [] };
+        order.push(key);
+      }
+      groups[key].items.push(item);
+    }
+    ((data && data.threads) || []).forEach(function (th) {
+      add(th.workspace_id, th.workspace_name, {
+        kind: "thread", id: th.id, title: th.title || th.id,
+        workspace_id: th.workspace_id, updated_at: th.updated_at,
+        running: th.running, needs_you: th.needs_you, approval_tool: th.approval_tool,
+      });
+    });
+    ((data && data.agents) || []).forEach(function (ag) {
+      add(ag.workspace_id, ag.workspace_name, {
+        kind: "agent", id: ag.id, title: ag.name || ag.id, recipe_name: ag.recipe_name || "",
+        workspace_id: ag.workspace_id, updated_at: ag.updated_at,
+        phase: ag.phase, waiting: ag.waiting, call: ag.call,
+        needs_you: ag.needs_you, approval_tool: ag.approval_tool, attached: ag.attached,
+      });
+    });
+    return order.map(function (key) {
+      var g = groups[key];
+      g.items.sort(function (a, b) {
+        return (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0);
+      });
+      return g;
+    });
+  }
+
+  function renderOverview(data) {
+    if (!overviewBody) return;
+    overviewBody.innerHTML = "";
+    var groups = overviewGroups(data);
+    if (!groups.length) {
+      var empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "No chats or agents active in this range.";
+      overviewBody.appendChild(empty);
+      return;
+    }
+    groups.forEach(function (g) {
+      var section = document.createElement("section");
+      section.className = "overview-group";
+      var head = document.createElement("h3");
+      head.textContent = g.workspace_name || g.workspace_id || "Workspace";
+      section.appendChild(head);
+      g.items.forEach(function (item) {
+        var st = overviewStatus(item);
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "overview-row" + (item.needs_you ? " needs-you" : "");
+        btn.title = (item.workspace_id || "") + " / " + item.id;
+        var dot = document.createElement("span");
+        dot.className = "thread-status" + (st.cls ? " " + st.cls : "");
+        dot.title = st.label;
+        var main = document.createElement("span");
+        main.className = "overview-main";
+        var title = document.createElement("span");
+        title.className = "overview-title";
+        title.textContent = item.title;
+        var meta = document.createElement("span");
+        meta.className = "overview-meta";
+        var bits = [item.kind === "agent" ? "Agent" : "Chat"];
+        if (item.kind === "agent" && item.recipe_name) bits.push(item.recipe_name);
+        bits.push(st.label);
+        var ago = overviewAgo(item.updated_at);
+        if (ago) bits.push(ago);
+        meta.textContent = bits.join(" · ");
+        main.appendChild(title);
+        main.appendChild(meta);
+        btn.appendChild(dot);
+        btn.appendChild(main);
+        btn.addEventListener("click", function () { openOverviewItem(item); });
+        section.appendChild(btn);
+      });
+      overviewBody.appendChild(section);
+    });
+  }
+
+  function overviewIsOpen() {
+    return !!(overviewDialog && overviewDialog.open);
+  }
+
+  function loadOverview() {
+    if (!connected) return Promise.resolve();
+    var hours = overviewRange ? overviewRange.value : "48";
+    return fetch(apiURL("/api/overview?hours=" + encodeURIComponent(hours)), { headers: headers() })
+      .then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error((j && j.error) || r.status);
+          return j;
+        });
+      })
+      .then(renderOverview)
+      .catch(function (err) { appendLive("\n[overview] " + err + "\n"); });
+  }
+
+  function openOverview() {
+    if (!overviewDialog) return;
+    if (!overviewDialog.open) {
+      if (overviewDialog.showModal) overviewDialog.showModal();
+      else overviewDialog.setAttribute("open", "");
+    }
+    loadOverview();
+  }
+
+  function closeOverview() {
+    if (!overviewDialog) return;
+    if (overviewDialog.open && overviewDialog.close) overviewDialog.close();
+    else overviewDialog.removeAttribute("open");
+  }
+
+  function openOverviewItem(item) {
+    if (!item) return;
+    closeOverview();
+    if (item.kind === "agent") {
+      attachAgent(item.id);
+      return;
+    }
+    var goThread = function () {
+      if (item.id && (currentAgentInstanceID || item.id !== currentThreadID)) switchThread(item.id);
+    };
+    if (item.workspace_id && (item.workspace_id !== currentWorkspaceID || currentAgentInstanceID)) {
+      switchWorkspace(item.workspace_id, true).then(goThread);
+      return;
+    }
+    goThread();
+  }
+
   function renderGateways(j) {
     var edges = (j && j.edges) || [];
     var pending = (j && j.pending) || [];
@@ -11728,6 +12513,8 @@
   }
 
   var nowWatchesDrawn = null;
+  var nowWatchCountdowns = [];
+  var nowWatchCountdownTimer = 0;
 
   // A short distance to a wake: minutes, then hours, then days.
   function watchAgoLabel(ms) {
@@ -11737,6 +12524,62 @@
     var hrs = Math.round(min / 60);
     if (hrs < 48) return "in " + hrs + "h";
     return "in " + Math.round(hrs / 24) + "d";
+  }
+
+  // Countdown text: precision follows the remaining time.
+  function watchCountdownLabel(ms) {
+    if (ms <= 0) return "now";
+    var sec = Math.ceil(ms / 1000);
+    function pad(n) { return n < 10 ? "0" + n : String(n); }
+    if (sec < 60) return sec + "s";
+    if (sec < 3600) {
+      var m = Math.floor(sec / 60);
+      var s = sec % 60;
+      return m + "m " + pad(s) + "s";
+    }
+    if (sec < 86400) {
+      var h = Math.floor(sec / 3600);
+      var min = Math.floor((sec % 3600) / 60);
+      return h + "h " + pad(min) + "m";
+    }
+    var d = Math.floor(sec / 86400);
+    var hr = Math.floor((sec % 86400) / 3600);
+    return d + "d " + pad(hr) + "h";
+  }
+
+  // Update interval: coarser labels tick less often.
+  function watchCountdownDelay(ms) {
+    if (ms < 3600000) return 1000;
+    if (ms < 86400000) return 15000;
+    return 60000;
+  }
+
+  function stopWatchCountdownTimer() {
+    if (nowWatchCountdownTimer && typeof clearTimeout === "function") clearTimeout(nowWatchCountdownTimer);
+    nowWatchCountdownTimer = 0;
+  }
+
+  function scheduleWatchCountdownTick() {
+    stopWatchCountdownTimer();
+    if (!nowWatchCountdowns.length || typeof setTimeout !== "function") return;
+    var delay = 0;
+    for (var i = 0; i < nowWatchCountdowns.length; i++) {
+      var ms = nowWatchCountdowns[i].fireAt - Date.now();
+      nowWatchCountdowns[i].ms = ms;
+      var d = watchCountdownDelay(ms);
+      if (!delay || d < delay) delay = d;
+    }
+    nowWatchCountdownTimer = setTimeout(updateWatchCountdowns, delay);
+  }
+
+  function updateWatchCountdowns() {
+    nowWatchCountdownTimer = 0;
+    for (var i = 0; i < nowWatchCountdowns.length; i++) {
+      var entry = nowWatchCountdowns[i];
+      entry.ms = entry.fireAt - Date.now();
+      entry.el.textContent = watchCountdownLabel(entry.ms);
+    }
+    scheduleWatchCountdownTick();
   }
 
   // The waking side of a watch: when it fires, or what it waits for.
@@ -11789,6 +12632,17 @@
     row.appendChild(when);
     row.appendChild(what);
 
+    var kind = w.kind || "time";
+    var fireMs = Date.parse(w.fire_at);
+    if (!watchInactive(w) && kind !== "file" && kind !== "command" && !isNaN(fireMs)) {
+      var count = document.createElement("span");
+      count.className = "now-watch-count";
+      var left = fireMs - Date.now();
+      count.textContent = watchCountdownLabel(left);
+      row.appendChild(count);
+      nowWatchCountdowns.push({ el: count, fireAt: fireMs, ms: left });
+    }
+
     var off = document.createElement("button");
     off.type = "button";
     off.className = "now-watch-btn";
@@ -11828,14 +12682,17 @@
     var inactive = sorted.filter(watchInactive);
     if (showInactiveWatches) items = items.concat(inactive);
     var sig = JSON.stringify([showInactiveWatches, inactive.length, items.map(function (w) {
-      return [w.id, w.kind || "", w.message || "", w.path || "", w.command || "", w.every || "", w.exited || "", !!w.disabled];
+      return [w.id, w.kind || "", w.message || "", w.path || "", w.command || "", w.every || "", w.every_ns || "", w.fire_at || "", w.fired_at || "", w.exited || "", !!w.disabled];
     })]);
     if (sig === nowWatchesDrawn) return;
     nowWatchesDrawn = sig;
+    stopWatchCountdownTimer();
+    nowWatchCountdowns = [];
     holder.innerHTML = "";
     var empty = document.getElementById("now-watches-empty");
     if (empty) empty.hidden = items.length > 0 || inactive.length > 0;
     items.forEach(function (w) { holder.appendChild(nowWatchRow(w)); });
+    scheduleWatchCountdownTick();
     if (!inactive.length) return;
     var more = document.createElement("li");
     more.className = "now-watch-more";
@@ -12037,6 +12894,9 @@
   });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") setComposerMore(false);
+  });
+  window.addEventListener("resize", function () {
+    if (composerMoreMenu && !composerMoreMenu.hidden) placeComposerMore();
   });
   document.addEventListener("copy", function (e) {
     if (!thread || !e.clipboardData) return;
@@ -12268,6 +13128,14 @@
   }
   if (setTraceEnabled) setTraceEnabled.addEventListener("change", function () {
     putTrace({ trace_enabled: setTraceEnabled.checked });
+  });
+  if (setRealtimeDebug) setRealtimeDebug.addEventListener("change", function () {
+    applyRealtimeDebugSetting(setRealtimeDebug.checked);
+    fetch(apiURL("/api/settings"), {
+      method: "PUT",
+      headers: headers(),
+      body: JSON.stringify({ realtime_debug: setRealtimeDebug.checked }),
+    }).catch(function () {});
   });
   if (setTraceDir) setTraceDir.addEventListener("change", function () {
     putTrace({ trace_dir: setTraceDir.value.trim() });
@@ -13324,6 +14192,10 @@
   var assistantLive = "";
   var assistantSaved = false;
   var userLive = "";
+  // GPT-Live client delegation state: transcript for the next delegated task
+  // and seen delegation ids.
+  var liveUserText = "";
+  var liveDelegationSeen = {};
   // Last time the server said something while a run was open. A run that sits
   // silent is shown as such instead of a plain "running".
   var lastRunActivityAt = 0;
@@ -13340,6 +14212,179 @@
   var callRespAt = 0;
   var callUserItem = "";
 
+  var rtDebugDetails = document.getElementById("side-realtime-debug");
+  var realtimeDebugEnabled = false;
+  function applyRealtimeDebugSetting(on) {
+    realtimeDebugEnabled = !!on;
+    if (setRealtimeDebug) setRealtimeDebug.checked = realtimeDebugEnabled;
+    if (!rtDebugDetails) return;
+    rtDebugDetails.hidden = !realtimeDebugEnabled;
+    if (!realtimeDebugEnabled) rtDebugDetails.open = false;
+  }
+  var rtDebugStatus = document.getElementById("rt-debug-status");
+  var rtDebugNote = document.getElementById("rt-debug-note");
+  var rtDebugLogEl = document.getElementById("rt-debug-log");
+  var rtCalibUrlEl = document.getElementById("rt-calib-url");
+  var rtCalibOpenBtn = document.getElementById("rt-calib-open");
+  var rtCalibCopyBtn = document.getElementById("rt-calib-copy");
+  var rtDebugCopyBtn = document.getElementById("rt-debug-copy");
+  var rtModelViewWrap = document.getElementById("rt-model-view-wrap");
+  var rtModelView = document.getElementById("rt-model-view");
+  var rtCalibURL = new URL("/calibration", window.location.href).toString();
+  if (rtCalibUrlEl) rtCalibUrlEl.textContent = rtCalibURL;
+  var rtLogLines = [];
+  var rtLastShotInfo = "";
+  var rtLastAck = "";
+  var rtLastError = "";
+  var rtLastCalibClick = "";
+  var rtLastCallSetup = null;
+
+  function rtShort(v, n) {
+    var s = String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+    return s.length > n ? s.slice(0, n) + "…" : s;
+  }
+
+  function rtSetDebugNote(text) {
+    if (rtDebugNote) rtDebugNote.textContent = text || "";
+  }
+
+  function rtUpdateDebugStatus() {
+    if (!rtDebugStatus) return;
+    var bits = ["transport=" + (callTransport || "-")];
+    if (callLive) {
+      try {
+        bits.push("max=" + getRealtimeEventMaxBytes() + "B");
+        bits.push("budget=" + getRealtimeInputImageEventBudgetBytes() + "B");
+      } catch (e) {}
+    }
+    if (callMaxMessageBytes > 0) bits.push("sctp=" + callMaxMessageBytes + "B");
+    if (rtLastShotInfo) bits.push(rtLastShotInfo);
+    if (rtLastAck) bits.push("ack=" + rtLastAck);
+    if (rtLastError) bits.push("error=" + rtShort(rtLastError, 70));
+    if (rtLastCalibClick) bits.push("calib_click=" + rtLastCalibClick);
+    rtDebugStatus.textContent = bits.join(" · ");
+  }
+
+  function rtLog(line) {
+    var now = new Date();
+    function pad(n) { return n < 10 ? "0" + n : String(n); }
+    var stamp = pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds()) + "." + String(Math.floor(now.getMilliseconds() / 10)).padStart(2, "0");
+    rtLogLines.push(stamp + " " + String(line == null ? "" : line));
+    if (rtLogLines.length > 250) rtLogLines = rtLogLines.slice(-250);
+    if (rtDebugLogEl) {
+      rtDebugLogEl.textContent = rtLogLines.join("\n");
+      rtDebugLogEl.scrollTop = rtDebugLogEl.scrollHeight;
+    }
+    rtUpdateDebugStatus();
+  }
+
+  function rtReportText() {
+    var lines = [];
+    lines.push("Keimling realtime diagnostic report");
+    lines.push("time_local: " + new Date().toString());
+    lines.push("calibration_url: " + rtCalibURL);
+    lines.push("page_url: " + window.location.href);
+    lines.push("transport: " + (callTransport || "-"));
+    if (callLive) {
+      try {
+        lines.push("max_message_bytes: " + getRealtimeEventMaxBytes());
+        lines.push("image_event_budget_bytes: " + getRealtimeInputImageEventBudgetBytes());
+      } catch (e) {}
+    }
+    lines.push("call_max_message_bytes_memorized: " + (callMaxMessageBytes || 0));
+    lines.push("call_live: " + (callLive ? "yes" : "no"));
+    lines.push("realtime_ready: " + (realtimeReady ? "yes" : "no"));
+    var setup = rtLastCallSetup || {};
+    lines.push("realtime_model: " + (setup.model || "-"));
+    lines.push("realtime_voice: " + (setup.voice || "-"));
+    lines.push("realtime_transcription_model: " + (setup.transcription_model || "-"));
+    lines.push("realtime_tools: " + ((setup.tools || []).length));
+    lines.push("realtime_history_items: " + ((setup.history || []).length));
+    lines.push("viewport: " + window.innerWidth + "x" + window.innerHeight + " dpr=" + (window.devicePixelRatio || 1));
+    lines.push("last_shot: " + (rtLastShotInfo || "-"));
+    lines.push("last_provider_ack: " + (rtLastAck || "-"));
+    lines.push("last_provider_error: " + (rtLastError || "-"));
+    lines.push("last_calibration_click: " + (rtLastCalibClick || "-"));
+    lines.push("user_agent: " + (navigator.userAgent || ""));
+    lines.push("--- log ---");
+    return lines.concat(rtLogLines).join("\n");
+  }
+
+  function rtCopyText(text, okText) {
+    function done(ok) {
+      rtSetDebugNote(ok ? okText : "Copy failed — select the text in the report/log box and copy it manually.");
+    }
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text || "";
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      ta.style.top = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(ta);
+      done(ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text || "").then(function () { done(true); }).catch(fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function setRealtimeModelView(shot) {
+    var crop = shot.crop ? " crop=[" + [shot.crop.x, shot.crop.y, shot.crop.w, shot.crop.h].map(function (v) { return Number(v).toFixed(3); }).join(",") + "]" : " full";
+    rtLastShotInfo = "sent=" + shot.width + "x" + shot.height + " (" + (shot.bytes / 1024).toFixed(1) + "KB) source=" + shot.sourceWidth + "x" + shot.sourceHeight + crop;
+    if (rtModelView && shot.url) rtModelView.src = shot.url;
+    if (rtModelViewWrap && shot.url) rtModelViewWrap.hidden = false;
+    rtUpdateDebugStatus();
+  }
+
+  function showProviderError(msg) {
+    rtLastError = String(msg || "");
+    rtLog("PROVIDER ERROR: " + rtLastError);
+  }
+
+  function handleCalibrationClick(p) {
+    if (!p || p.x_pct == null) return;
+    var s = "page_x=" + Number(p.x_pct).toFixed(1) + "% page_y=" + Number(p.y_pct).toFixed(1) + "%";
+    if (p.full_x != null && p.full_y != null) {
+      s += " full_x=" + Number(p.full_x).toFixed(3) + " full_y=" + Number(p.full_y).toFixed(3);
+    }
+    s += (p.label ? " marker=" + p.label : "") +
+      " viewport=" + (p.viewport_w || "?") + "x" + (p.viewport_h || "?");
+    rtLastCalibClick = s;
+    rtLog("CALIBRATION CLICK " + s + (p.seq ? " seq=" + p.seq : ""));
+  }
+
+  function loadCalibrationState() {
+    fetch(apiURL("/api/calibration/state"))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (p) { if (p && p.x_pct != null) handleCalibrationClick(p); })
+      .catch(function () {});
+  }
+
+  if (rtCalibOpenBtn) rtCalibOpenBtn.addEventListener("click", function () {
+    var w = null;
+    try { w = window.open(rtCalibURL, "_blank"); } catch (e) {}
+    if (!w) rtSetDebugNote("Copy the calibration URL and open it in a browser on the upper screen.");
+    else rtSetDebugNote("Calibration opened — press F11 for fullscreen.");
+  });
+  if (rtCalibCopyBtn) rtCalibCopyBtn.addEventListener("click", function () {
+    rtCopyText(rtCalibURL, "Calibration URL copied");
+  });
+  if (rtDebugCopyBtn) rtDebugCopyBtn.addEventListener("click", function () {
+    rtCopyText(rtReportText(), "Report copied — paste it into the chat");
+  });
+  if (rtDebugDetails) rtDebugDetails.addEventListener("toggle", function () {
+    if (rtDebugDetails.open) loadCalibrationState();
+  });
+  rtUpdateDebugStatus();
+
+
   function startCall() {
     if (callLive || !realtimeReady) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -13351,6 +14396,9 @@
       setVoiceStatus("This window cannot open a call. WebSocket is unavailable.");
       return;
     }
+    if (rtDebugDetails && !rtDebugDetails.hidden) rtDebugDetails.open = true;
+    rtLog("call start requested socketMode=" + socketMode);
+    loadCalibrationState();
     if (socketMode) primeCallSpeaker();
     callLive = true;
     callMuted = false;
@@ -13359,10 +14407,20 @@
     callRecovering = false;
     callRecoverCreate = false;
     callPicturePending = false;
+    if (callPictureTimer) clearTimeout(callPictureTimer);
+    callPictureTimer = 0;
+    callMaxMessageBytes = 0;
+    callPictureSeq = 0;
+    callPictureInFlight = false;
+    callLastFrameDigest = "";
+    callPictureCrop = null;
+    callResponseActive = false;
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
     callSessionReady = false;
+    liveUserText = "";
+    liveDelegationSeen = {};
     callGen += 1;
     var gen = callGen;
     setState(agentState);
@@ -13380,13 +14438,38 @@
         .then(function (setup) {
           if (gen !== callGen) return;
           callSetup = setup;
+          rtLastCallSetup = setup;
           if (socketMode) return openCallSocket(setup, gen);
-          return openCallPeer(setup, gen);
+          return openCallPeer(setup, gen).catch(function (err) {
+            if (gen !== callGen) return;
+            var msg = String((err && err.message) || err || "WebRTC failed");
+            rtLog("WebRTC setup failed: " + msg + " — trying WebSocket");
+            if (typeof WebSocket !== "function") throw err;
+            if (callPC) { try { callPC.close(); } catch (e) {} callPC = null; }
+            if (callAudio) { try { callAudio.srcObject = null; } catch (e) {} callAudio = null; }
+            callDC = null;
+            callDCOpen = false;
+            callSessionReady = false;
+            callConfigured = false;
+            callSeeded = false;
+            callTransport = "";
+            if (!callSpeakEl) primeCallSpeaker();
+            return openCallSocket(setup, gen).catch(function (err2) {
+              var msg2 = String((err2 && err2.message) || err2 || "WebSocket failed");
+              throw new Error("WebRTC: " + msg + "; WebSocket: " + msg2);
+            });
+          });
         });
     }).catch(function (err) {
       if (gen !== callGen) return;
-      hangUpCall(String((err && err.message) || err || "Call failed"));
+      var msg = String((err && err.message) || err || "Call failed");
+      rtLog("call setup failed: " + msg);
+      hangUpCall(msg);
     });
+  }
+
+  function callIsLive() {
+    return !!(callSetup && callSetup.live);
   }
 
   function callSocketURL() {
@@ -13399,17 +14482,39 @@
 
   function openCallSocket(setup, gen) {
     callTransport = "ws";
-    var ws = new WebSocket(callSocketURL());
+    rtLog("transport=ws websocket");
+    var ws;
+    try {
+      ws = new WebSocket(callSocketURL());
+    } catch (e) {
+      rtLog("websocket create failed: " + ((e && e.message) || e));
+      return Promise.reject(e);
+    }
     var ch = {
       readyState: "connecting",
       send: function (s) { if (ws.readyState === 1) ws.send(s); },
       close: function () { try { ws.close(); } catch (e) {} },
     };
     callDC = ch;
+    var opened = false;
+    return new Promise(function (resolve, reject) {
     ws.onopen = function () {
+      opened = true;
       if (gen !== callGen) { try { ws.close(); } catch (e) {} return; }
       ch.readyState = "open";
       callDCOpen = true;
+      if (callIsLive()) {
+        var sess = callSetup && callSetup.live_session;
+        if (!sess) {
+          setVoiceStatus("Live session setup is missing.");
+          reject(new Error("Live session setup missing"));
+          return;
+        }
+        rtLog("live websocket session.start model=" + (sess.model || "?") + " voice=" + (sess.voice || (sess.audio && sess.audio.output && sess.audio.output.voice) || "?"));
+        ws.send(JSON.stringify({ type: "session.start", event_id: "event_start", session: sess }));
+        resolve();
+        return;
+      }
       maybeConfigureCall(gen);
       setTimeout(function () {
         if (gen !== callGen || callSessionReady) return;
@@ -13423,17 +14528,21 @@
       callLimitTimer = setTimeout(function () {
         if (callLive) hangUpCall("The call ended after 60 minutes. The transcript stays in the chat.");
       }, 59 * 60 * 1000);
+      resolve();
     };
     ws.onmessage = function (e) { onCallEvent(typeof e.data === "string" ? e.data : "", gen); };
     ws.onerror = function () {
       if (gen !== callGen) return;
       setVoiceStatus("The call could not connect.");
+      rtLog("websocket error before open=" + (!opened));
+      if (!opened) reject(new Error("WebSocket connection failed"));
     };
     ws.onclose = function () {
       if (gen !== callGen) return;
+      if (!opened) { reject(new Error("WebSocket connection failed")); return; }
       hangUpCall("The call disconnected.");
     };
-    return Promise.resolve();
+    });
   }
 
   function resampleTo24k(input, rate) {
@@ -13494,7 +14603,11 @@
       if (!pcm.length) return;
       if (callMuted) pcm = new Float32Array(pcm.length);
       else callSentAudio = true;
-      callDC.send(JSON.stringify({ type: "input_audio_buffer.append", audio: pcm16Base64(pcm) }));
+      if (callIsLive()) {
+        callDC.send(JSON.stringify({ type: "session.input_audio.append", audio: pcm16Base64(pcm) }));
+      } else {
+        callDC.send(JSON.stringify({ type: "input_audio_buffer.append", audio: pcm16Base64(pcm) }));
+      }
     };
   }
 
@@ -13532,6 +14645,7 @@
 
   function openCallPeer(setup, gen) {
     callTransport = "webrtc";
+    rtLog("transport=webrtc data channel");
     var pc = new RTCPeerConnection();
     callPC = pc;
     callAudio = document.createElement("audio");
@@ -13540,8 +14654,29 @@
     callMic.getTracks().forEach(function (t) { pc.addTrack(t, callMic); });
     var dc = pc.createDataChannel("oai-events");
     callDC = dc;
+    function noteCallMaxMessage() {
+      var live = pc && pc.sctp && pc.sctp.maxMessageSize;
+      if (live && isFinite(live) && live > 0) {
+        live = Number(live);
+        if (live !== callMaxMessageBytes) {
+          callMaxMessageBytes = live;
+          console.log("[realtime] sctp.maxMessageSize", live, "bytes");
+        }
+      }
+    }
+    if (pc.addEventListener) {
+      pc.addEventListener("connectionstatechange", noteCallMaxMessage);
+      pc.addEventListener("iceconnectionstatechange", noteCallMaxMessage);
+    }
+    var maxPoll = setInterval(function () {
+      if (!callLive || callPC !== pc) { clearInterval(maxPoll); return; }
+      noteCallMaxMessage();
+      if (callMaxMessageBytes > 0) clearInterval(maxPoll);
+    }, 500);
     dc.onopen = function () {
+      noteCallMaxMessage();
       callDCOpen = true;
+      if (callIsLive()) return; // Wait for session.started from the Live session.
       maybeConfigureCall(gen);
       setTimeout(function () {
         if (gen !== callGen || callSessionReady) return;
@@ -13566,6 +14701,9 @@
       return pc.setRemoteDescription({ type: "answer", sdp: j.sdp });
     }).then(function () {
       if (gen !== callGen) return;
+      noteCallMaxMessage();
+      setTimeout(noteCallMaxMessage, 400);
+      if (callIsLive()) return; // session.started activates the Live call.
       setVoiceStatus("Live");
       setState(agentState);
       if (callLimitTimer) clearTimeout(callLimitTimer);
@@ -13595,6 +14733,18 @@
   function maybeConfigureCall(gen) {
     if (gen !== callGen || !callSessionReady || !callDC || callDC.readyState !== "open" || !callSetup) return;
     var setup = callSetup;
+    if (callIsLive()) {
+      if (callConfigured) return;
+      rtLog("live call setup model=" + (setup.model || "?") + " voice=" + (setup.voice || "?") + " delegation=client");
+      callConfigured = true;
+      liveUserText = "";
+      liveDelegationSeen = {};
+      var liveQueued = callQueue;
+      callQueue = [];
+      liveQueued.forEach(function (text) { sendCallText(text); });
+      return;
+    }
+    if (!callConfigured) rtLog("call setup model=" + (setup.model || "?") + " voice=" + (setup.voice || "?") + " transcription=" + (setup.transcription_model || "?") + " tools=" + ((setup.tools || []).length) + " history=" + ((setup.history || []).length));
     var audioIn = {
       transcription: { model: setup.transcription_model || "gpt-4o-mini-transcribe" },
       turn_detection: { type: "semantic_vad", eagerness: "medium", interrupt_response: true, create_response: true },
@@ -13630,6 +14780,7 @@
     var queued = callQueue;
     callQueue = [];
     queued.forEach(function (text) { sendCallText(text); });
+    if (screenSaw) noteScreenFrameForCall();
   }
 
   function speakText(text) {
@@ -13644,12 +14795,23 @@
 
   function sendCallText(text) {
     if (!callDC || callDC.readyState !== "open") return;
-    sendCallPicture();
-    callDC.send(JSON.stringify({
-      type: "conversation.item.create",
-      item: { type: "message", role: "user", content: [{ type: "input_text", text: text }] },
-    }));
-    callDC.send(JSON.stringify({ type: "response.create" }));
+    if (callIsLive()) {
+      liveUserText = (liveUserText ? liveUserText + "\n" : "") + text;
+      callDC.send(JSON.stringify({
+        type: "session.thinking.append",
+        delegation_id: null,
+        content: 'The caller typed: "' + text + '". Reply aloud now. If it asks for work that needs the screen, files, tools, or actions, delegate it to the client backend.',
+      }));
+      return;
+    }
+    Promise.resolve(sendCallPicture()).then(function () {
+      if (!callLive || !callDC || callDC.readyState !== "open") return;
+      callDC.send(JSON.stringify({
+        type: "conversation.item.create",
+        item: { type: "message", role: "user", content: [{ type: "input_text", text: text }] },
+      }));
+      callDC.send(JSON.stringify({ type: "response.create" }));
+    }).catch(function () {});
   }
 
   function onCallEvent(raw, gen) {
@@ -13657,17 +14819,83 @@
     var ev = {};
     try { ev = JSON.parse(raw); } catch (e) { return; }
     var type = ev.type || "";
+    if (callIsLive()) {
+      if (type === "session.started") {
+        rtLog("provider session.started");
+        activateLiveSession(gen);
+        return;
+      }
+      if (type === "session.closed") {
+        rtLog("provider session.closed");
+        return;
+      }
+      if (type === "session.created" || type === "session.updated") {
+        rtLog("provider " + type);
+        return;
+      }
+      if (type === "error") {
+        var liveMsg = String((ev.error && (ev.error.message || ev.error.code)) || ev.message || "Call error");
+        showProviderError(liveMsg);
+        setVoiceStatus(liveMsg);
+        rtLog("live error: " + rtShort(liveMsg, 220));
+        return;
+      }
+      if (type === "session.input_transcript.delta") {
+        var inPiece = ev.delta || "";
+        if (!inPiece) return;
+        if (assistantLive) {
+          finishLiveLine("assistant");
+          assistantLive = "";
+        }
+        liveUserText += inPiece;
+        if (liveUserText.length > 4000) liveUserText = liveUserText.slice(-4000);
+        userLive += inPiece;
+        showCallLine("user", userLive, false);
+        return;
+      }
+      if (type === "session.output_transcript.delta") {
+        var outPiece = ev.delta || "";
+        if (!outPiece) return;
+        assistantLive += outPiece;
+        showCallLine("assistant", assistantLive, false);
+        return;
+      }
+      if (type === "session.delegation.created") {
+        handleLiveDelegation(ev, gen);
+        return;
+      }
+      // Nested Responses events belong to Responses delegation; this adapter
+      // uses client delegation. Ignore Realtime-only events as well.
+      return;
+    }
+    if (type === "session.created" || type === "session.started" || type === "session.updated") {
+      rtLog("provider " + type);
+    }
+    if (type === "conversation.item.added" || type === "conversation.item.created" || type === "conversation.item.done") {
+      var ackID = ev.item && ev.item.id ? String(ev.item.id) : "";
+      if (ackID && (ackID === screenCallItem || ackID.indexOf("screen_") === 0)) {
+        rtLastAck = type + " " + ackID;
+        rtLog("provider ACK " + type + " id=" + ackID);
+      }
+    }
     if (type === "session.created" || type === "session.started") {
       callSessionReady = true;
       maybeConfigureCall(gen);
     }
     if (type === "error") {
       var msg = String((ev.error && (ev.error.message || ev.error.code)) || "Call error");
+      showProviderError(msg);
       if (isEmptyAudioError(msg) || isNoResponseError(msg)) return;
       if (isActiveResponseError(msg)) {
         if (callPictureAt && Date.now() - callPictureAt < 1500) {
           callPictureAt = 0;
           callPicturePending = true;
+          setTimeout(function () {
+            if (callPicturePending && callLive) {
+              callPicturePending = false;
+              pumpCallPicture();
+            }
+          }, 1600);
           return;
         }
         if (callRecovering || !callDC || callDC.readyState !== "open") return;
@@ -13680,6 +14908,7 @@
       return;
     }
     if (type === "response.created") {
+      callResponseActive = true;
       callRecovering = false;
       callRecoverCreate = false;
       callResponseSpeak = callSpeak;
@@ -13696,15 +14925,32 @@
     if (type === "response.output_item.added" && ev.item && ev.item.id) callAudioItem = ev.item.id;
     if (type === "input_audio_buffer.speech_started") {
       callUserSpeaking = true;
+      callPictureCrop = null;
       bargeInCall();
-      if (!sendCallPicture()) callPicturePending = true;
+      requestCallPicture();
     }
     if (type === "input_audio_buffer.speech_stopped") {
       callUserSpeaking = false;
       flushCallBgComment();
+      if (callLive) {
+        if (callPicturePending) {
+          callPicturePending = false;
+          pumpCallPicture();
+        } else {
+          noteScreenFrameForCall();
+        }
+      }
     }
     if (type === "response.cancelled") {
-      if (callPicturePending && callUserSpeaking) sendCallPicture();
+      callResponseActive = false;
+      if (callPicturePending) {
+        if (callUserSpeaking) {
+          sendCallPicture();
+        } else {
+          callPicturePending = false;
+          scheduleCallPicture(40);
+        }
+      }
       var create = callRecoverCreate && !callUserSpeaking;
       callRecoverCreate = false;
       if (!create) callRecovering = false;
@@ -13740,6 +14986,7 @@
       assistantLive = "";
     }
     if (type === "response.done") {
+      callResponseActive = false;
       var resp = ev.response || {};
       if (!assistantSaved) {
         var said = "";
@@ -13758,8 +15005,15 @@
       (resp.output || []).forEach(function (item) {
         if (item && item.type === "function_call" && item.call_id && !callSeen[item.call_id]) calls.push(item);
       });
+      assistantLive = "";
       if (calls.length && callSpeak === callResponseSpeak) runCallTools(calls, gen);
       else flushCallBgComment();
+      if (callPicturePending) {
+        callPicturePending = false;
+        scheduleCallPicture(40);
+      } else if (callLive) {
+        noteScreenFrameForCall();
+      }
     }
   }
 
@@ -13790,22 +15044,93 @@
     }
   }
 
+  function activateLiveSession(gen) {
+    if (gen !== callGen || !callLive) return;
+    callSessionReady = true;
+    if (callTransport === "ws") startPCMCapture(gen);
+    maybeConfigureCall(gen);
+    setVoiceStatus("Live");
+    setState(agentState);
+    if (!callLimitTimer) {
+      callLimitTimer = setTimeout(function () {
+        if (callLive) hangUpCall("The call ended after 60 minutes. The transcript stays in the chat.");
+      }, 59 * 60 * 1000);
+    }
+  }
+
+  function sendLiveCommentary(delegationID, content) {
+    content = String(content || "").trim();
+    if (!content || !callDC || callDC.readyState !== "open") return;
+    try {
+      callDC.send(JSON.stringify({
+        type: "session.commentary.append",
+        event_id: "result_" + delegationID + "_" + Date.now(),
+        delegation_id: delegationID,
+        content: content,
+      }));
+    } catch (e) {
+      rtLog("commentary append failed: " + ((e && e.message) || e));
+    }
+  }
+
+  function handleLiveDelegation(ev, gen) {
+    if (gen !== callGen || !callLive) return;
+    var d = ev.delegation || {};
+    var id = String(d.id || "");
+    if (!id || liveDelegationSeen[id]) return;
+    liveDelegationSeen[id] = true;
+    var text = String(liveUserText || "").trim();
+    liveUserText = "";
+    finishLiveLine("user");
+    finishLiveLine("assistant");
+    userLive = "";
+    assistantLive = "";
+    if (!text) {
+      sendLiveCommentary(id, "I did not catch the request. Please say it again.");
+      return;
+    }
+    rtLog("live delegation " + id + " text=" + rtShort(text, 180));
+    fetch(apiURL("/api/live/delegate"), {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ delegation_id: id, text: text }),
+    }).then(readJSONResponse).then(function (j) {
+      if (gen !== callGen || !callLive) return;
+      var out = String((j && j.output) || "").trim() || "Done.";
+      rtLog("live delegation result " + rtShort(out, 180));
+      sendLiveCommentary(id, out);
+    }).catch(function (err) {
+      if (gen !== callGen || !callLive) return;
+      var note = String((err && err.message) || err || "unknown error");
+      rtLog("live delegation failed: " + rtShort(note, 200));
+      sendLiveCommentary(id, "The task failed: " + note);
+    });
+  }
+
   function showCallLine(role, text, done) {
     text = String(text || "");
     if (!text.trim()) return;
+    var line = null;
     for (var i = messages.length - 1; i >= 0; i--) {
       var m = messages[i];
       if (m.live && m.role === role && !m.liveDone) {
-        m.text = text;
-        m.streaming = !done;
-        m.liveDone = !!done;
-        renderThread();
-        if (role === "user") scrollTranscriptToEnd();
-        else followTranscript();
-        return;
+        line = m;
+        // The active stream belongs at the bottom of the normal transcript,
+        // even when tool cards arrived while it was being spoken.
+        if (i !== messages.length - 1) {
+          messages.splice(i, 1);
+          messages.push(line);
+        }
+        break;
       }
     }
-    messages.push({ role: role, text: text, live: true, streaming: !done, liveDone: !!done });
+    if (line) {
+      line.text = text;
+      line.streaming = !done;
+      line.liveDone = !!done;
+    } else {
+      messages.push({ role: role, text: text, live: true, streaming: !done, liveDone: !!done });
+    }
     renderThread();
     if (role === "user") scrollTranscriptToEnd();
     else followTranscript();
@@ -13837,12 +15162,14 @@
 
   function commitCallInput() {
     if (!callDC || callDC.readyState !== "open") return;
+    if (callIsLive()) return;
     if (callTransport === "ws" && !callSentAudio) return;
     callSentAudio = false;
     callDC.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
   }
 
   function flushCallBgComment() {
+    if (callIsLive()) return;
     if (!callBgComment || !callLive || !callDC || callDC.readyState !== "open") return;
     if (callUserSpeaking || assistantLive) return;
     var text = callBgComment;
@@ -13852,6 +15179,20 @@
       item: { type: "message", role: "user", content: [{ type: "input_text", text: text }] },
     }));
     callDC.send(JSON.stringify({ type: "response.create" }));
+  }
+
+  function applyRealtimeScreenFrameTool(item, output) {
+    if (!/^Fresh screen frame/.test(output || "")) {
+      rtLog("screen_frame failed: " + rtShort(output, 160));
+      return Promise.resolve();
+    }
+    var args = {};
+    try { args = JSON.parse(item.arguments || "{}"); } catch (e) { args = {}; }
+    callPictureCrop = normalizeCallCrop(args.x, args.y, args.w, args.h);
+    rtLog("screen_frame crop=" + callCropKey(callPictureCrop));
+    if (!callLive || !screenSaw || !callDC || callDC.readyState !== "open" || !callConfigured) return Promise.resolve();
+    callPicturePending = false;
+    return sendCallPicture(true).catch(function () {});
   }
 
   function runCallTools(calls, gen) {
@@ -13901,6 +15242,7 @@
       flushCallBgComment();
     }
     jobs.forEach(function (job) {
+      rtLog("tool " + job.item.name + " " + rtShort(job.item.arguments || "{}", 220));
       fetch(apiURL("/api/realtime/tool"), {
         method: "POST",
         headers: headers(),
@@ -13908,11 +15250,21 @@
       }).then(readJSONResponse).then(function (j) {
         job.done = true;
         job.output = (j && j.output) || "";
-        if (job.released) noteLater(job);
-        else release();
+        rtLog("tool result " + job.item.name + ": " + rtShort(job.output, 220));
+        var frameDone = Promise.resolve();
+        if (job.item.name === "screen_frame") {
+          frameDone = applyRealtimeScreenFrameTool(job.item, job.output);
+        } else if (/^screen_(click|scroll|key|type|annotate)$/.test(job.item.name || "")) {
+          noteScreenFrameForCall();
+        }
+        frameDone.catch(function () {}).then(function () {
+          if (job.released) noteLater(job);
+          else release();
+        });
       }).catch(function (err) {
         job.done = true;
         job.output = "INTERRUPTED: " + String((err && err.message) || err);
+        rtLog("tool failed " + job.item.name + ": " + rtShort(job.output, 220));
         if (job.released) noteLater(job);
         else release();
       });
@@ -13924,6 +15276,7 @@
   }
 
   function truncateHeardAudio() {
+    if (callIsLive()) return;
     if (callTransport !== "ws" || !callAudioItem || !callDC || callDC.readyState !== "open") return;
     var played = 0;
     if (callSpeakEl && isFinite(callSpeakEl.currentTime)) played = Math.max(0, callSpeakEl.currentTime - (callRespAt || 0));
@@ -13940,7 +15293,7 @@
   // file it already buffered, or the rest of the sentence keeps playing.
   function bargeInCall() {
     truncateHeardAudio();
-    if (callTransport !== "ws") return;
+    if (callTransport !== "ws" || callIsLive()) return;
     stopCallPlayback();
     callRespAt = 0;
     if (callLive) primeCallSpeaker();
@@ -13949,7 +15302,7 @@
   function cancelCallSpeech() {
     callSpeak += 1;
     truncateHeardAudio();
-    if (callDC && callDC.readyState === "open") callDC.send(JSON.stringify({ type: "response.cancel" }));
+    if (!callIsLive() && callDC && callDC.readyState === "open") callDC.send(JSON.stringify({ type: "response.cancel" }));
     stopCallPlayback();
     if (callTransport === "ws" && callLive) primeCallSpeaker();
     fetch(apiURL("/api/stop?thread=" + encodeURIComponent(currentThreadID || "")), { method: "POST", headers: headers() }).catch(function () {});
@@ -13966,6 +15319,9 @@
 
   function hangUpCall(note) {
     callGen += 1;
+    if (callIsLive() && callDC && callDC.readyState === "open") {
+      try { callDC.send(JSON.stringify({ type: "session.close" })); } catch (e) {}
+    }
     callLive = false;
     callMuted = false;
     callSentAudio = false;
@@ -13973,6 +15329,14 @@
     callRecovering = false;
     callRecoverCreate = false;
     callPicturePending = false;
+    if (callPictureTimer) clearTimeout(callPictureTimer);
+    callPictureTimer = 0;
+    callMaxMessageBytes = 0;
+    callPictureSeq = 0;
+    callPictureInFlight = false;
+    callLastFrameDigest = "";
+    callPictureCrop = null;
+    callResponseActive = false;
     callConfigured = false;
     callSeeded = false;
     callDCOpen = false;
@@ -13983,6 +15347,8 @@
     callUserSaved = {};
     assistantLive = "";
     userLive = "";
+    liveUserText = "";
+    liveDelegationSeen = {};
     if (callLimitTimer) clearTimeout(callLimitTimer);
     callLimitTimer = 0;
     callTransport = "";
@@ -13998,6 +15364,8 @@
     callAudio = null;
     fetch(apiURL("/api/realtime/end"), { method: "POST", headers: headers() }).catch(function () {});
     setVoiceStatus(note || "");
+    rtLog("call ended" + (note ? ": " + note : ""));
+    rtUpdateDebugStatus();
     setState(agentState);
   }
 
@@ -14066,14 +15434,23 @@
   var screenBtn = document.getElementById("screen-share");
   var screenPreview = document.getElementById("screen-preview");
   var screenFrame = document.getElementById("screen-frame");
+  var screenOverlay = document.getElementById("screen-overlay");
+  var screenAgentBadge = document.getElementById("screen-agent-badge");
+  var screenPauseBtn = document.getElementById("screen-pause");
   var screenDismiss = document.getElementById("screen-dismiss");
   var screenBusy = false;
   var screenAbort = null;
   var screenObjectURL = "";
   var screenSaw = false;
+  var screenPaused = false;
   var screenGen = 0;
   var screenLatest = null;
   var screenCallItem = "";
+  var screenOverlayCursor = null;
+  var screenOverlayCursorTimer = 0;
+  var screenOverlayX = 0.5;
+  var screenOverlayY = 0.5;
+  if (screenFrame) screenFrame.onload = function () { if (callLive) noteScreenFrameForCall(); };
 
   function concatBytes(a, b) {
     var out = new Uint8Array(a.length + b.length);
@@ -14082,40 +15459,493 @@
     return out;
   }
 
-  function scaledScreenDataURL(edge, quality) {
-    var img = screenFrame;
-    if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight) return "";
-    var scale = Math.min(1, edge / Math.max(img.naturalWidth, img.naturalHeight));
-    var canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    var ctx = canvas.getContext("2d");
-    if (!ctx) return "";
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    try {
-      return canvas.toDataURL("image/jpeg", quality);
-    } catch (e) {
-      return "";
+  var realtimeTextEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+
+  function utf8ByteLength(text) {
+    if (realtimeTextEncoder) return realtimeTextEncoder.encode(text).byteLength;
+    return unescape(encodeURIComponent(text)).length;
+  }
+
+  function canvasToBlob(canvas, quality) {
+    return new Promise(function (resolve) {
+      if (!canvas || typeof canvas.toBlob !== "function") { resolve(null); return; }
+      try {
+        canvas.toBlob(function (blob) { resolve(blob || null); }, "image/jpeg", quality);
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  }
+
+  function blobToDataURL(blob) {
+    return new Promise(function (resolve) {
+      try {
+        var fr = new FileReader();
+        fr.onload = function () { resolve(typeof fr.result === "string" ? fr.result : ""); };
+        fr.onerror = function () { resolve(""); };
+        fr.readAsDataURL(blob);
+      } catch (e) {
+        resolve("");
+      }
+    });
+  }
+
+  function frameDigest(bytes) {
+    if (!bytes || !bytes.length) return "";
+    var h = 2166136261 >>> 0;
+    var step = Math.max(1, Math.floor(bytes.length / 2048));
+    for (var i = 0; i < bytes.length; i += step) {
+      h ^= bytes[i];
+      h = Math.imul(h, 16777619) >>> 0;
     }
+    return h.toString(16) + ":" + bytes.length;
+  }
+
+  function getRealtimeSctpMaxMessageBytes() {
+    var live = callPC && callPC.sctp && callPC.sctp.maxMessageSize;
+    if (live && isFinite(live) && live > 0) {
+      live = Number(live);
+      if (live !== callMaxMessageBytes) {
+        callMaxMessageBytes = live;
+        console.log("[realtime] sctp.maxMessageSize", live, "bytes");
+      }
+      return live;
+    }
+    if (callMaxMessageBytes > 0) return callMaxMessageBytes;
+    return 65536;
+  }
+
+  // WebSocket transport does not use SCTP. The server proxy rejects frames
+  // over 8 MiB (realtime_ws.go readWSFrame), so use that as its ceiling.
+  function getRealtimeEventMaxBytes() {
+    if (callTransport === "ws") return 8 * 1024 * 1024;
+    return getRealtimeSctpMaxMessageBytes();
+  }
+
+  function getRealtimeInputImageEventBudgetBytes() {
+    var max = getRealtimeEventMaxBytes();
+    return Math.max(4096, Math.floor(max * 0.85) - 1200);
+  }
+
+  function realtimeInputImageEvent(eventId, inputText, dataUrl) {
+    return {
+      type: "conversation.item.create",
+      item: {
+        id: eventId,
+        type: "message",
+        role: "user",
+        content: [
+          { type: "input_text", text: inputText },
+          { type: "input_image", image_url: dataUrl, detail: "high" },
+        ],
+      },
+    };
+  }
+
+  // Encode a frame as a conversation.item.create event that fits the transport
+  // byte budget. Prefer resolution over JPEG quality: hold the scale while the
+  // quality ladder descends, then move to the next smaller scale.
+  function normalizeCallCrop(x, y, w, h) {
+    function n(v) {
+      v = Number(v);
+      if (!isFinite(v)) return 0;
+      return Math.max(0, Math.min(1, v));
+    }
+    var cx = n(x), cy = n(y), cw = n(w), ch = n(h);
+    if (cw <= 0 || ch <= 0) return null;
+    if (cx <= 0 && cy <= 0 && cw >= 1 && ch >= 1) return null;
+    return { x: cx, y: cy, w: cw, h: ch };
+  }
+
+  function callCropKey(crop) {
+    if (!crop) return "full";
+    return [crop.x, crop.y, crop.w, crop.h].map(function (v) { return Number(v).toFixed(4); }).join(",");
+  }
+
+  function drawRealtimeCoordinateGrid(ctx, cw, ch, full) {
+    var font = Math.max(12, Math.min(72, Math.round(Math.min(cw, ch) / 30)));
+    ctx.save();
+    ctx.lineWidth = Math.max(2, Math.round(font / 18));
+    ctx.strokeStyle = "rgba(0, 230, 255, 0.55)";
+    ctx.font = "bold " + font + "px sans-serif";
+    ctx.textBaseline = "top";
+    function label(text, x, y) {
+      var tw = 0;
+      try { tw = ctx.measureText(text).width || 0; } catch (e) {}
+      if (!tw) tw = font * 2.4;
+      x = Math.max(2, Math.min(cw - tw - 2, x));
+      y = Math.max(2, Math.min(ch - font - 2, y));
+      var pad = Math.max(2, Math.round(font * 0.16));
+      ctx.fillStyle = "rgba(0, 0, 0, 0.72)";
+      ctx.fillRect(x - pad, y - Math.round(pad * 0.4), tw + pad * 2, font + pad);
+      ctx.fillStyle = "#aefcff";
+      ctx.fillText(text, x, y);
+    }
+    var majorW = Math.max(2, Math.round(font / 18));
+    for (var i = 0; i <= 20; i++) {
+      var v = i / 20;
+      if (v < full.x - 1e-6 || v > full.x + full.w + 1e-6) continue;
+      var major = i % 2 === 0;
+      ctx.lineWidth = major ? majorW : Math.max(1, Math.round(majorW / 2));
+      ctx.strokeStyle = major ? "rgba(0, 230, 255, 0.55)" : "rgba(0, 230, 255, 0.28)";
+      var px = Math.round((v - full.x) / full.w * (cw - 1)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, ch);
+      ctx.stroke();
+    }
+    for (var i = 0; i <= 20; i++) {
+      var v = i / 20;
+      if (v < full.y - 1e-6 || v > full.y + full.h + 1e-6) continue;
+      var major = i % 2 === 0;
+      ctx.lineWidth = major ? majorW : Math.max(1, Math.round(majorW / 2));
+      ctx.strokeStyle = major ? "rgba(0, 230, 255, 0.55)" : "rgba(0, 230, 255, 0.28)";
+      var py = Math.round((v - full.y) / full.h * (ch - 1)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, py);
+      ctx.lineTo(cw, py);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(0, 230, 255, 0.55)";
+    ctx.lineWidth = majorW;
+    for (var i = 0; i <= 10; i++) {
+      var v = i / 10;
+      if (v < full.x - 1e-6 || v > full.x + full.w + 1e-6) continue;
+      var px = Math.round((v - full.x) / full.w * (cw - 1));
+      label(v.toFixed(1), px + Math.round(font * 0.22), 2);
+    }
+    for (var i = 0; i <= 10; i++) {
+      var v = i / 10;
+      if (v < full.y - 1e-6 || v > full.y + full.h + 1e-6) continue;
+      var py = Math.round((v - full.y) / full.h * (ch - 1));
+      label(v.toFixed(1), 2, py + Math.round(font * 0.22));
+    }
+    ctx.restore();
+  }
+
+  async function encodeBlobForRealtimeInputImage(blob, eventId, labelFor, crop) {
+    var bmp;
+    try {
+      bmp = await createImageBitmap(blob);
+    } catch (e) {
+      return null;
+    }
+    if (!bmp || !bmp.width || !bmp.height) return null;
+    try {
+      var max = getRealtimeEventMaxBytes();
+      var budget = getRealtimeInputImageEventBudgetBytes();
+      var scales = [1, 0.75, 0.5, 0.38, 0.28, 0.2];
+      var quals = [0.85, 0.72, 0.58, 0.45, 0.32, 0.24];
+      var sx = 0, sy = 0, sw = bmp.width, sh = bmp.height;
+      if (crop) {
+        sx = Math.max(0, Math.min(bmp.width - 1, Math.round(crop.x * bmp.width)));
+        sy = Math.max(0, Math.min(bmp.height - 1, Math.round(crop.y * bmp.height)));
+        sw = Math.max(1, Math.min(bmp.width - sx, Math.round(crop.w * bmp.width)));
+        sh = Math.max(1, Math.min(bmp.height - sy, Math.round(crop.h * bmp.height)));
+      }
+      var actualCrop = (sx === 0 && sy === 0 && sw === bmp.width && sh === bmp.height) ? null : {
+        x: sx / bmp.width, y: sy / bmp.height, w: sw / bmp.width, h: sh / bmp.height,
+      };
+      var cropUpscale = actualCrop ? Math.min(4, 1600 / Math.max(1, Math.max(sw, sh))) : 1;
+      var canvas = document.createElement("canvas");
+      var ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      for (var si = 0; si < scales.length; si++) {
+        var scale = scales[si] * cropUpscale;
+        var cw = Math.max(1, Math.round(sw * scale));
+        var ch = Math.max(1, Math.round(sh * scale));
+        canvas.width = cw;
+        canvas.height = ch;
+        try { ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, cw, ch); } catch (e) { continue; }
+        drawRealtimeCoordinateGrid(ctx, cw, ch, actualCrop || { x: 0, y: 0, w: 1, h: 1 });
+        for (var qi = 0; qi < quals.length; qi++) {
+          var jpg = await canvasToBlob(canvas, quals[qi]);
+          if (!jpg) continue;
+          var dataUrl = await blobToDataURL(jpg);
+          if (!dataUrl || dataUrl.indexOf("data:image/jpeg;base64,") !== 0) continue;
+          var inputText = labelFor(cw, ch, actualCrop);
+          var json = JSON.stringify(realtimeInputImageEvent(eventId, inputText, dataUrl));
+          var bytes = utf8ByteLength(json);
+          if (bytes <= budget && bytes <= max) {
+            return {
+              json: json, bytes: bytes, url: dataUrl,
+              width: cw, height: ch,
+              sourceWidth: sw, sourceHeight: sh,
+              fullWidth: bmp.width, fullHeight: bmp.height,
+              crop: actualCrop,
+            };
+          }
+        }
+      }
+      return null;
+    } finally {
+      if (bmp && typeof bmp.close === "function") { try { bmp.close(); } catch (e) {} }
+    }
+  }
+
+  function sendRealtimeDataChannelJson(json) {
+    return new Promise(function (resolve) {
+      if (!callDC || callDC.readyState !== "open") { resolve(false); return; }
+      var bytes = utf8ByteLength(json);
+      var max = getRealtimeEventMaxBytes();
+      if (bytes > max) {
+        console.warn("[realtime] event dropped: exceeds max message bytes", { bytes: bytes, max: max });
+        rtLog("EVENT TOO LARGE bytes=" + bytes + " max=" + max);
+        resolve(false);
+        return;
+      }
+      var threshold = Math.max(8192, Math.floor(max / 4));
+      try {
+        if ("bufferedAmountLowThreshold" in callDC) callDC.bufferedAmountLowThreshold = threshold;
+      } catch (e) {}
+      var done = false;
+      var timer = null;
+      function cleanup() {
+        if (timer) { clearTimeout(timer); timer = null; }
+        try {
+          if (callDC && callDC.removeEventListener) callDC.removeEventListener("bufferedamountlow", onLow);
+        } catch (e) {}
+      }
+      function finish(ok) {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(ok);
+      }
+      function doSend() {
+        if (!callDC || callDC.readyState !== "open") { finish(false); return; }
+        try {
+          callDC.send(json);
+          finish(true);
+        } catch (err) {
+          console.warn("[realtime] data channel send failed", err);
+          rtLog("SEND ERROR: " + ((err && err.message) || err));
+          setVoiceStatus("Frame could not be sent – try a lower frame rate");
+          finish(false);
+        }
+      }
+      function onLow() {
+        if (!callDC) { finish(false); return; }
+        var buffered = typeof callDC.bufferedAmount === "number" ? callDC.bufferedAmount : 0;
+        if (buffered <= threshold) doSend();
+      }
+      var buffered = typeof callDC.bufferedAmount === "number" ? callDC.bufferedAmount : 0;
+      if (buffered <= threshold) { doSend(); return; }
+      if (!callDC.addEventListener) { finish(false); return; }
+      try { callDC.addEventListener("bufferedamountlow", onLow); } catch (e) { finish(false); return; }
+      timer = setTimeout(function () {
+        console.warn("[realtime] data channel drain timed out");
+        rtLog("SEND TIMEOUT: data channel drain waited 8000ms");
+        setVoiceStatus("Frame could not be sent – try a lower frame rate");
+        finish(false);
+      }, 8000);
+    });
   }
 
   var screenTarget = "";
   var screenInput = false;
 
-  function screenShareNote() {
-    var note = "Live screen share. This is the current frame and it replaces the previous one.";
-    if (screenInput) note += " Keyboard and mouse are shared. screen_click, screen_scroll, screen_key, and screen_type act on this picture. x and y are fractions of the picture, from 0 at the left or top to 1 at the right or bottom.";
+  function screenShareNote(width, height, seq, nativeW, nativeH, crop) {
+    var note = "Live screen frame #" + (seq || 0) + " replaces the previous frame.";
+    if (width && height) {
+      note += " Sent " + width + "x" + height + "px";
+      if (nativeW && nativeH && (nativeW !== width || nativeH !== height)) note += " (source " + nativeW + "x" + nativeH + ")";
+      note += ".";
+    }
+    if (crop) {
+      note += " Crop of full frame x=" + crop.x.toFixed(3) + ".." + (crop.x + crop.w).toFixed(3) + ", y=" + crop.y.toFixed(3) + ".." + (crop.y + crop.h).toFixed(3) + "; full_x=" + crop.x.toFixed(3) + "+local_x*" + crop.w.toFixed(3) + ", full_y=" + crop.y.toFixed(3) + "+local_y*" + crop.h.toFixed(3) + ". Click uses full-frame fractions.";
+    } else {
+      note += " Full shared frame.";
+    }
+    note += " Grid: labeled lines every 0.10, minor lines every 0.05; use two decimals and interpolate (between 0.40 and 0.50 = 0.45).";
+    if (screenInput) note += " Keyboard and mouse shared.";
     return note;
+  }
+
+  function paintScreenChrome() {
+    var running = agentState === "running" || agentState === "compacting" || agentState === "awaiting_approval";
+    if (screenAgentBadge) {
+      screenAgentBadge.hidden = !(screenSaw && (screenInput || running || screenPaused));
+      screenAgentBadge.textContent = screenPaused ? "Agent paused" : "Agent controlling";
+    }
+    if (screenPauseBtn) {
+      var show = screenSaw && (running || screenPaused);
+      screenPauseBtn.hidden = !show;
+      screenPauseBtn.textContent = screenPaused ? "Resume" : "Pause";
+      screenPauseBtn.title = screenPaused ? "Resume the running agent" : "Pause the running agent";
+    }
   }
 
   function paintScreenInput() {
     var btn = document.getElementById("screen-input");
-    if (!btn) return;
-    btn.hidden = !screenSaw;
-    btn.setAttribute("aria-pressed", screenInput ? "true" : "false");
-    btn.textContent = screenInput ? "Stop keyboard and mouse" : "Keyboard and mouse";
-    btn.title = screenInput ? "Stop sharing the keyboard and mouse. The picture stays." : "Also share the keyboard and mouse";
+    if (btn) {
+      btn.hidden = !screenSaw;
+      btn.setAttribute("aria-pressed", screenInput ? "true" : "false");
+      btn.textContent = screenInput ? "Stop keyboard and mouse" : "Keyboard and mouse";
+      btn.title = screenInput ? "Stop sharing the keyboard and mouse. The picture stays." : "Also share the keyboard and mouse";
+    }
+    paintScreenChrome();
   }
+
+  function setScreenPaused(paused) {
+    var next = !!paused;
+    var prev = screenPaused;
+    screenPaused = next;
+    paintScreenChrome();
+    fetch(apiURL("/api/pause"), {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ paused: next, thread: currentThreadID || "" }),
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var j = {};
+        try { j = JSON.parse(t); } catch (e) {}
+        if (!r.ok) throw new Error((j && j.message) || t || ("HTTP " + r.status));
+        if (j && typeof j.paused !== "undefined") screenPaused = !!j.paused;
+        paintScreenChrome();
+      });
+    }).catch(function (err) {
+      screenPaused = prev;
+      paintScreenChrome();
+      setScreenStatus("Pause: " + ((err && err.message) || err || "failed"));
+    });
+  }
+
+  function clearScreenOverlay() {
+    if (screenOverlay) while (screenOverlay.firstChild) screenOverlay.removeChild(screenOverlay.firstChild);
+    screenOverlayCursor = null;
+    if (screenOverlayCursorTimer) clearTimeout(screenOverlayCursorTimer);
+    screenOverlayCursorTimer = 0;
+  }
+
+  function overlayPct(v) {
+    v = Number(v);
+    if (!isFinite(v)) v = 0;
+    v = Math.max(0, Math.min(1, v));
+    return (v * 100).toFixed(3) + "%";
+  }
+
+  function overlayCursorAt(x, y) {
+    if (!screenOverlay) return;
+    if (!screenOverlayCursor) {
+      screenOverlayCursor = document.createElement("div");
+      screenOverlayCursor.className = "screen-cursor";
+      screenOverlay.appendChild(screenOverlayCursor);
+    }
+    screenOverlayX = Math.max(0, Math.min(1, Number(x) || 0));
+    screenOverlayY = Math.max(0, Math.min(1, Number(y) || 0));
+    screenOverlayCursor.style.left = overlayPct(screenOverlayX);
+    screenOverlayCursor.style.top = overlayPct(screenOverlayY);
+    if (screenOverlayCursorTimer) clearTimeout(screenOverlayCursorTimer);
+    screenOverlayCursorTimer = setTimeout(function () {
+      if (screenOverlayCursor) screenOverlayCursor.remove();
+      screenOverlayCursor = null;
+      screenOverlayCursorTimer = 0;
+    }, 6000);
+  }
+
+  function overlayRipple(x, y) {
+    if (!screenOverlay) return;
+    var el = document.createElement("div");
+    el.className = "screen-ripple";
+    el.style.left = overlayPct(x);
+    el.style.top = overlayPct(y);
+    screenOverlay.appendChild(el);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 850);
+  }
+
+  function overlayActionBadge(x, y, text) {
+    if (!screenOverlay || !text) return;
+    var el = document.createElement("div");
+    el.className = "screen-action-badge";
+    el.style.left = overlayPct(x);
+    el.style.top = overlayPct(y);
+    el.textContent = text;
+    screenOverlay.appendChild(el);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 1800);
+  }
+
+  function handleScreenOverlay(p) {
+    p = p || {};
+    if (!screenOverlay) return;
+    if (p.thread_id && currentThreadID && p.thread_id !== currentThreadID) return;
+    if (!screenSaw && !screenInput) return;
+    var x = p.x != null ? p.x : 0.5;
+    var y = p.y != null ? p.y : 0.5;
+    switch (p.tool) {
+    case "screen_click":
+      overlayCursorAt(x, y);
+      overlayRipple(x, y);
+      overlayActionBadge(x, y, p.button === "right" ? "right click" : p.button === "middle" ? "middle click" : "click");
+      break;
+    case "screen_scroll":
+      overlayCursorAt(x, y);
+      overlayActionBadge(x, y, (p.dy || 0) >= 0 ? "scroll ↓" : "scroll ↑");
+      break;
+    case "screen_key":
+      if (p.x != null && p.y != null) overlayCursorAt(x, y);
+      overlayActionBadge(screenOverlayX, screenOverlayY, "key: " + (p.key || ""));
+      break;
+    case "screen_type":
+      if (p.x != null && p.y != null) overlayCursorAt(x, y);
+      overlayActionBadge(screenOverlayX, screenOverlayY, "type: " + (p.text || ""));
+      break;
+    case "screen_annotate":
+      if (p.clear) {
+        var boxes = screenOverlay.querySelectorAll(".screen-annotation");
+        for (var i = 0; i < boxes.length; i++) boxes[i].remove();
+        break;
+      }
+      var box = document.createElement("div");
+      box.className = "screen-annotation";
+      box.style.left = overlayPct(p.x);
+      box.style.top = overlayPct(p.y);
+      box.style.width = overlayPct(p.w);
+      box.style.height = overlayPct(p.h);
+      if (p.label) {
+        var lab = document.createElement("span");
+        lab.className = "screen-annotation-label";
+        lab.textContent = p.label;
+        box.appendChild(lab);
+      }
+      screenOverlay.appendChild(box);
+      break;
+    }
+  }
+
+  function handleControlEvent(p) {
+    p = p || {};
+    if (p.thread_id && currentThreadID && p.thread_id !== currentThreadID) return;
+    if (typeof p.paused !== "undefined") screenPaused = !!p.paused;
+    paintScreenChrome();
+  }
+
+  var safetyCountdown = document.getElementById("safety-countdown");
+  var safetyCountdownLabel = document.getElementById("safety-countdown-label");
+  var safetyCountdownSeconds = document.getElementById("safety-countdown-seconds");
+  var safetyCountdownCancel = document.getElementById("safety-countdown-cancel");
+
+  function hideSafetyCountdown() {
+    if (safetyCountdown) safetyCountdown.hidden = true;
+  }
+
+  function showSafetyCountdown(p) {
+    if (!safetyCountdown) return;
+    p = p || {};
+    if (p.thread_id && currentThreadID && p.thread_id !== currentThreadID) return;
+    if (p.clear || p.done) {
+      hideSafetyCountdown();
+      return;
+    }
+    if (safetyCountdownLabel) safetyCountdownLabel.textContent = p.label || "Risky action";
+    if (safetyCountdownSeconds) safetyCountdownSeconds.textContent = String(p.seconds != null ? p.seconds : "");
+    safetyCountdown.hidden = false;
+  }
+
+  if (safetyCountdownCancel) safetyCountdownCancel.addEventListener("click", function () {
+    hideSafetyCountdown();
+    stopCurrentRun();
+  });
 
   function setScreenStatus(text) {
     var el = document.getElementById("screen-status");
@@ -14129,54 +15959,139 @@
     selectSidebar("now");
   }
 
-  function screenImageDataURL() {
-    if (!screenLatest || !screenLatest.length) return "";
-    // shortcut: fixed edge and quality, raise them if small text stays unreadable
-    var edge = screenInput ? 1920 : 1280;
-    var quality = pictureQuality / 100;
-    var limit = screenInput ? 500000 : 300000;
-    var url = "";
-    for (var attempt = 0; attempt < 3; attempt++) {
-      url = scaledScreenDataURL(edge, quality);
-      if (url && url.length <= limit) return url;
-      edge = Math.round(edge * 0.7);
-      quality = Math.max(0.5, quality - 0.15);
-    }
-    if (url && url.length <= 600000) return url;
-    return "";
-  }
-
   function forgetCallPicture() {
+    if (callIsLive()) { screenCallItem = ""; return; }
     if (!screenCallItem || !callDC || callDC.readyState !== "open") {
       screenCallItem = "";
       return;
     }
     var id = screenCallItem;
     screenCallItem = "";
-    callDC.send(JSON.stringify({ type: "conversation.item.delete", item_id: id }));
+    try {
+      callDC.send(JSON.stringify({ type: "conversation.item.delete", item_id: id }));
+    } catch (e) {}
   }
 
-  function sendCallPicture() {
-    if (!callLive || !callDC || callDC.readyState !== "open") return false;
-    var picture = screenImageDataURL();
-    if (!picture) return false;
-    forgetCallPicture();
-    callPicturePending = false;
+  function scheduleCallPicture(delay) {
+    if (!callLive || callIsLive() || callPictureTimer) return;
+    callPictureTimer = setTimeout(function () {
+      callPictureTimer = 0;
+      pumpCallPicture();
+    }, delay);
+  }
+
+  async function sendCallPicture(force) {
+    if (callIsLive()) return false;
+    if (!callLive || !callDC || callDC.readyState !== "open" || !callConfigured) return false;
+    if (callResponseActive) { callPicturePending = true; return false; }
+    if (callPictureInFlight) return false;
+    if (!screenLatest || !screenLatest.length) return false;
+    var raw = screenLatest;
+    var digest = frameDigest(raw);
+    var shotKey = digest + "|" + callCropKey(callPictureCrop);
+    if (!force && shotKey === callLastFrameDigest) {
+      callPicturePending = false;
+      callPictureAt = Date.now();
+      return true;
+    }
+    callPictureInFlight = true;
     callPictureAt = Date.now();
-    screenCallItem = "screen_" + Date.now();
-    callDC.send(JSON.stringify({
-      type: "conversation.item.create",
-      item: {
-        id: screenCallItem,
-        type: "message",
-        role: "user",
-        content: [
-          { type: "input_text", text: screenShareNote() },
-          { type: "input_image", image_url: picture },
-        ],
-      },
-    }));
-    return true;
+    var seq = ++callPictureSeq;
+    var eventId = "screen_" + Date.now() + "_" + seq;
+    var nativeW = screenFrame && screenFrame.naturalWidth ? screenFrame.naturalWidth : 0;
+    var nativeH = screenFrame && screenFrame.naturalHeight ? screenFrame.naturalHeight : 0;
+    var previous = screenCallItem;
+    try {
+      var shot = await encodeBlobForRealtimeInputImage(
+        new Blob([raw], { type: "image/jpeg" }),
+        eventId,
+        function (w, h, actualCrop) { return screenShareNote(w, h, seq, nativeW, nativeH, actualCrop); },
+        callPictureCrop
+      );
+      if (!shot) {
+        console.warn("[realtime] screen frame dropped: no JPEG variant fits", {
+          native: [nativeW, nativeH],
+          max: getRealtimeEventMaxBytes(),
+          budget: getRealtimeInputImageEventBudgetBytes(),
+          transport: callTransport,
+        });
+        rtLog("FRAME DROPPED: no JPEG variant fits native=" + nativeW + "x" + nativeH + " max=" + getRealtimeEventMaxBytes() + " budget=" + getRealtimeInputImageEventBudgetBytes());
+        callPicturePending = false;
+        return false;
+      }
+      if (!callLive || !callDC || callDC.readyState !== "open") { callPicturePending = false; return false; }
+      var ok = await sendRealtimeDataChannelJson(shot.json);
+      if (!ok) { callPicturePending = false; return false; }
+      screenCallItem = eventId;
+      callLastFrameDigest = frameDigest(raw) + "|" + callCropKey(shot.crop);
+      callPicturePending = false;
+      callPictureAt = Date.now();
+      try {
+        var preview = document.getElementById("screen-preview");
+        if (preview) {
+          preview.title = "Sent " + shot.width + "x" + shot.height + " (" + (shot.bytes / 1024).toFixed(1) + " KB), native " + shot.sourceWidth + "x" + shot.sourceHeight;
+        }
+      } catch (e) {}
+      console.log("[realtime] screen frame sent", {
+        seq: seq,
+        sent: [shot.width, shot.height],
+        source: [shot.sourceWidth, shot.sourceHeight],
+        full: [shot.fullWidth, shot.fullHeight],
+        crop: shot.crop ? [shot.crop.x, shot.crop.y, shot.crop.w, shot.crop.h] : null,
+        bytes: shot.bytes,
+        kb: Number((shot.bytes / 1024).toFixed(1)),
+        max: getRealtimeEventMaxBytes(),
+        transport: callTransport,
+      });
+      setRealtimeModelView(shot);
+      rtLog("FRAME SENT " + rtLastShotInfo + " bytes=" + shot.bytes + " max=" + getRealtimeEventMaxBytes() + " transport=" + callTransport);
+      if (previous && previous !== eventId) {
+        try {
+          await sendRealtimeDataChannelJson(JSON.stringify({ type: "conversation.item.delete", item_id: previous }));
+        } catch (e) {}
+      }
+      return true;
+    } catch (err) {
+      console.warn("[realtime] screen frame send failed", err);
+      rtLog("FRAME SEND FAILED: " + ((err && err.message) || err));
+      callPicturePending = false;
+      setVoiceStatus("Frame could not be sent – try a lower frame rate");
+      return false;
+    } finally {
+      callPictureInFlight = false;
+      if (callLive && callPicturePending) {
+        callPicturePending = false;
+        scheduleCallPicture(60);
+      }
+    }
+  }
+
+  function noteScreenFrameForCall() {
+    if (!callLive || callIsLive() || !screenSaw) return;
+    scheduleCallPicture(40);
+  }
+
+  function requestCallPicture() {
+    if (!callLive || callIsLive() || !screenSaw) return;
+    if (!callDC || callDC.readyState !== "open" || !callConfigured || callPictureInFlight || callResponseActive) {
+      callPicturePending = true;
+      return;
+    }
+    callPicturePending = false;
+    sendCallPicture().catch(function () {});
+  }
+
+  function pumpCallPicture() {
+    if (callIsLive()) return;
+    if (!callLive || !screenSaw || !callDC || callDC.readyState !== "open" || !callConfigured) return;
+    if (callResponseActive || callUserSpeaking || assistantLive || callRecovering || callPictureInFlight) return;
+    var since = callPictureAt ? Date.now() - callPictureAt : 1000;
+    if (!callPicturePending && since < 1000) {
+      scheduleCallPicture(1000 - since);
+      return;
+    }
+    callPicturePending = false;
+    sendCallPicture().catch(function () {});
   }
 
   function showScreenJpeg(jpeg) {
@@ -14191,6 +16106,7 @@
       setScreenStatus(screenInput ? "Sharing keyboard and mouse." : "Sharing.");
     }
     paintScreenInput();
+    if (callLive) noteScreenFrameForCall();
   }
 
   function readScreenFrames(reader) {
@@ -14223,16 +16139,18 @@
 
   function stopScreenShare() {
     forgetCallPicture();
+    if (screenPaused) setScreenPaused(false);
+    clearScreenOverlay();
     screenGen++;
     if (screenAbort) screenAbort.abort();
     screenAbort = null;
     screenBusy = false;
     screenInput = false;
+    screenSaw = false;
+    screenLatest = null;
     paintScreenInput();
     if (screenObjectURL) URL.revokeObjectURL(screenObjectURL);
     screenObjectURL = "";
-    screenSaw = false;
-    screenLatest = null;
     if (screenFrame) screenFrame.removeAttribute("src");
     if (screenPreview) screenPreview.hidden = true;
     var shareBlock = document.getElementById("side-share");
@@ -14367,7 +16285,31 @@
   if (screenInputBtn) screenInputBtn.addEventListener("click", function () {
     shareScreen({ input: !screenInput, target: screenTarget, picked: true });
   });
+  if (screenPauseBtn) screenPauseBtn.addEventListener("click", function () {
+    setScreenPaused(!screenPaused);
+  });
   if (screenDismiss) screenDismiss.addEventListener("click", stopScreenShare);
+
+  var lastEscPressAt = 0;
+  document.addEventListener("keydown", function (e) {
+    if (!e || e.key !== "Escape" || e.defaultPrevented || e.repeat) return;
+    if (document.querySelector && document.querySelector("dialog[open]")) return;
+    var now = Date.now();
+    if (now - lastEscPressAt <= 900) {
+      lastEscPressAt = 0;
+      var busy = agentState === "running" || agentState === "compacting" || agentState === "awaiting_approval";
+      if (busy || backgroundBusy) {
+        e.preventDefault();
+        stopCurrentRun();
+      }
+      if (callLive) {
+        e.preventDefault();
+        cancelCallSpeech();
+      }
+      return;
+    }
+    lastEscPressAt = now;
+  });
 
   // The camera share is its own browser stream. It keeps running beside a
   // screen share, and the newest frame goes with the next chat turn.
@@ -15019,6 +16961,8 @@
   window.addEventListener("pagehide", persistWindowGeometry);
 
   placeComposerControls();
+
+  Array.prototype.forEach.call(document.querySelectorAll("input[list]"), enhanceSuggestions);
 
   (function boot() {
     var qSecret = "";

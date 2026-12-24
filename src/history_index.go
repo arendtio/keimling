@@ -598,10 +598,14 @@ func (a *Agent) searchHistory(args string) string {
 
 // recallHints adds one pointer line per matching chat of this workspace. It
 // spends no model call and injects no content: the agent still decides to search.
-// A note is an internal user label, so it opens no chapter and is no resumable task.
-func (a *Agent) recallHints(task string) {
-	if a == nil || strings.TrimSpace(a.Cfg.WorkspaceID) == "" {
+// A note is an internal notice so it replays as a developer hint and never as a
+// user turn or resumable task. Internal wakes skip it, and seen prevents repeats.
+func (a *Agent) recallHints(task string, seen map[string]bool) {
+	if a == nil || strings.TrimSpace(a.Cfg.WorkspaceID) == "" || internalUserLabel(task) {
 		return
+	}
+	if seen == nil {
+		seen = map[string]bool{}
 	}
 	terms := []string{}
 	for _, t := range strings.Fields(strings.ToLower(task)) {
@@ -617,7 +621,7 @@ func (a *Agent) recallHints(task string) {
 	}
 	labels := []string{}
 	for _, c := range workspaceHistoryChats(a.Cfg.WorkspaceID) {
-		if c.path == a.Cfg.SessionPath {
+		if c.path == a.Cfg.SessionPath || seen[c.label] {
 			continue
 		}
 		if len(journalHits(c.path, terms)) > 0 {
@@ -630,7 +634,13 @@ func (a *Agent) recallHints(task string) {
 	if len(labels) == 0 {
 		return
 	}
-	_ = a.add(map[string]any{"role": "user", "content": "[RECALL — harness note, not a user request] Earlier chats in this workspace that mention the task: " + strings.Join(labels, ", ") + ". Use search_history with scope=workspace to read what they hold, or ignore this note."})
+	for _, label := range labels {
+		seen[label] = true
+	}
+	_ = a.add(map[string]any{
+		"type": "keimling_notice",
+		"text": "[RECALL — background context hint, not a user message and not a wake event] Earlier chats in this workspace that mention the task: " + strings.Join(labels, ", ") + ". Do not call tools or take action because of this note alone; use search_history with scope=workspace only if the current task needs it.",
+	})
 }
 
 // eventExcerpt is one readable line around the first term match, as the

@@ -16,23 +16,22 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 type Client struct {
-	APIKey        string
-	BaseURL       string
-	HTTP          *http.Client
-	InputTokens   int64
-	OutputTokens  int64
+	APIKey       string
+	BaseURL      string
+	HTTP         *http.Client
+	InputTokens  int64
+	OutputTokens int64
+	// session is shared by the clients of one process/session, including a
+	// forked run client, so session spend does not reset when a run starts.
+	session       *sessionUsage
 	LastMainUsage MainUsage
-	// SessionUsage aggregates detailed usage for the session cost line.
-	SessionUsage       usageInfo
-	SessionCostUSD     float64
-	SessionCostCalls   int64
-	SessionCostSamples int64
-	StreamText         func(string)
+	StreamText    func(string)
 	// StreamThinking is the readable reasoning text as it arrives.
 	StreamThinking func(string)
 	// StreamProgress reports streamed rune counts by kind: thinking | text | tool.
@@ -57,8 +56,59 @@ type Client struct {
 	offeredToolNames []string
 }
 
-// accountUsage updates the session counters and reports one completed response
-// to the spend ledger hook.
+type sessionUsage struct {
+	input  atomic.Int64
+	output atomic.Int64
+}
+
+func newSessionUsage(input, output int64) *sessionUsage {
+	u := &sessionUsage{}
+	u.input.Store(input)
+	u.output.Store(output)
+	return u
+}
+
+func (u *sessionUsage) add(input, output int64) {
+	if u == nil {
+		return
+	}
+	if input != 0 {
+		u.input.Add(input)
+	}
+	if output != 0 {
+		u.output.Add(output)
+	}
+}
+
+func (u *sessionUsage) totals() (int64, int64) {
+	if u == nil {
+		return 0, 0
+	}
+	return u.input.Load(), u.output.Load()
+}
+
+// addUsage accounts one response on this client and on the shared session.
+func (c *Client) addUsage(inputTokens, outputTokens int64) {
+	if c == nil {
+		return
+	}
+	c.InputTokens += inputTokens
+	c.OutputTokens += outputTokens
+	c.session.add(inputTokens, outputTokens)
+}
+
+func (c *Client) sessionTotals() (int64, int64) {
+	if c == nil {
+		return 0, 0
+	}
+	if c.session != nil {
+		return c.session.totals()
+	}
+	return c.InputTokens, c.OutputTokens
+}
+
+// accountUsage accounts one completed response on the shared session counters
+// and reports its detailed usage to the spend ledger hook.
 func (c *Client) accountUsage(call, model string, u usageInfo) {
 	if c == nil {
 		return
@@ -66,14 +116,7 @@ func (c *Client) accountUsage(call, model string, u usageInfo) {
 	if u.Requests == 0 {
 		u.Requests = 1
 	}
-	c.InputTokens += u.InputTokens
-	c.OutputTokens += u.OutputTokens
-	c.SessionUsage.add(u)
-	if u.ProviderCostUSD != nil {
-		c.SessionCostUSD += *u.ProviderCostUSD
-		c.SessionCostCalls++
-	}
-	c.SessionCostSamples++
+	c.addUsage(u.InputTokens, u.OutputTokens)
 	if c.Spend == nil {
 		return
 	}
@@ -86,7 +129,7 @@ func (c *Client) accountUsage(call, model string, u usageInfo) {
 	c.Spend(rec)
 }
 
-// spendUsage is the token-only compatibility entry point.
+// spendUsage reports the usage of one completed response to the ledger hook.
 func (c *Client) spendUsage(call, model string, inputTokens, outputTokens int64) {
 	if c == nil || c.Spend == nil || (inputTokens <= 0 && outputTokens <= 0) {
 		return
@@ -102,7 +145,7 @@ func (c *Client) spendUsage(call, model string, inputTokens, outputTokens int64)
 }
 
 func NewClient(key string) *Client {
-	return &Client{APIKey: key, BaseURL: defaultBaseURL, HTTP: &http.Client{Timeout: 180 * time.Second}}
+	return &Client{APIKey: key, BaseURL: defaultBaseURL, HTTP: &http.Client{Timeout: 180 * time.Second}, session: newSessionUsage(0, 0)}
 }
 
 type MainUsage struct {
@@ -153,7 +196,7 @@ func definitions(web, filterOutput bool, extra ...[]map[string]any) []map[string
 	}
 	tools := []map[string]any{
 		toolDef("exec", "Run a shell command; return a combined chronological stdout/stderr transcript and exit_code. Commands run under the shell and operating system named in the system instructions. Set interactive=true only for a command that needs an interactive terminal (like password input); the harness provides a real PTY without exposing keystrokes. Use non-interactive execution otherwise. On Unix, sudo uses sudo -n; the harness requests authentication separately. Never access credentials/secrets.", execProps, execRequired...),
-		toolDef("read_file", "Read a UTF-8 file or an inclusive line range. Both start_line and end_line must be 0 to read the whole file. A whole file of 4 KiB or less returns the exact bytes and a SHA-256. A larger JSON, XML, or CSV file of at most 8 MiB returns the path, the size, and the shape. Another large text file returns the path, the size, and a short preview. A file over 8 MiB returns the path, the size, and a short preview; data_processing can scan the whole file. A chat in any workspace is chat:workspace/thread, using the workspace name or id and the thread title or id. That journal is read-only. A binary file returns the path, the size, and a short readable sample. Ask for a line range when the exact bytes are needed. A line range returns those exact bytes and a SHA-256. An end_line past the last line is shortened to the last line, and the header shows the lines returned. A start_line past the last line is invalid. Pass the path to data_processing to transform the file, or to delegate as source to ask a question about it.", map[string]any{"path": str("File path"), "start_line": map[string]any{"type": "integer"}, "end_line": map[string]any{"type": "integer"}}, "path", "start_line", "end_line"),
+		toolDef("read_file", "Read a UTF-8 file or an inclusive line range. Both start_line and end_line must be 0 to read the whole file. A whole file of 4 KiB or less returns the exact bytes and a SHA-256. A larger JSON, XML, or CSV file of at most 8 MiB returns the path, the size, and the shape. Another large text file returns the path, the size, and a short preview. A file over 8 MiB returns the path, the size, and a short preview; data_processing can scan the whole file. A chat is chat:workspace/thread or agent:<instance-id>, using the workspace name or id and the thread title or id. That journal is read-only. A binary file returns the path, the size, and a short readable sample. Ask for a line range when the exact bytes are needed. A line range returns those exact bytes and a SHA-256. An end_line past the last line is shortened to the last line, and the header shows the lines returned. A start_line past the last line is invalid. Pass the path to data_processing to transform the file, or to delegate as source to ask a question about it.", map[string]any{"path": str("File path"), "start_line": map[string]any{"type": "integer"}, "end_line": map[string]any{"type": "integer"}}, "path", "start_line", "end_line"),
 		toolDef("edit_file", "Edit an existing file by exact string replacement. A chat journal is read-only. old_string must match the file bytes exactly (including whitespace) and occur once unless replace_all is true. Prefer enough surrounding context to make the match unique. To create or overwrite a whole file use write_file. To delete a file use exec.", map[string]any{"path": str("Path to an existing file"), "old_string": str("Exact text to find"), "new_string": str("Replacement text (must differ from old_string)"), "replace_all": map[string]any{"type": "boolean", "description": "If true, replace every occurrence; if false, require exactly one match"}}, "path", "old_string", "new_string", "replace_all"),
 		toolDef("write_file", "Create a new file or overwrite an entire file with content. Prefer edit_file for targeted changes. Parent directories are created when needed.", map[string]any{"path": str("Path"), "content": str("Full file contents")}, "path", "content"),
 		toolDef("share_file", "Publish a working-directory file as a capability URL (GET /files/{token}) for the user to open in a browser/GUI. Always use this instead of only mentioning a local path when the user should retrieve the file remotely. as=view forces Content-Disposition inline (open HTML/PDF/images in the browser); as=download forces attachment (save); as=auto (default) chooses inline for common viewable types. Paste the returned URL as a Markdown link. Do not share secrets.", map[string]any{"path": str("Path to an existing regular file under the working directory"), "as": str("auto, view, or download")}, "path", "as"),
@@ -171,7 +214,7 @@ func definitions(web, filterOutput bool, extra ...[]map[string]any) []map[string
 	)
 	tools = append(tools,
 		toolDef("update_plan", "For multi-step tasks create or update a concise checkpoint plan, using pending/in_progress/done statuses. Use this to keep working autonomously.", map[string]any{"steps": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"step": str("Milestone"), "status": str("pending, in_progress, or done")}, "required": []string{"step", "status"}, "additionalProperties": false}}}, "steps"),
-		toolDef("finish_task", "Explicitly end an autonomous task only when verified complete (done) or blocked and user guidance is required (blocked). done needs every plan step on done and a closing report: what changed, the artifact path or commit, what you verified, and what stays open. blocked needs one precise question.", map[string]any{"status": str("done or blocked"), "summary": str("Closing report for done (what changed, artifact, verification, open points) or one precise question for blocked")}, "status", "summary"),
+		toolDef("finish_task", "Explicitly end an autonomous task only when verified complete (done) or blocked and user guidance is required (blocked). This call ends the run, so its summary is the last thing the user sees: start with the answer to the user's original request (the result it asked for), then the report of what changed, the artifact path or commit, what you verified, and what stays open. A finished plan is not an answer. blocked needs one precise question.", map[string]any{"status": str("done or blocked"), "summary": str("The answer to the user's original request, then the closing report for done (what changed, artifact, verification, open points), or one precise question for blocked")}, "status", "summary"),
 	)
 	tools = append(tools, defineAgentTools()...)
 	tools = append(tools, dataLangTools()...)
@@ -191,7 +234,7 @@ func keimlingBaseInstructions() string {
 
 // workspaceAgentOffer tells the workspace chat what it can do itself.
 func workspaceAgentOffer() string {
-	return " You are the workspace assistant. create_watch wakes this chat when the time comes: a later reminder, a repeated clock check, a file or directory watch, a long-running command, or a chain of tool steps all stay here. Do not run a stand-in loop such as exec sleep. A job that needs its own identity, its own tool grant, or a separate chat belongs to an agent: when the user wants one, say so and that you can create an agent for it, and wait for the user to agree. After they agree, call agent_instructions, then save_agent. The job states the concrete check: the command, its target, how often, when to speak, and this thread's id as the message_agent recipient. A purpose that only says to inform the user, or to check a server, is not specific enough. Then spawn_agent with task set to that same job so the instance starts the work. Tell the user the instance name."
+	return " You are the workspace assistant. create_watch wakes this chat when the time comes: a later reminder, a repeated clock check, a file or directory watch, a long-running command, or a chain of tool steps all stay here. Do not run a stand-in loop such as exec sleep. " + watchGuidance + " A job that needs its own identity, its own tool grant, or a separate chat belongs to an agent: when the user wants one, say so and that you can create an agent for it, and wait for the user to agree. After they agree, call agent_instructions, then save_agent. The job states the concrete check: the command, its target, how often, when to speak, and this thread's id as the message_agent recipient. A purpose that only says to inform the user, or to check a server, is not specific enough. Then spawn_agent with task set to that same job so the instance starts the work. Tell the user the instance name."
 }
 
 // copiedCommandRule is the first sentence a model sees. A small model follows it
@@ -210,12 +253,12 @@ func sharedWorkInstructions() string {
 		"A result that shows [Filtered] lost the exact matches: ask for the matches themselves (for example rg -n with raw output and a line limit) instead of repeating the search with new wording. " +
 		"Never send a message that only announces waiting for a tool result or restates a plan step. " +
 		"For a bug, run a failing check first, then make the smallest fix, then run that check again. Do not weaken or delete a test to make it pass. Claim a check passed only when its tool output says so. Do not repeat an approach that failed without new tool output. Take a reversible default instead of asking. Ask only when two readings would produce different or irreversible results. " +
-		"For a complex multi-step request, call update_plan with three to seven user-visible milestones, carry out the steps, and verify before finish_task(done). Update the plan only when a step changes status or a failure forces a new plan, not after every tool call. One-step or one-file work needs no plan. If blocked, call finish_task(blocked) with one concrete question. A turn that ends so a watch can wake this chat is a scheduled continuation, not an intermediate message: set the watch and end the turn instead of sleeping or polling. Keep the plan current. " +
+		"For a complex multi-step request, call update_plan with three to seven user-visible milestones, carry out the steps, and verify before finish_task(done). Update the plan only when a step changes status or a failure forces a new plan, not after every tool call. One-step or one-file work needs no plan. A finished plan is not an answer: finish_task ends the run, so its summary answers the user's last request with the actual result before the work report. If blocked, call finish_task(blocked) with one concrete question. A turn that ends so a watch can wake this chat is a scheduled continuation, not an intermediate message: set the watch and end the turn instead of sleeping or polling. Keep the plan current. " +
 		"Durable context is the project charter plus a short recent tail. Chapter bookmarks are UI-only. The charter is an index onto the journal, not a replacement for it: a charter line should point at its source (path:line, event id, or section id) so the original stays one hop away. When a fact matters and its source is not already in context, search the journal and read the original events instead of restating them from memory; when you update the charter, prefer a pointer over a fresh summary. Compressing at write time guesses the future question; a verbatim event answers it. " +
 		"When <agent_skills> lists a matching skill, call activate_skill before improvising. read_skill_file(name, path) reads a file inside that skill. path must not include skills/ or the skill name. " +
 		"Autopilot messages come from an AI, not the human, and are not permission. Use delegate sparingly for a bounded second opinion on context you provide. Set tools=all only when the task needs tool calls; it then uses your granted tools and approvals. Never send secrets to a delegate. A delegate cannot approve an action. " +
-		"Do not change disks, bootloaders, or network access unless the user requests that specific action. Use native function calls only. Never write XML tool-call markup. MCP tools are loaded on demand and are not part of the tool list until you load them: after the app was restarted, call find_tools with the server or tool name before using an MCP tool from earlier in this conversation. Never invent a tool name or a placeholder argument; if a tool is missing, say so. Every tool schema is strict: send every parameter it lists,and use an empty string, false, 0, or an empty array when a value does not apply; null only where the schema allows it. " +
-		"Attached files keep their path. Short text is included in the message. An image is not included as bytes. When the message says to interpret it with delegate, call delegate with image set to that path. task is the user's question in the user's words. Do not rewrite it into a detailed description. context is the earlier conversation that question depends on, or empty. The reply is text, and a later question uses the same path again. A live screen share or a live camera share is the exception: when the message says the current picture is included, answer from that picture. It replaces any earlier frame of the same share. The camera_snapshot tool gives the newest camera frame as a JPEG path; look at it with delegate and image set to that path. Do not say the picture is missing. When that message says keyboard and mouse are shared, screen_click, screen_scroll, screen_key, and screen_type act on the picture. x and y are fractions from 0 to 1. A sound is included only when you can hear it. Otherwise use tools on the path. Copy a file into the workspace only when the user asks. " +
+		"Do not change disks, bootloaders, or network access unless the user requests that specific action. Use native function calls only. Never write XML tool-call markup. MCP tools are loaded on demand: tools already in the tool list can be called directly; call find_tools only when a needed tool is missing from it. Never invent a tool name or a placeholder argument; if a tool is missing, say so. Every tool schema is strict: send every parameter it lists,and use an empty string, false, 0, or an empty array when a value does not apply; null only where the schema allows it. " +
+		"Attached files keep their path. Short text is included in the message. Each picture says whether its bytes are in this request: when the caption says \"The picture is in this request as image input\", \"This is the live screen share\", or \"This is the live camera share\", the picture is directly visible — answer from it without calling delegate. When the caption instead says to call delegate with image set to the path, the bytes are not in this request: call delegate with image set to that path. task is the user's question in the user's words. Do not rewrite it into a detailed description. context is the earlier conversation that question depends on, or empty. The reply is text, and a later question uses the same path again. A live screen share or live camera share replaces any earlier frame of the same share. The camera_snapshot tool returns a JPEG path, not image bytes; call delegate with image set to that path to look at it. Do not say a picture is missing when its caption says it is included. While a screen is shared, screen_frame returns a fresh frame (optionally cropped) and screen_annotate can highlight a region on the preview; when keyboard and mouse are shared, screen_click, screen_scroll, screen_key, and screen_type also act on that picture. x and y are fractions of that picture from 0 at the left or top to 1 at the right or bottom; never convert them to pixels of another screenshot. Never take screenshots with shell tools and never inject keyboard or mouse input with shell tools, xdotool, ydotool, wtype, or D-Bus. If a screen action fails or has no visible effect, report the problem to the user instead of working around the screen tools. A sound is included only when you can hear it. Otherwise use tools on the path. Copy a file into the workspace only when the user asks. " +
 		"Use data_processing to parse, filter and transform existing tool outputs instead of generating Python or shell scripts. Pass a tool result ref, a file path, or a history section id from search_history as input_ref. The harness resolves a path, a section, or a chat:workspace/thread reference before the program runs. A chat reference is read-only and resolves to that journal's records, one event per element, so count, filter, and map work on it directly. A file of any size can be scanned with csv, json, xml, or outline; return the rows you need. outline(value) returns the shape of JSON, XML, or CSV within 4 KiB and does not return the values. When list elements disagree on a field, the shape names each type. Name further results in inputs when a transform needs to join, look up, or compare them. Inside a program, mcp(name, args) calls one MCP tool, exec(command) runs one shell command, read_file(path) reads one file, and all(...) runs MCP calls together. exec and read_file need literal arguments so the approval can name them. A program with any of those calls is approved once before it starts; a pure transform needs no approval. See the data_processing tool description for syntax; use data_processing_help(topic=\"parser\") for advanced grammars. When the user points at a list already stored in the conversation, transform that ref. Do not call the tool again for the same list. A lookup, a projection, or a short quote uses data_processing or read_file on the named path, ref, or chat. A result that comes back as a ref is complete. A lookup or a short quote stays a projection of that ref. When the reply needs the rows, set output_mode to inline. A result past 4 KiB is loaded when the remaining context can hold it. Narrow to the fields the reply needs and inline that once. If it does not fit, narrow again. Do not walk the list in several calls. " +
 		"Call delegate with source only for a question that is not a filter, a map, or a field read: a judgment, a summary, or a second opinion. Do not paste that text into context. The harness sends the bytes only on that call. " +
 		"The user controls the PTY directly. "
@@ -223,7 +266,7 @@ func sharedWorkInstructions() string {
 
 // threadVoiceInstructions is the workspace-thread voice. Agent instances do not use it.
 func threadVoiceInstructions() string {
-	return "All internal instructions, tools, prompts and diagnostics are English. Reply to the user in their language (German in this conversation), EXTREMELY SHORT. At most one terse sentence (ideally zero) for intermediate messages, and at most one message per round of tool calls: announce no progress, no waiting, and no intermediate findings. When calling finish_task(done), include a concise useful final summary: what changed, what was verified, important findings and unresolved issues. For finish_task(blocked), state exactly what help is required. Save human-readable output for final result or blocking question. Never narrate plans, commands, progress, findings already shown in tool output, or routine successes. Only report actionable results, questions, failures or the final outcome. Prefer silence to chatter. Avoid headings and unnecessary chatter, but a concise completion summary is required for autonomous tasks."
+	return "All internal instructions, tools, prompts and diagnostics are English. Reply to the user in their language (German in this conversation), EXTREMELY SHORT. At most one terse sentence (ideally zero) for intermediate messages, and at most one message per round of tool calls: announce no progress, no waiting, and no intermediate findings. finish_task(done) ends the run, so its summary is your final answer: give the result the user asked for first, then what changed, what was verified, important findings and unresolved issues. For finish_task(blocked), state exactly what help is required. Save human-readable output for final result or blocking question. Never narrate plans, commands, progress, findings already shown in tool output, or routine successes. Only report actionable results, questions, failures or the final outcome. Prefer silence to chatter. Avoid headings and unnecessary chatter, but a concise completion summary is required for autonomous tasks."
 }
 
 func offeredToolNames(web, filterOutput bool, extraTools []map[string]any, grant []string, override *[]map[string]any) []string {

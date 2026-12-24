@@ -16,6 +16,8 @@ func TestWorkInstructionsRequireEvidenceAndAdmitIgnorance(t *testing.T) {
 		"Never send a message that only announces waiting",
 		"three to seven user-visible milestones",
 		"Update the plan only when a step changes status",
+		"A finished plan is not an answer",
+		"answers the user's last request",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q", want)

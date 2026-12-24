@@ -35,6 +35,14 @@ type Config struct {
 	// PictureQuality is the JPEG quality for shared and pasted pictures, 50..100.
 	// Zero means the default of 90.
 	PictureQuality int
+	// ScreenAutoFrame attaches a fresh screen frame after actions and while a share is active.
+	ScreenAutoFrame bool
+	// ScreenKeepFrames persists screen frames as chat uploads. Off keeps them ephemeral.
+	ScreenKeepFrames bool
+	// RealtimeDebug shows live call diagnostics in the Now tab. Off by default.
+	RealtimeDebug bool
+	// SafetyPauseSeconds is a visible cancelable pause before risky actions. Zero is off.
+	SafetyPauseSeconds int
 	// SpeechModel is the speech-synthesis purpose. Playback is not built yet.
 	SpeechModel, SpeechProviderID string
 	// Generation purposes select the saved model used by generate_image,
@@ -76,8 +84,11 @@ type Config struct {
 	Search                                           searchConfig
 	Web                                              bool
 	// SkillsOff hides the skills.sh search, preview and install tools.
-	SkillsOff       bool
-	OutputFilter    bool // side model condenses long exec output
+	SkillsOff bool
+	// DevcontainerOff keeps exec on the host even when the workspace has a
+	// devcontainer config. On by default.
+	DevcontainerOff bool
+	OutputFilter    bool // side model condenses long exec output and retains tool findings
 	CompactParallel bool // parallel leaf distill/summarize (API); off for local models
 	// OverrideAgentMode keeps the user mode instead of the definition mode.
 	OverrideAgentMode      bool
@@ -146,6 +157,7 @@ type fileConfig struct {
 		IdleNotify              bool            `json:"idle_notify,omitempty"`
 		OutputFilter            bool            `json:"output_filter,omitempty"`
 		SkillsSh                *bool           `json:"skills_sh,omitempty"`
+		Devcontainer            *bool           `json:"devcontainer,omitempty"`
 	} `json:"features"`
 	Reasoning               string                     `json:"reasoning,omitempty"`
 	VoiceModel              string                     `json:"voice_model,omitempty"`
@@ -156,6 +168,10 @@ type fileConfig struct {
 	VisionProviderID        string                     `json:"vision_provider_id,omitempty"`
 	ImageInput              string                     `json:"image_input,omitempty"`
 	PictureQuality          int                        `json:"picture_quality,omitempty"`
+	ScreenAutoFrame         *bool                      `json:"screen_auto_frame,omitempty"`
+	ScreenKeepFrames        bool                       `json:"screen_keep_frames,omitempty"`
+	RealtimeDebug           bool                       `json:"realtime_debug,omitempty"`
+	SafetyPauseSeconds      *int                       `json:"safety_pause_seconds,omitempty"`
 	SpeechModel             string                     `json:"speech_model,omitempty"`
 	SpeechProviderID        string                     `json:"speech_provider_id,omitempty"`
 	ImageGenerationModel    string                     `json:"image_generation_model,omitempty"`
@@ -682,6 +698,20 @@ func main() {
 	a.Cfg.ImageInput = strings.TrimSpace(fc.ImageInput)
 	a.Cfg.PictureQuality = fc.PictureQuality
 	setPictureQuality(fc.PictureQuality)
+	a.Cfg.ScreenAutoFrame = fc.ScreenAutoFrame == nil || *fc.ScreenAutoFrame
+	a.Cfg.ScreenKeepFrames = fc.ScreenKeepFrames
+	a.Cfg.RealtimeDebug = fc.RealtimeDebug
+	a.Cfg.SafetyPauseSeconds = 2
+	if fc.SafetyPauseSeconds != nil {
+		a.Cfg.SafetyPauseSeconds = *fc.SafetyPauseSeconds
+	}
+	if a.Cfg.SafetyPauseSeconds < 0 {
+		a.Cfg.SafetyPauseSeconds = 0
+	}
+	if a.Cfg.SafetyPauseSeconds > 10 {
+		a.Cfg.SafetyPauseSeconds = 10
+	}
+	setScreenFrameOptions(a.Cfg.ScreenAutoFrame, a.Cfg.ScreenKeepFrames)
 	a.Cfg.SpeechModel = strings.TrimSpace(fc.SpeechModel)
 	a.Cfg.SpeechProviderID = strings.TrimSpace(fc.SpeechProviderID)
 	a.Cfg.ImageGenerationModel = strings.TrimSpace(fc.ImageGenerationModel)
@@ -693,6 +723,7 @@ func main() {
 	a.Cfg.IdleSound = fc.Features.IdleSound
 	a.Cfg.IdleNotify = fc.Features.IdleNotify
 	a.Cfg.OutputFilter = fc.Features.OutputFilter
+	a.Cfg.DevcontainerOff = fc.Features.Devcontainer != nil && !*fc.Features.Devcontainer
 	a.applyDefinitionApproval()
 	if ch, chErr := loadCharter(*session); chErr == nil {
 		a.Charter = ch

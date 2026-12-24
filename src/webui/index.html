@@ -431,14 +431,26 @@
           <input id="set-trace-match" type="text" placeholder="empty records every request">
         </label>
         <p class="hint">A Go (RE2) regular expression tested against what the model produced: the answer text, the reasoning text, and each tool call as its name plus its raw JSON arguments, joined by newlines. Unanchored substring match; case-sensitive unless it says <code>(?i)</code>; <code>.</code> does not cross a newline unless it says <code>(?s)</code>. With a match, only a request whose own answer matches is recorded.</p>
+        <label class="check"><input id="set-realtime-debug" type="checkbox"> Show realtime debug in Now</label>
+        <p class="hint">When on, the Now tab shows live-call diagnostics, calibration controls and the event log. Off by default.</p>
         <label class="check"><input id="set-skills-sh" type="checkbox" checked> Skills from skills.sh</label>
         <p class="hint">When on, the agent may search the public skills.sh directory and install a skill you previewed. Off hides those tools entirely.</p>
-        <label class="check"><input id="set-output-filter" type="checkbox"> Filter long exec output</label>
-        <p class="hint">When on, a side model condenses long command output and every exec call must name what to keep. Off means raw output reaches the model.</p>
+        <label class="check"><input id="set-output-filter" type="checkbox"> Filter long exec output &amp; retain findings</label>
+        <p class="hint">When on, a side model condenses long command output, every exec call must name what to keep, and each tool result is folded into the charter with a side call (in parallel for parallel tool calls). Off keeps raw output and skips those side-model calls.</p>
+        <label class="check"><input id="set-devcontainer" type="checkbox" checked> Run commands in the project's devcontainer</label>
+        <p class="hint">When on and the workspace has <code>.devcontainer/devcontainer.json</code>, exec runs inside that container. Off keeps every command on the host.</p>
         <label>Picture quality <span id="set-picture-quality-value">90</span>%
           <input id="set-picture-quality" type="range" min="50" max="100" step="5" value="90">
         </label>
         <p class="hint">JPEG quality for shared screens, camera frames, and pasted pictures. A higher value keeps small text readable and sends bigger pictures.</p>
+        <label class="check"><input id="set-screen-auto" type="checkbox" checked> Refresh the shared screen frame automatically</label>
+        <p class="hint">When on, the current screen frame follows active shares and screen actions into the next model request. Off refreshes only through the Screen frame tool.</p>
+        <label class="check"><input id="set-screen-keep" type="checkbox"> Keep screen frames in chat history</label>
+        <p class="hint">Off keeps screen frames ephemeral in memory. On saves frame files with chat messages.</p>
+        <label>Safety countdown <span id="set-safety-pause-value">2</span>s
+          <input id="set-safety-pause" type="range" min="0" max="5" step="1" value="2">
+        </label>
+        <p class="hint">Before risky actions such as sending a message or deleting data, show a short cancelable countdown. 0 turns it off.</p>
         <label>Max steps
           <input id="set-max-steps" type="number" min="1" step="1">
         </label>
@@ -502,10 +514,12 @@
               <input id="cred-edit-service" type="text" autocomplete="off" placeholder="git.example.org, github.com">
               <span id="cred-edit-service-hint" class="hint"></span>
             </label>
-            <label>Tools that may use this
-              <input id="cred-edit-tools" type="text" autocomplete="off" placeholder="exec">
+            <div class="tool-picker-wrap">
+              <span class="hint">Tools that may use this. Tick a tool or a whole server, or write a pattern such as <code>mcp__Operations__*</code>.</span>
+              <div id="cred-edit-picker" class="tool-picker" aria-label="Tools that may use this"></div>
+              <input id="cred-edit-tools" type="text" autocomplete="off" placeholder="exec, mcp__Operations, mcp__*__read_*" data-tool-patterns>
               <span id="cred-edit-tools-hint" class="hint"></span>
-            </label>
+            </div>
             <label id="cred-edit-inject-label">Argument on an MCP tool
               <input id="cred-edit-inject" type="text" autocomplete="off" placeholder="password">
               <span class="hint">The argument that receives the value, such as password. Leave this blank and Keimling picks a default for the type. Change it when the tool calls the argument something else.</span>
@@ -675,7 +689,7 @@
     <div class="shell">
       <aside class="sidebar" id="app-sidebar">
         <div class="sidebar-top">
-          <p class="brand brand-sidebar">
+          <div class="brand brand-sidebar">
             <img id="brand-mark" class="brand-mark" src="/assets/keimling.svg" alt="Keimling">
             <svg id="growth-logo" class="brand-mark growth-logo" viewBox="0 0 512 512" role="img" aria-label="Keimling" hidden>
               <defs>
@@ -713,8 +727,11 @@
                 <rect x="226" y="385" width="15" height="26" rx="7.5" fill="url(#kg-eyes)"/><rect x="271" y="385" width="15" height="26" rx="7.5" fill="url(#kg-eyes)"/>
               </g>
             </svg>
-            <span class="brand-name">Keimling</span>
-          </p>
+            <div class="sidebar-brand-row">
+              <span class="brand-name">Keimling</span>
+              <button type="button" id="overview-toggle" class="ghost threads-new" aria-haspopup="dialog" aria-controls="overview-dialog" title="Recent chats and agents">Overview</button>
+            </div>
+          </div>
           <div class="workspace-switch" id="workspace-switch">
             <button type="button" id="workspace-toggle" class="workspace-toggle" aria-expanded="false" aria-controls="workspace-menu">
               <span id="workspace-label" class="workspace-label">Workspace</span>
@@ -838,7 +855,7 @@
             </div>
             <section>
               <h3 class="settings-section-title">Tools</h3>
-              <p class="hint">Read and write are separate. The names beside a check are the tools it turns on. An instance can only narrow this.</p>
+              <p class="hint">Read and write are separate. A box can cover several tools; expand a topic to tick or untick single tools. An instance can only narrow this.</p>
               <div id="agent-def-create-tools" class="agent-tool-matrix"></div>
             </section>
             <section>
@@ -896,7 +913,7 @@
             </div>
             <section>
               <h3 class="settings-section-title">Tools</h3>
-              <p class="hint">Read and write are separate. The names beside a check are the tools it turns on. An instance can only narrow this.</p>
+              <p class="hint">Read and write are separate. A box can cover several tools; expand a topic to tick or untick single tools. An instance can only narrow this.</p>
               <div id="agent-def-edit-tools" class="agent-tool-matrix"></div>
             </section>
             <section>
@@ -1179,6 +1196,23 @@
         </form>
       </dialog>
 
+      <dialog id="overview-dialog" class="overview-dialog" aria-labelledby="overview-title">
+        <div class="overview-panel">
+          <header class="overview-head">
+            <h2 id="overview-title">Overview</h2>
+            <select id="overview-range" class="overview-range" aria-label="Time range">
+              <option value="1">Last hour</option>
+              <option value="6">Last 6 hours</option>
+              <option value="12">Last 12 hours</option>
+              <option value="24">Last 24 hours</option>
+              <option value="48" selected>Last 48 hours</option>
+            </select>
+            <button type="button" id="overview-close" class="ghost" aria-label="Close overview">Close</button>
+          </header>
+          <div id="overview-body" class="overview-body"></div>
+        </div>
+      </dialog>
+
       <main class="main">
         <header class="paper-toolbar">
           <div class="paper-toolbar-left">
@@ -1219,6 +1253,13 @@
               <button id="approve" type="button">Approve</button>
               <button id="deny" type="button" class="ghost danger">Deny</button>
             </div>
+          </div>
+
+          <div id="safety-countdown" class="safety-countdown" hidden role="status">
+            <p id="safety-countdown-label" class="safety-countdown-label"></p>
+            <p class="safety-countdown-row"><strong id="safety-countdown-seconds"></strong>s
+              <button id="safety-countdown-cancel" type="button" class="ghost danger">Cancel</button>
+            </p>
           </div>
 
           <datalist id="agent-model-suggestions"></datalist>
@@ -1368,9 +1409,12 @@
             <p id="screen-status" class="hint"></p>
             <div id="screen-preview" class="screen-preview" hidden>
               <img id="screen-frame" alt="Live picture of the chosen screen or window">
+              <div id="screen-overlay" class="screen-overlay" aria-hidden="true"></div>
+              <div id="screen-agent-badge" class="screen-agent-badge" hidden>Agent steuert</div>
             </div>
             <div class="screen-actions">
               <button id="screen-input" type="button" class="ghost" aria-pressed="false" hidden title="Also share the keyboard and mouse">Keyboard and mouse</button>
+              <button id="screen-pause" type="button" class="ghost" hidden title="Pause the running agent">Pause</button>
               <button id="screen-dismiss" type="button" class="ghost">Stop</button>
             </div>
           </section>
@@ -1384,6 +1428,21 @@
               <button id="camera-dismiss" type="button" class="ghost">Stop</button>
             </div>
           </section>
+          <details id="side-realtime-debug" class="side-block rt-debug" hidden>
+            <summary>Realtime debug</summary>
+            <p id="rt-debug-status" class="hint"></p>
+            <p class="hint">Calibration URL: <code id="rt-calib-url"></code></p>
+            <div class="screen-actions">
+              <button id="rt-calib-open" type="button" class="ghost">Open calibration</button>
+              <button id="rt-calib-copy" type="button" class="ghost">Copy URL</button>
+              <button id="rt-debug-copy" type="button" class="ghost">Copy report</button>
+            </div>
+            <p id="rt-debug-note" class="hint"></p>
+            <div id="rt-model-view-wrap" class="screen-preview" hidden>
+              <img id="rt-model-view" alt="Last frame sent to the realtime model">
+            </div>
+            <pre id="rt-debug-log" class="rt-debug-log"></pre>
+          </details>
           <section class="side-block" aria-label="Context budget">
             <h2>Context <span class="scope-hint">this chat</span></h2>
             <div class="budget-bar-wrap">

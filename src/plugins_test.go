@@ -260,11 +260,19 @@ func gitIn(t *testing.T, dir string, args ...string) {
 
 func TestPluginGitFailureKeepsTheWholeOutput(t *testing.T) {
 	out := "Cloning into '/data/plugins/checkouts/plugin-1'...\ngit@git.arendt.dev: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n"
-	got := pluginGitFailure(out, nil)
+	got := pluginGitFailure(out, nil, "git@git.arendt.dev:skills.git")
 	for _, want := range []string{"Cloning into", "Permission denied", "fatal: Could not read", "Please make sure", "and the repository exists."} {
 		if !strings.Contains(got, want) {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestPluginGitFailureHTTPSAuthHint(t *testing.T) {
+	out := "fatal: could not read Username for 'https://gitlab.example/team/repo.git': terminal prompts disabled\n"
+	got := pluginGitFailure(out, nil, "https://gitlab.example/team/repo.git")
+	if !strings.Contains(got, "HTTPS authentication failed or was not available") || !strings.Contains(got, "terminal prompts disabled") {
+		t.Fatal(got)
 	}
 }
 
@@ -355,8 +363,11 @@ func TestPluginGitUsesTheVaultKeyForThatHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanupOther()
-	if other.Env != nil {
+	if containsEnvPrefix(other.Env, "GIT_SSH_COMMAND=") || envValue(other.Env, "SSH_AUTH_SOCK") != os.Getenv("SSH_AUTH_SOCK") {
 		t.Fatal("a key for another host was offered")
+	}
+	if !containsEnv(other.Env, "GIT_TERMINAL_PROMPT=0") {
+		t.Fatal(other.Env)
 	}
 	web := exec.Command("git", "clone")
 	cleanupWeb, err := applyPluginGitAuth(web, b, "https://git.arendt.dev/skills.git", "")
@@ -364,7 +375,7 @@ func TestPluginGitUsesTheVaultKeyForThatHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanupWeb()
-	if web.Env != nil {
+	if envValue(web.Env, "SSH_AUTH_SOCK") != os.Getenv("SSH_AUTH_SOCK") {
 		t.Fatal("an ssh key was offered for https")
 	}
 	locked := NewCredentialBroker(cfg)
@@ -374,9 +385,27 @@ func TestPluginGitUsesTheVaultKeyForThatHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanupPlain()
-	if plain.Env != nil {
+	if envValue(plain.Env, "SSH_AUTH_SOCK") != os.Getenv("SSH_AUTH_SOCK") {
 		t.Fatal("a locked vault changed the clone")
 	}
+}
+
+func containsEnvPrefix(env []string, prefix string) bool {
+	for _, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func envValue(env []string, key string) string {
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, key+"="); ok {
+			return v
+		}
+	}
+	return os.Getenv(key)
 }
 
 func TestPluginSkipsAServerOutsideTheRoot(t *testing.T) {

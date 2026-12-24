@@ -613,9 +613,19 @@ func imageInputPart(path string) (map[string]any, bool) {
 	if err != nil || len(data) == 0 || len(data) > chatImageLimit {
 		return nil, false
 	}
+	return imageBytesInputPart(data, imageMIME(path))
+}
+
+func imageBytesInputPart(data []byte, mime string) (map[string]any, bool) {
+	if len(data) == 0 || len(data) > chatImageLimit {
+		return nil, false
+	}
+	if mime == "" {
+		mime = "image/jpeg"
+	}
 	return map[string]any{
 		"type":      "input_image",
-		"image_url": "data:" + imageMIME(path) + ";base64," + base64.StdEncoding.EncodeToString(data),
+		"image_url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data),
 	}, true
 }
 

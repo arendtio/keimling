@@ -270,6 +270,11 @@ func (b *CredentialBroker) Upsert(in Credential, secret string, replaceSecret bo
 		}
 	}
 	in.AllowedTools = normalizeToolList(in.AllowedTools)
+	for _, t := range in.AllowedTools {
+		if err := validateToolPattern(t); err != nil {
+			return Credential{}, err
+		}
+	}
 	if in.ID == "" {
 		in.ID = newStampedID("cred")
 	}
@@ -400,9 +405,14 @@ func (b *CredentialBroker) ResolveSecret(tool, credentialID string) (cred Creden
 	return Credential{}, "", fmt.Errorf("multiple credentials for %q; pass credential_id", tool)
 }
 
+// credentialAllowsTool uses the shared grant matcher, so one credential can name
+// a tool, a whole MCP server, or a wildcard.
 func credentialAllowsTool(c Credential, tool string) bool {
+	if strings.TrimSpace(tool) == "" {
+		return false
+	}
 	for _, t := range c.AllowedTools {
-		if t == tool {
+		if toolAllowed(t, tool) {
 			return true
 		}
 	}
@@ -459,8 +469,10 @@ func validateInjectArg(name string) error {
 }
 
 // prepareToolArgs strips credential_id, resolves secret, injects into inject_arg for MCP.
+// declared is the tool's schema properties; a secret is only injected into an
+// argument the tool actually declares, so a stale allowlist entry cannot break it.
 // Returns sanitized args JSON for the connector and a secret for redaction (may be empty).
-func (b *CredentialBroker) prepareToolArgs(toolName, argumentsJSON string) (outArgs string, secret string, err error) {
+func (b *CredentialBroker) prepareToolArgs(toolName, argumentsJSON string, declared map[string]bool) (outArgs string, secret string, err error) {
 	args := map[string]any{}
 	if strings.TrimSpace(argumentsJSON) != "" {
 		if e := json.Unmarshal([]byte(argumentsJSON), &args); e != nil {
@@ -486,6 +498,13 @@ func (b *CredentialBroker) prepareToolArgs(toolName, argumentsJSON string) (outA
 	}
 	if err := validateInjectArg(argName); err != nil {
 		return "", "", err
+	}
+	if declared != nil && !declared[argName] {
+		if credID != "" {
+			return "", "", fmt.Errorf("tool %q has no argument %q for the secret", toolName, argName)
+		}
+		b2, _ := json.Marshal(args)
+		return string(b2), "", nil
 	}
 	args[argName] = sec
 	b2, err := json.Marshal(args)

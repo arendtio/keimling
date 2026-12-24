@@ -187,7 +187,7 @@ func (a *Agent) withBuiltinList(base string) string {
 	if names == "" {
 		return base
 	}
-	line := "Internal tools, names only: " + names + ". Their definitions are not loaded. Call find_tools with a short query or an exact name. Then call a returned tool by its exact name. Loaded tools stay until the context is compacted."
+	line := "Internal tools, names only: " + names + ". Call find_tools only when a needed tool is missing from the tool list. Loaded tools stay until the context is compacted."
 	return strings.TrimSpace(base) + "\n\n" + line
 }
 
@@ -264,12 +264,16 @@ func (a *Agent) findTools(query string) string {
 	if a.mcpByThread == nil {
 		a.mcpByThread = map[string]map[string]struct{}{}
 	}
+	already := map[string]bool{}
 	for _, h := range picked {
 		if h.mcp {
 			set := a.mcpByThread[key]
 			if set == nil {
 				set = map[string]struct{}{}
 				a.mcpByThread[key] = set
+			}
+			if _, ok := set[h.name]; ok {
+				already[h.name] = true
 			}
 			set[h.name] = struct{}{}
 			continue
@@ -280,10 +284,20 @@ func (a *Agent) findTools(query string) string {
 				set = map[string]struct{}{}
 				a.builtinByThread[key] = set
 			}
+			if _, ok := set[h.name]; ok {
+				already[h.name] = true
+			}
 			set[h.name] = struct{}{}
 		}
 	}
 	a.builtinMu.Unlock()
+	if len(picked) > 0 && len(already) == len(picked) {
+		names := make([]string, 0, len(picked))
+		for _, h := range picked {
+			names = append(names, h.name)
+		}
+		return "Already loaded: " + strings.Join(names, ", ") + ". Call directly; do not call find_tools again."
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Found %d tool", len(picked))
 	if len(picked) != 1 {
@@ -291,7 +305,11 @@ func (a *Agent) findTools(query string) string {
 	}
 	b.WriteString(". Call one by its exact name.\n")
 	for _, h := range picked {
-		fmt.Fprintf(&b, "- %s: %s\n", h.name, mcpClip(h.desc, mcpPurposeLimit))
+		state := ""
+		if already[h.name] {
+			state = " (already loaded)"
+		}
+		fmt.Fprintf(&b, "- %s%s: %s\n", h.name, state, mcpClip(h.desc, mcpPurposeLimit))
 	}
 	return strings.TrimSpace(b.String())
 }

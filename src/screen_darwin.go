@@ -198,15 +198,27 @@ func openScreenCast(ctx context.Context, input bool, target string) (*screenCast
 	if input {
 		ctrl = &screenControl{}
 		ctrl.click = func(x, y float64, button string) error {
+			if err := screenOpProceed(); err != nil {
+				return err
+			}
 			px, py, err := darwinPoint(display, id, x, y)
 			if err != nil {
+				return err
+			}
+			if err := screenOpProceed(); err != nil {
 				return err
 			}
 			return darwinClick(px, py, button)
 		}
 		ctrl.scroll = func(x, y float64, dy int) error {
+			if err := screenOpProceed(); err != nil {
+				return err
+			}
 			px, py, err := darwinPoint(display, id, x, y)
 			if err != nil {
+				return err
+			}
+			if err := screenOpProceed(); err != nil {
 				return err
 			}
 			C.screenMove(C.double(px), C.double(py))
@@ -336,6 +348,9 @@ func darwinClick(x, y float64, button string) error {
 }
 
 func darwinKey(name string) error {
+	if err := screenOpProceed(); err != nil {
+		return err
+	}
 	code, ok := darwinKeyCode(name)
 	if !ok {
 		return fmt.Errorf("unknown key")
@@ -382,6 +397,9 @@ func darwinKeyCode(name string) (uint16, bool) {
 
 func darwinType(s string) error {
 	for _, r := range s {
+		if err := screenOpProceed(); err != nil {
+			return err
+		}
 		if r == '\n' || r == '\r' {
 			if err := darwinKey("enter"); err != nil {
 				return err

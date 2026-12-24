@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,7 +60,6 @@ func killTrackedCommands() {
 	}
 }
 
-func hashBytes(b []byte) string { h := sha256.Sum256(b); return "sha256:" + hex.EncodeToString(h[:]) }
 func readFilePreview(path string, st os.FileInfo) string {
 	const preview = 1024
 	if st.Size() > 8<<20 {
@@ -167,7 +164,16 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 		slot := cwdSlotFrom(ctx)
 		dir, notice := commandDir(ctx)
 		reply := func(s string) string { return withFallbackNotice(s, notice) }
-		if dir != "" {
+		shell := selectedShell()
+		binDir := pluginExecDir()
+		// A devcontainer runs the command via docker exec. Its host-side cwd
+		// marker would point nowhere inside the container, so the marker is
+		// only used when the command stays on the host.
+		dcCmd, dcNotice := devcontainerCommand(ctx, shell, x.Command, dir, extraEnv)
+		if dcNotice != "" {
+			notice = strings.TrimSpace(notice + " " + dcNotice)
+		}
+		if dcCmd == nil && dir != "" {
 			f, ferr := os.CreateTemp("", "keimling-cwd-*")
 			if ferr != nil {
 				return reply("working directory: " + ferr.Error())
@@ -192,8 +198,6 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 		}
 		runCtx, cancel := context.WithTimeout(ctx, time.Duration(x.TimeoutSeconds)*time.Second)
 		defer cancel()
-		shell := selectedShell()
-		binDir := pluginExecDir()
 		if x.Interactive {
 			env := append([]string{}, extraEnv...)
 			if binDir != "" {
@@ -201,15 +205,18 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 			}
 			return reply(interactiveExec(runCtx, shell, command, time.Duration(x.TimeoutSeconds)*time.Second, env...))
 		}
-		cmd := shellCommand(shell, command)
-		if dir != "" {
-			cmd.Dir = dir
-		}
-		if len(extraEnv) > 0 || binDir != "" {
-			cmd.Env = commandEnv(extraEnv, binDir)
+		cmd := dcCmd
+		if cmd == nil {
+			cmd = shellCommand(shell, command)
+			if dir != "" {
+				cmd.Dir = dir
+			}
+			if len(extraEnv) > 0 || binDir != "" {
+				cmd.Env = commandEnv(extraEnv, binDir)
+			}
 		}
 		// sudo prompts use /dev/tty during a separate credential refresh.
-		if commandUsesSudo(x.Command) {
+		if dcCmd == nil && commandUsesSudo(x.Command) {
 			if err := authorizeSudo(ctx); err != nil {
 				return "sudo authorization failed: " + err.Error()
 			}
@@ -303,7 +310,7 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 		if len(raw) > 64<<10 {
 			return "selected range exceeds 64 KiB; select fewer lines"
 		}
-		return fmt.Sprintf("%s:%d-%d\nhash: %s\n%s", label, x.StartLine, x.EndLine, hashBytes(raw), string(raw))
+		return fmt.Sprintf("%s:%d-%d\n%s", label, x.StartLine, x.EndLine, string(raw))
 	case "edit_file":
 		var x struct {
 			Path       string `json:"path"`
@@ -334,8 +341,8 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 			return err.Error()
 		}
 		return msg
-	case "screen_click", "screen_scroll", "screen_key", "screen_type":
-		return runScreenTool(name, args)
+	case "screen_frame", "screen_annotate", "screen_click", "screen_scroll", "screen_key", "screen_type", "screen_actions":
+		return runScreenTool(ctx, name, args)
 	case "camera_snapshot":
 		return runCameraSnapshotTool()
 	}

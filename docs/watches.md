@@ -115,4 +115,8 @@ off or on, and `{ "id": "...", "remove": true }` to delete it. The response is
 
 `list_watches` keeps returning every watch, but marks an inactive one
 (`exited`, `off`), so an agent can see what it turned off instead of silently
-losing it. `create_watch` unchanged.
+losing it. `create_watch` behavior is unchanged; its description and the agent,
+thread, and workspace prompts now steer the model to condition-filtered watches
+(run the check in steps, wake only on a match), to keep very few watches, and
+to list/cancel stale or duplicate watches before adding one because every wake
+interrupts thinking.

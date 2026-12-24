@@ -18,6 +18,20 @@ import (
 // interactiveExec gives the foreground child exclusive use of the terminal.
 // The child owns its PTY slave, while this process forwards bytes via its master.
 func interactiveExec(ctx context.Context, shell, command string, timeout time.Duration, extraEnv ...string) string {
+	cmd, notice := devcontainerCommand(ctx, shell, command, threadDirFrom(ctx), extraEnv)
+	if cmd == nil {
+		cmd = shellCommand(shell, command)
+		if dir := threadDirFrom(ctx); dir != "" {
+			cmd.Dir = dir
+		}
+		if len(extraEnv) > 0 {
+			cmd.Env = overlayEnv(os.Environ(), extraEnv)
+		}
+	}
+	return withFallbackNotice(interactiveExecCmd(ctx, cmd, shell, timeout), notice)
+}
+
+func interactiveExecCmd(ctx context.Context, cmd *exec.Cmd, shell string, timeout time.Duration) string {
 	if !isTerminal(os.Stdin.Fd()) {
 		return "interactive execution unavailable: stdin is not a terminal"
 	}
@@ -29,13 +43,6 @@ func interactiveExec(ctx context.Context, shell, command string, timeout time.Du
 	defer slave.Close()
 	if ws, werr := unix.IoctlGetWinsize(int(os.Stdin.Fd()), unix.TIOCGWINSZ); werr == nil {
 		_ = unix.IoctlSetWinsize(int(slave.Fd()), unix.TIOCSWINSZ, ws)
-	}
-	cmd := shellCommand(shell, command)
-	if dir := threadDirFrom(ctx); dir != "" {
-		cmd.Dir = dir
-	}
-	if len(extraEnv) > 0 {
-		cmd.Env = overlayEnv(os.Environ(), extraEnv)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}

@@ -74,7 +74,12 @@ func (s *appServer) handleRealtimeWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	wsURL, err := realtimeWebSocketURL(c.BaseURL, ep.Model)
+	var wsURL string
+	if ep.Live {
+		wsURL, err = liveWebSocketURL(c.BaseURL)
+	} else {
+		wsURL, err = realtimeWebSocketURL(c.BaseURL, ep.Model)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -402,11 +407,13 @@ func (s *appServer) teeRealtimeAudio(payload []byte) {
 		s.speakerDrop = true
 		s.speakerMu.Unlock()
 		return
+	case "session.output_audio.delta":
+		// GPT-Live primary WebSocket: raw PCM16 output audio.
 	}
 	s.speakerMu.Lock()
 	drop := s.speakerDrop
 	s.speakerMu.Unlock()
-	if drop || (ev.Type != "response.output_audio.delta" && ev.Type != "response.audio.delta") {
+	if drop || (ev.Type != "response.output_audio.delta" && ev.Type != "response.audio.delta" && ev.Type != "session.output_audio.delta") {
 		return
 	}
 	raw, err := base64.StdEncoding.DecodeString(ev.Delta)

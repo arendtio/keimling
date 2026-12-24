@@ -176,6 +176,14 @@ func mcpTakeFlow(state string) (mcpOAuthFlow, bool) {
 	return flow, true
 }
 
+func mcpFlowName(state string) string {
+	v, ok := mcpOAuthFlows.Load(state)
+	if !ok {
+		return ""
+	}
+	return v.(mcpOAuthFlow).Name
+}
+
 func mcpDiscover(ctx context.Context, client *http.Client, resourceURL string) (mcpResourceMeta, mcpAuthServer, error) {
 	var none mcpResourceMeta
 	var as mcpAuthServer
@@ -186,30 +194,47 @@ func mcpDiscover(ctx context.Context, client *http.Client, resourceURL string) (
 	if len(res.AuthorizationServers) == 0 {
 		return none, as, fmt.Errorf("the server did not name an authorization server")
 	}
-	as, err = mcpFetchAuthServer(ctx, client, res.AuthorizationServers[0])
-	if err != nil {
-		return res, as, err
+	var problems []string
+	for _, issuer := range res.AuthorizationServers {
+		cand, err := mcpFetchAuthServer(ctx, client, issuer)
+		if err != nil {
+			problems = append(problems, err.Error())
+			continue
+		}
+		if !containsString(cand.CodeChallengeMethods, "S256") {
+			problems = append(problems, issuer+": the authorization server does not advertise PKCE S256")
+			continue
+		}
+		if cand.AuthorizationEndpoint == "" || cand.TokenEndpoint == "" {
+			problems = append(problems, issuer+": the authorization server is missing an endpoint")
+			continue
+		}
+		return res, cand, nil
 	}
-	if !containsString(as.CodeChallengeMethods, "S256") {
-		return res, as, fmt.Errorf("the authorization server does not advertise PKCE S256")
-	}
-	if as.AuthorizationEndpoint == "" || as.TokenEndpoint == "" {
-		return res, as, fmt.Errorf("the authorization server is missing an endpoint")
-	}
-	return res, as, nil
+	return res, as, fmt.Errorf("no usable authorization server: %s", strings.Join(problems, "; "))
 }
 
 func mcpFetchResourceMeta(ctx context.Context, client *http.Client, resourceURL string) (mcpResourceMeta, error) {
 	header, probeErr := mcpProbeResource(ctx, client, resourceURL)
 	challengeScope := authParam(header, "scope")
 	candidates := []string{}
+	add := func(raw string) {
+		if raw == "" {
+			return
+		}
+		for _, existing := range candidates {
+			if existing == raw {
+				return
+			}
+		}
+		candidates = append(candidates, raw)
+	}
 	if found := quotedParam(header, "resource_metadata"); found != "" {
-		candidates = append(candidates, found)
+		add(found)
 	}
-	wellKnown := resourceMetadataURL("", resourceURL)
-	if wellKnown != "" && wellKnown != candidatesFirst(candidates) {
-		candidates = append(candidates, wellKnown)
-	}
+	// Path-based well-known URI, then the root well-known URI, per MCP spec.
+	add(resourceMetadataURL("", resourceURL))
+	add(resourceMetadataRootURL(resourceURL))
 	var last error
 	for _, raw := range candidates {
 		meta, err := mcpGetJSON[mcpResourceMeta](ctx, client, raw)
@@ -218,7 +243,7 @@ func mcpFetchResourceMeta(ctx context.Context, client *http.Client, resourceURL 
 			continue
 		}
 		if len(meta.AuthorizationServers) == 0 {
-			last = fmt.Errorf("the server did not name an authorization server")
+			last = fmt.Errorf("metadata %s did not name an authorization server", raw)
 			continue
 		}
 		meta.ChallengeScope = strings.TrimSpace(challengeScope)
@@ -292,6 +317,17 @@ func resourceMetadataURL(wwwAuth, resourceURL string) string {
 	return u.String()
 }
 
+func resourceMetadataRootURL(resourceURL string) string {
+	u, err := url.Parse(resourceURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	u.Path = "/.well-known/oauth-protected-resource"
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
 func quotedParam(header, name string) string {
 	key := strings.ToLower(name) + `="`
 	lower := strings.ToLower(header)
@@ -343,24 +379,69 @@ func authParam(header, name string) string {
 	}
 }
 
-func mcpFetchAuthServer(ctx context.Context, client *http.Client, issuer string) (mcpAuthServer, error) {
-	issuer = strings.TrimRight(issuer, "/")
-	candidates := []string{
-		issuer + "/.well-known/oauth-authorization-server",
-		issuer + "/.well-known/openid-configuration",
-	}
-	var last error
-	for _, u := range candidates {
-		as, err := mcpGetJSON[mcpAuthServer](ctx, client, u)
-		if err == nil && as.AuthorizationEndpoint != "" {
-			return as, nil
+// mcpAuthMetadataURLs follows the MCP authorization server discovery order:
+// RFC 8414 path insertion, OIDC path insertion, then OIDC path appending.
+func mcpAuthMetadataURLs(issuer string) []string {
+	trimmed := strings.TrimRight(strings.TrimSpace(issuer), "/")
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return []string{
+			trimmed + "/.well-known/oauth-authorization-server",
+			trimmed + "/.well-known/openid-configuration",
 		}
-		last = err
 	}
-	if last == nil {
-		last = fmt.Errorf("no authorization server metadata")
+	path := strings.TrimRight(u.Path, "/")
+	if path == "" {
+		return []string{
+			trimmed + "/.well-known/oauth-authorization-server",
+			trimmed + "/.well-known/openid-configuration",
+		}
 	}
-	return mcpAuthServer{}, last
+	inserted := *u
+	inserted.RawQuery = ""
+	inserted.Fragment = ""
+	inserted.Path = "/.well-known/oauth-authorization-server" + path
+	oidcInserted := inserted
+	oidcInserted.Path = "/.well-known/openid-configuration" + path
+	return []string{
+		inserted.String(),
+		oidcInserted.String(),
+		trimmed + "/.well-known/openid-configuration",
+	}
+}
+
+func mcpFetchAuthServer(ctx context.Context, client *http.Client, issuer string) (mcpAuthServer, error) {
+	raw := strings.TrimSpace(issuer)
+	var problems []string
+	for _, u := range mcpAuthMetadataURLs(raw) {
+		as, err := mcpGetJSON[mcpAuthServer](ctx, client, u)
+		if err != nil {
+			problems = append(problems, err.Error())
+			continue
+		}
+		if as.Issuer != raw {
+			problems = append(problems, fmt.Sprintf("metadata %s has issuer %q, expected %q", u, as.Issuer, raw))
+			continue
+		}
+		if as.AuthorizationEndpoint == "" {
+			problems = append(problems, fmt.Sprintf("metadata %s did not name an authorization endpoint", u))
+			continue
+		}
+		return as, nil
+	}
+	if len(problems) == 0 {
+		return mcpAuthServer{}, fmt.Errorf("no authorization server metadata for %s", raw)
+	}
+	return mcpAuthServer{}, fmt.Errorf("authorization server metadata for %s: %s", raw, strings.Join(problems, "; "))
+}
+
+func mcpBodySnippet(b []byte) string {
+	s := strings.Join(strings.Fields(string(b)), " ")
+	r := []rune(s)
+	if len(r) > 240 {
+		return string(r[:240]) + "…"
+	}
+	return s
 }
 
 func mcpGetJSON[T any](ctx context.Context, client *http.Client, raw string) (T, error) {
@@ -379,10 +460,10 @@ func mcpGetJSON[T any](ctx context.Context, client *http.Client, raw string) (T,
 		return out, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return out, fmt.Errorf("metadata %s returned %d", raw, resp.StatusCode)
+		return out, fmt.Errorf("metadata %s returned %d (%s): %s", raw, resp.StatusCode, resp.Header.Get("Content-Type"), mcpBodySnippet(body))
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
-		return out, err
+		return out, fmt.Errorf("metadata %s returned %s, not JSON (%s): %s", raw, resp.Header.Get("Content-Type"), err, mcpBodySnippet(body))
 	}
 	return out, nil
 }
@@ -424,13 +505,13 @@ func mcpRegisterClient(ctx context.Context, client *http.Client, as mcpAuthServe
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("registration failed (%d). Allow this callback URL: %s", resp.StatusCode, redirect)
+		return "", fmt.Errorf("registration failed (%d): %s. Allow this callback URL: %s", resp.StatusCode, mcpBodySnippet(b), redirect)
 	}
 	var doc struct {
 		ClientID string `json:"client_id"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil || doc.ClientID == "" {
-		return "", fmt.Errorf("registration did not return a client id. Allow this callback URL: %s", redirect)
+		return "", fmt.Errorf("registration did not return a client id (%s): %s. Allow this callback URL: %s", resp.Header.Get("Content-Type"), mcpBodySnippet(b), redirect)
 	}
 	return doc.ClientID, nil
 }
@@ -449,6 +530,10 @@ func mcpAuthorizeURL(as mcpAuthServer, clientID, redirect, challenge, state, res
 	if scope != "" {
 		q.Set("scope", scope)
 	}
+	// OpenID Connect Core 11: offline_access is ignored without consent.
+	if containsString(strings.Fields(scope), "offline_access") {
+		q.Set("prompt", "consent")
+	}
 	return as.AuthorizationEndpoint + "?" + q.Encode()
 }
 
@@ -456,6 +541,7 @@ type mcpTokenSet struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int    `json:"expires_in"`
+	Scope        string `json:"scope"`
 	Error        string `json:"error"`
 	ErrorDesc    string `json:"error_description"`
 }
@@ -473,19 +559,52 @@ func mcpExchangeCode(ctx context.Context, client *http.Client, tokenURL, clientI
 	return mcpTokenPOST(ctx, client, tokenURL, form)
 }
 
-func mcpRefreshAccess(ctx context.Context, client *http.Client, tokenURL, clientID, refresh, resource, scope string) (mcpTokenSet, error) {
+// mcpRefreshResource is the RFC 8707 resource of a refresh request. MCP wants
+// it on every token request; Microsoft Entra v2 rejects it.
+func mcpRefreshResource(tokenURL, resource string) string {
+	if u, err := url.Parse(tokenURL); err == nil {
+		switch u.Hostname() {
+		case "login.microsoftonline.com", "login.microsoftonline.us", "login.partner.microsoftonline.cn":
+			return ""
+		}
+		if strings.HasSuffix(u.Hostname(), ".ciamlogin.com") {
+			return ""
+		}
+	}
+	return resource
+}
+
+func mcpRefreshAccess(ctx context.Context, client *http.Client, tokenURL, clientID, refresh, scope, resource string) (mcpTokenSet, error) {
 	form := url.Values{}
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", refresh)
 	form.Set("client_id", clientID)
-	if resource != "" {
-		form.Set("resource", resource)
+	if r := mcpRefreshResource(tokenURL, resource); r != "" {
+		form.Set("resource", r)
 	}
-	// Entra's v2 token endpoint rejects a refresh that omits scope.
 	if scope != "" {
 		form.Set("scope", scope)
 	}
-	return mcpTokenPOST(ctx, client, tokenURL, form)
+	set, err := mcpTokenPOST(ctx, client, tokenURL, form)
+	if err != nil && form.Has("resource") && strings.Contains(err.Error(), "invalid_target") {
+		form.Del("resource")
+		set, err = mcpTokenPOST(ctx, client, tokenURL, form)
+	}
+	if err != nil && scope != "" && mcpRefreshScopeRejected(err) {
+		// A stored scope can be stale or differ from the granted scope. RFC 6749
+		// allows omitting it, which asks for the original grant's scopes.
+		delete(form, "scope")
+		return mcpTokenPOST(ctx, client, tokenURL, form)
+	}
+	return set, err
+}
+
+func mcpRefreshScopeRejected(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "invalid_scope") || strings.Contains(msg, "not provided by refresh token")
 }
 
 func mcpTokenPOST(ctx context.Context, client *http.Client, tokenURL string, form url.Values) (mcpTokenSet, error) {
@@ -503,10 +622,14 @@ func mcpTokenPOST(ctx context.Context, client *http.Client, tokenURL string, for
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = json.Unmarshal(b, &set)
 	if set.Error != "" {
-		return set, fmt.Errorf("%s", set.Error)
+		msg := set.Error
+		if set.ErrorDesc != "" {
+			msg += ": " + set.ErrorDesc
+		}
+		return set, fmt.Errorf("token request failed (%d): %s", resp.StatusCode, msg)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || set.AccessToken == "" {
-		return set, fmt.Errorf("token request failed")
+		return set, fmt.Errorf("token request failed (%d, %s): %s", resp.StatusCode, resp.Header.Get("Content-Type"), mcpBodySnippet(b))
 	}
 	return set, nil
 }
@@ -515,6 +638,14 @@ func applyTokenSet(oauth *MCPOAuth, set mcpTokenSet, now time.Time) {
 	oauth.AccessToken = set.AccessToken
 	if set.RefreshToken != "" {
 		oauth.RefreshToken = set.RefreshToken
+	}
+	if s := strings.TrimSpace(set.Scope); s != "" {
+		// offline_access asks for the refresh token and is often not echoed.
+		// Leaving it out of the next refresh can end the rotation.
+		if containsString(strings.Fields(oauth.Scope), "offline_access") && !containsString(strings.Fields(s), "offline_access") {
+			s += " offline_access"
+		}
+		oauth.Scope = s
 	}
 	// No lifetime in the answer means unknown: use the token until a call is
 	// rejected instead of keeping an expiry that is already past and would make
@@ -571,24 +702,71 @@ func prepareMCPConnectionMode(ctx context.Context, name string, cfg MCPServerCon
 	if cfg.OAuth == nil || (cfg.OAuth.AccessToken == "" && cfg.OAuth.RefreshToken == "") {
 		return cfg, nil
 	}
-	now := time.Now()
-	if (force || oauthAccessDue(cfg.OAuth, now)) && oauthCanRefresh(cfg.OAuth) {
-		set, err := mcpRefreshAccess(ctx, http.DefaultClient, cfg.OAuth.TokenURL, cfg.OAuth.ClientID, cfg.OAuth.RefreshToken, cfg.OAuth.Resource, cfg.OAuth.Scope)
+	if (force || oauthAccessDue(cfg.OAuth, time.Now())) && oauthCanRefresh(cfg.OAuth) {
+		renewed, err := refreshMCPSignIn(ctx, name, cfg)
 		if err != nil {
-			return cfg, fmt.Errorf("sign-in expired: %w", err)
+			return renewed, err
 		}
-		applyTokenSet(cfg.OAuth, set, now)
-		stored := cfg
-		if stored.Headers != nil {
-			stored.Headers = cloneHeaderMap(stored.Headers)
-			delete(stored.Headers, "Authorization")
-		}
-		if err := UpsertUserMCPServer(name, stored); err != nil {
-			return cfg, err
-		}
-		cfg = stored
+		cfg = renewed
 	}
 	return dialMCPConfig(cfg), nil
+}
+
+// refreshMCPSignIn renews the tokens under the file lock. The caller's config
+// may be older than the file: the stored tokens win, and a token that someone
+// else just renewed is used as it is.
+func refreshMCPSignIn(ctx context.Context, name string, cfg MCPServerConfig) (MCPServerConfig, error) {
+	unlock, err := lockUserMCP()
+	if err != nil {
+		return cfg, err
+	}
+	defer unlock()
+	servers, err := readMCPFile(defaultUserMCPPath())
+	if err != nil {
+		return cfg, err
+	}
+	stored, found := servers[name]
+	found = found && stored.URL == cfg.URL
+	had := *cfg.OAuth
+	if found {
+		if stored.OAuth == nil {
+			cfg.OAuth = nil // signed out meanwhile
+			return cfg, nil
+		}
+		had = *stored.OAuth
+	}
+	now := time.Now()
+	newer := had.AccessToken != cfg.OAuth.AccessToken || had.RefreshToken != cfg.OAuth.RefreshToken
+	oauth := had
+	cfg.OAuth = &oauth
+	if newer && !oauthAccessDue(&oauth, now) {
+		return cfg, nil
+	}
+	if !oauthCanRefresh(&oauth) {
+		return cfg, fmt.Errorf("sign-in expired")
+	}
+	// A cancelled request must not drop the answer: the provider has already
+	// replaced the refresh token by then.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mcpRefreshTimeout)
+	defer cancel()
+	set, err := mcpRefreshAccess(rctx, http.DefaultClient, oauth.TokenURL, oauth.ClientID, oauth.RefreshToken, oauth.Scope, oauth.Resource)
+	if err != nil {
+		return cfg, fmt.Errorf("sign-in expired: %w", err)
+	}
+	applyTokenSet(&oauth, set, now)
+	save := cfg
+	if found {
+		save = stored
+		save.OAuth = &oauth
+	}
+	if save.Headers != nil {
+		save.Headers = cloneHeaderMap(save.Headers)
+		delete(save.Headers, "Authorization")
+	}
+	if err := upsertUserMCPServerLocked(name, save); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
 }
 
 func containsString(list []string, want string) bool {

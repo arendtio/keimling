@@ -23,13 +23,48 @@ once, and the thread stays on the workspace root for later commands
 (REQ-WS-12). Nothing recreates the removed directory, and a path the command
 itself names — `cd missing && …` — stays the command's own error.
 
+## Devcontainers
+
+When the workspace root holds `.devcontainer/devcontainer.json` (or
+`.devcontainer.json`), `exec` runs the project's commands inside that
+container instead of on the host; the tool result then starts with a
+`devcontainer: <id>` notice. Three routes are tried, cheapest first:
+a container already running for this folder (VS Code, devcontainer CLI), then
+the `devcontainer` CLI itself, then `docker build`/`docker run` from the parts
+of the config keimling reads on its own (`image` or `build`, `containerEnv`,
+`postCreateCommand`). Everything else — `features`, `mounts`, `runArgs`,
+`remoteEnv` — needs the CLI.
+
+The workspace is mounted at the same absolute path inside the container, so
+`read_file`, `write_file` and `edit_file` keep working on host paths. Without
+docker, or when no container can be started, commands stay on the host and the
+notice says why. Inside a container there is no host-side working-directory
+tracking: `cd` affects one command, not the thread.
+
+`devcontainer.json` is read as JSON with comments: `//` and `/* */` comments,
+trailing commas and a byte order mark are accepted (`stripJSONC`). `image`,
+`build`, `containerEnv` and `postCreateCommand` (string, array or object) are
+honoured. `features` needs the devcontainer CLI; without it they are skipped
+with a notice. `dockerComposeFile` needs the CLI too — without it the command
+stays on the host with a notice.
+
+Linked git worktrees (`.git` is a file pointing outside the workspace root) get
+the git common dir and the directory holding the worktree mounted at the same
+absolute path, so git works inside the container. A running container that does
+not show those paths is not reused; keimling starts its own container with the
+mounts instead.
+
+Settings → "Run commands in the project's devcontainer"
+(`features.devcontainer`) turns the whole route off and keeps every command on
+the host; it is on by default.
+
 ## Reading files
 
 `read_file` reads a whole file (`start_line` and `end_line` both `0`) or an
 **inclusive** line range such as 50–75. An end line past the last line is
 shortened to the last line, and the header names the lines returned. A start
 line past the last line is refused. A whole file of 4 KiB or less, and a
-named line range, returns a SHA-256 of the exact bytes. A larger whole file
+named line range, returns the exact bytes. A larger whole file
 returns the path, the size, and a short preview. JSON, XML, and CSV return the shape instead of the first bytes: field names, list lengths, and one element's fields, without the values. A binary file returns the path, the size, and a short readable sample. A line range is at most 64 KiB
 and the file itself at most 8 MiB. UTF-8 only. The path can be passed to
 `data_processing`.

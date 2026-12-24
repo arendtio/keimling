@@ -8,13 +8,18 @@ import (
 	"time"
 )
 
-// compactionSkipEvent drops non-conversation items (system/developer) from compact input/output.
+// compactionSkipEvent drops non-conversation items (system/developer and
+// UI-only thinking) from compact input/output.
 func compactionSkipEvent(raw json.RawMessage) bool {
 	var v struct {
 		Role string `json:"role"`
+		Type string `json:"type"`
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return false
+	}
+	if v.Type == "keimling_thinking" {
+		return true
 	}
 	role := strings.ToLower(strings.TrimSpace(v.Role))
 	return role == "system" || role == "developer"

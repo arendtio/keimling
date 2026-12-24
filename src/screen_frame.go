@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sync"
@@ -24,9 +25,56 @@ type screenTarget struct {
 const screenShareFileName = "keimling-screen.jpg"
 
 var screenShareState struct {
-	mu   sync.Mutex
-	gen  int
-	jpeg []byte
+	mu     sync.Mutex
+	gen    int
+	jpeg   []byte
+	width  int
+	height int
+}
+
+// screenAutoFrame keeps the current frame attached to model requests and after
+// screen actions. screenKeepFrames persists frame files in chat history; off
+// keeps them ephemeral in memory.
+var screenAutoFrame atomic.Bool
+var screenKeepFrames atomic.Bool
+
+func init() { screenAutoFrame.Store(true) }
+
+func setScreenFrameOptions(auto, keep bool) {
+	screenAutoFrame.Store(auto)
+	screenKeepFrames.Store(keep)
+}
+
+// screenPending is a frame explicitly produced by screen_frame (for example a
+// crop) to deliver with the next model request or retained frame item.
+var screenPending struct {
+	mu     sync.Mutex
+	jpeg   []byte
+	width  int
+	height int
+}
+
+func setPendingScreenFrame(jpeg []byte, w, h int) {
+	screenPending.mu.Lock()
+	defer screenPending.mu.Unlock()
+	if len(jpeg) == 0 {
+		screenPending.jpeg, screenPending.width, screenPending.height = nil, 0, 0
+		return
+	}
+	screenPending.jpeg = append([]byte(nil), jpeg...)
+	screenPending.width, screenPending.height = w, h
+}
+
+func takePendingScreenFrame() ([]byte, int, int) {
+	screenPending.mu.Lock()
+	defer screenPending.mu.Unlock()
+	if len(screenPending.jpeg) == 0 {
+		return nil, 0, 0
+	}
+	jpeg := append([]byte(nil), screenPending.jpeg...)
+	w, h := screenPending.width, screenPending.height
+	screenPending.jpeg, screenPending.width, screenPending.height = nil, 0, 0
+	return jpeg, w, h
 }
 
 func beginScreenShare() int {
@@ -34,6 +82,7 @@ func beginScreenShare() int {
 	defer screenShareState.mu.Unlock()
 	screenShareState.gen++
 	screenShareState.jpeg = nil
+	screenShareState.width, screenShareState.height = 0, 0
 	return screenShareState.gen
 }
 
@@ -41,12 +90,14 @@ func noteScreenShare(gen int, jpeg []byte) {
 	if gen == 0 || len(jpeg) == 0 {
 		return
 	}
+	w, h, _ := jpegSize(jpeg)
 	screenShareState.mu.Lock()
 	defer screenShareState.mu.Unlock()
 	if screenShareState.gen != gen {
 		return
 	}
 	screenShareState.jpeg = append([]byte(nil), jpeg...)
+	screenShareState.width, screenShareState.height = w, h
 }
 
 func endScreenShare(gen int) {
@@ -56,6 +107,13 @@ func endScreenShare(gen int) {
 		return
 	}
 	screenShareState.jpeg = nil
+	screenShareState.width, screenShareState.height = 0, 0
+}
+
+func screenFrameSize() (int, int) {
+	screenShareState.mu.Lock()
+	defer screenShareState.mu.Unlock()
+	return screenShareState.width, screenShareState.height
 }
 
 func latestScreenJPEG() []byte {
@@ -67,8 +125,13 @@ func latestScreenJPEG() []byte {
 	return append([]byte(nil), screenShareState.jpeg...)
 }
 
-// withScreenShare appends the current live frame so the chat model can see it.
+// withScreenShare appends the current live frame to a user message when frame
+// retention is explicitly turned on. By default frames stay ephemeral and are
+// injected at request time instead.
 func withScreenShare(uploads []chatFile) []chatFile {
+	if !screenKeepFrames.Load() {
+		return uploads
+	}
 	jpeg := latestScreenJPEG()
 	if len(jpeg) == 0 {
 		return uploads
@@ -78,6 +141,70 @@ func withScreenShare(uploads []chatFile) []chatFile {
 		return uploads
 	}
 	return append(uploads, saved)
+}
+
+// addScreenFrameItem stores the current live frame as a hidden history item,
+// so the next model round sees the picture after a screen action. It replaces
+// any earlier frame in the request like a live screen share message does.
+func (a *Agent) addScreenFrameItem() error {
+	if a == nil || !screenKeepFrames.Load() {
+		return nil
+	}
+	jpeg, w, h := takePendingScreenFrame()
+	if len(jpeg) == 0 {
+		jpeg = latestScreenJPEG()
+		w, h = screenFrameSize()
+	}
+	if len(jpeg) == 0 {
+		return nil
+	}
+	saved, err := saveChatUpload(attachmentRoot(), screenShareFileName, bytes.NewReader(jpeg))
+	if err != nil {
+		return err
+	}
+	body := "Fresh frame of the shared screen. Check whether the last screen action had the expected effect."
+	if w > 0 && h > 0 {
+		body += fmt.Sprintf(" Frame size: %d x %d pixels.", w, h)
+	}
+	content := joinChatFiles(body, []chatFile{saved})
+	return a.add(map[string]any{"type": "keimling_frame", "role": "user", "content": content})
+}
+
+// attachEphemeralScreenFrame adds the current screen frame directly to the
+// model request without writing image bytes to disk or the journal. A frame
+// explicitly requested by screen_frame takes priority over the latest live
+// frame; otherwise auto-frame controls whether the live frame rides along.
+func (a *Agent) attachEphemeralScreenFrame(items []json.RawMessage, t chatTarget) []json.RawMessage {
+	if a == nil || screenKeepFrames.Load() || !t.SeeImages || !a.pictureInChat() {
+		return items
+	}
+	var jpeg []byte
+	var w, h int
+	if pending, pw, ph := takePendingScreenFrame(); len(pending) > 0 {
+		jpeg, w, h = pending, pw, ph
+	} else if screenAutoFrame.Load() {
+		jpeg = latestScreenJPEG()
+		w, h = screenFrameSize()
+	}
+	if len(jpeg) == 0 {
+		return items
+	}
+	part, ok := imageBytesInputPart(jpeg, "image/jpeg")
+	if !ok {
+		return items
+	}
+	text := screenShareCaptionFor(w, h)
+	item, err := json.Marshal(map[string]any{
+		"role": "user",
+		"content": []any{
+			map[string]any{"type": "input_text", "text": text},
+			part,
+		},
+	})
+	if err != nil {
+		return items
+	}
+	return append(items, item)
 }
 
 var errScreenCancelled = errors.New("cancelled")

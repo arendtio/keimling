@@ -65,6 +65,9 @@ type appServer struct {
 	speakerMu      sync.Mutex
 	speaker        *speakerPipe
 	speakerDrop    bool
+	// liveDelegateMu serialises GPT-Live client delegations so two backend
+	// agent runs never write the same call journal at once.
+	liveDelegateMu sync.Mutex
 
 	// peerWoken records, per chat, that the last run there came from a peer
 	// message. A further peer message does not wake that chat until the human
@@ -81,6 +84,9 @@ type appServer struct {
 	// approvals is the question currently waiting on each thread of this worker.
 	// The sidebar reads it so a chat switch does not hide the question.
 	approvals map[string]map[string]any
+	// calibLast is the newest click reported by the realtime calibration page.
+	calibMu   sync.Mutex
+	calibLast map[string]any
 }
 
 // pendingPeer is one peer message that arrived during a run of the attached
@@ -120,6 +126,9 @@ func newAppServer(opts appServerOpts) *appServer {
 		if s.agent.Shares == nil {
 			s.agent.Shares = newFileShareHub()
 		}
+		if s.agent.Client != nil && s.agent.Client.session == nil {
+			s.agent.Client.session = newSessionUsage(s.agent.Client.InputTokens, s.agent.Client.OutputTokens)
+		}
 		if base := strings.TrimSpace(s.agent.Cfg.PublicURL); base != "" {
 			s.agent.Shares.SetPublicBase(base)
 		}
@@ -133,7 +142,7 @@ func newAppServer(opts appServerOpts) *appServer {
 					s.hub.Broadcast("progress", payload)
 					return
 				}
-			case "message", "tool", "thinking", "growth", "timings":
+			case "message", "tool", "thinking", "growth", "timings", "screen_overlay", "safety_countdown":
 				var payload map[string]any
 				if json.Unmarshal([]byte(text), &payload) == nil {
 					s.hub.Broadcast(kind, payload)
@@ -217,6 +226,9 @@ func newAppServer(opts appServerOpts) *appServer {
 		}
 		writeWebUIPage(w, "index.html")
 	})))
+	s.mux.HandleFunc("/calibration", s.handleCalibration)
+	s.mux.HandleFunc("/api/calibration/click", s.handleCalibrationClick)
+	s.mux.HandleFunc("/api/calibration/state", s.handleCalibrationState)
 	s.mux.Handle("/api/health", s.requireSecret(http.HandlerFunc(s.handleHealth)))
 	s.mux.Handle("/api/session", s.requireSecret(http.HandlerFunc(s.handleSession)))
 	s.mux.Handle("/api/workspaces", s.requireSecret(http.HandlerFunc(s.handleWorkspaces)))
@@ -280,6 +292,7 @@ func newAppServer(opts appServerOpts) *appServer {
 	s.mux.Handle("/api/workspace-file", s.requireSecret(http.HandlerFunc(s.handleWorkspaceFile)))
 	s.mux.Handle("/api/files", s.requireSecret(http.HandlerFunc(s.handleWorkspaceFiles)))
 	s.mux.Handle("/api/stop", s.requireSecret(http.HandlerFunc(s.handleStop)))
+	s.mux.Handle("/api/pause", s.requireSecret(http.HandlerFunc(s.handlePause)))
 	s.mux.Handle("/api/newchat", s.requireSecret(http.HandlerFunc(s.handleNewChat)))
 	s.mux.Handle("/api/settings", s.requireSecret(http.HandlerFunc(s.handleSettings)))
 	s.mux.Handle("/api/settings/model-catalog", s.requireSecret(http.HandlerFunc(s.handleModelCatalog)))
@@ -303,6 +316,7 @@ func newAppServer(opts appServerOpts) *appServer {
 	s.mux.Handle("/api/realtime/end", s.requireSecret(http.HandlerFunc(s.handleRealtimeEnd)))
 	s.mux.Handle("/api/realtime/line", s.requireSecret(http.HandlerFunc(s.handleRealtimeLine)))
 	s.mux.Handle("/api/realtime/tool", s.requireSecret(http.HandlerFunc(s.handleRealtimeTool)))
+	s.mux.Handle("/api/live/delegate", s.requireSecret(http.HandlerFunc(s.handleLiveDelegate)))
 	s.mux.Handle("/events", s.requireSecret(http.HandlerFunc(s.handleEvents)))
 	s.mux.HandleFunc("/files/", s.handleFileShare)
 	return s
@@ -343,11 +357,12 @@ func (s *appServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":         true,
-		"state":      state,
-		"voice":      s.voiceAvailable(),
-		"started_at": s.startedAt.Format(time.RFC3339Nano),
-		"call":       s.realtimeCallOpen(),
+		"ok":              true,
+		"state":           state,
+		"running_threads": s.threadIDsRunning(),
+		"voice":           s.voiceAvailable(),
+		"started_at":      s.startedAt.Format(time.RFC3339Nano),
+		"call":            s.realtimeCallOpen(),
 	})
 }
 
@@ -1194,14 +1209,17 @@ func (s *appServer) watchesFor(threadID string) []AgentWatch {
 }
 
 // viewAgent is the agent that writes the chat on screen: its run while it
-// runs, else the shell agent when it owns that chat.
+// runs, else the shell agent when that agent owns the chat. A workspace
+// server's shell agent is only a runtime template (runs always use a fresh
+// newRunAgent), so its startup history must not answer for an idle chat.
 func (s *appServer) viewAgent(viewID string) *Agent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if run := s.runs[viewID]; run != nil && run.Agent != nil {
 		return run.Agent
 	}
-	if s.agent != nil && (viewID == "" || viewID == s.agent.Cfg.ThreadID) {
+	if s.agent != nil && strings.TrimSpace(s.agent.Cfg.AgentInstanceID) != "" &&
+		(viewID == "" || viewID == s.agent.Cfg.ThreadID) {
 		return s.agent
 	}
 	return nil
@@ -1221,11 +1239,15 @@ func (s *appServer) contextBudgetForView(viewID string) ContextBudget {
 	if limit <= 0 {
 		limit = s.agent.Cfg.ContextLimit
 	}
-	used := 0
-	if n, ok := s.agent.rawContextFor(viewID)["est_tokens"].(int); ok {
-		used = n
+	if b, ok := s.agent.lastKnownContextBudgetFor(viewID); ok {
+		if b.Limit == limit {
+			return b
+		}
+		next := budgetNumbers(limit, b.Used)
+		next.Source = b.Source
+		return next
 	}
-	return budgetNumbers(limit, used)
+	return budgetNumbers(limit, 0)
 }
 
 // contextForView is the open chat. While a run holds another thread, this is
@@ -1853,10 +1875,12 @@ func (s *appServer) handleMCPSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	authURL, err := startMCPSignIn(r.Context(), http.DefaultClient, name, rawURL, body.Origin, s.agent.Cfg.PublicURL, cfg.OAuth)
 	if err != nil {
+		s.agent.ensureMCP().logLine(name, "sign-in failed: "+err.Error())
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	redirect, _ := mcpOAuthRedirect(body.Origin, s.agent.Cfg.PublicURL)
+	s.agent.ensureMCP().logLine(name, "sign-in started: "+rawURL+" (callback "+redirect+")")
 	if strings.HasPrefix(redirect, "http://127.0.0.1:") {
 		if err := ensureMCPLoopback(http.HandlerFunc(s.handleOAuthCallback)); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1871,29 +1895,74 @@ func (s *appServer) handleMCPSignIn(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"authorize_url": authURL, "opened": opened})
 }
 
+func writeOAuthCallbackPage(w http.ResponseWriter, message string, failed bool) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	title := "Keimling sign-in"
+	if failed {
+		title = "Keimling sign-in failed"
+	}
+	fmt.Fprintf(w, `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%s</title>
+<style>body{font-family:system-ui,sans-serif;margin:3rem auto;max-width:36rem;padding:0 1rem;line-height:1.5}</style>
+</head>
+<body>
+<p>%s</p>
+<p id="closing">Closing this window in 5 seconds…</p>
+<script>
+(function () {
+  var left = 5;
+  var el = document.getElementById("closing");
+  var timer = setInterval(function () {
+    left--;
+    if (left > 0) {
+      el.textContent = "Closing this window in " + left + " seconds…";
+      return;
+    }
+    clearInterval(timer);
+    window.close();
+    el.textContent = "You can close this window now.";
+  }, 1000);
+})();
+</script>
+</body>
+</html>`, htmlEscape(title), htmlEscape(message))
+}
+
 func (s *appServer) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	state := r.URL.Query().Get("state")
+	flowName := mcpFlowName(state)
 	if msg := r.URL.Query().Get("error"); msg != "" {
-		fmt.Fprintf(w, "<p>Sign-in failed: %s</p>", htmlEscape(msg))
+		if s.agent != nil && flowName != "" {
+			s.agent.ensureMCP().logLine(flowName, "sign-in failed: "+msg)
+		}
+		writeOAuthCallbackPage(w, "Sign-in failed: "+msg, true)
 		return
 	}
 	configPath := ""
 	if s.agent != nil {
 		configPath = s.agent.Cfg.ConfigPath
 	}
-	name, err := finishMCPSignIn(r.Context(), http.DefaultClient, r.URL.Query().Get("state"), r.URL.Query().Get("code"), configPath)
+	name, err := finishMCPSignIn(r.Context(), http.DefaultClient, state, r.URL.Query().Get("code"), configPath)
 	if err != nil {
-		fmt.Fprintf(w, "<p>Sign-in failed: %s</p>", htmlEscape(err.Error()))
+		if s.agent != nil && name != "" {
+			s.agent.ensureMCP().logLine(name, "sign-in failed: "+err.Error())
+		}
+		writeOAuthCallbackPage(w, "Sign-in failed: "+err.Error(), true)
 		return
 	}
 	if s.agent != nil {
+		s.agent.ensureMCP().logLine(name, "signed in")
 		s.agent.reconnectMCP(r.Context(), name)
 	}
-	fmt.Fprintf(w, "<p>Signed in to %s. You can close this tab.</p>", htmlEscape(name))
+	writeOAuthCallbackPage(w, "Signed in to "+name+". You can close this window.", false)
 }
 
 func (s *appServer) handleOAuthClientMetadata(w http.ResponseWriter, r *http.Request) {
@@ -2332,6 +2401,7 @@ type agentSettings struct {
 	TraceMatch                 *string         `json:"trace_match,omitempty"`
 	OutputFilter               *bool           `json:"output_filter,omitempty"`
 	SkillsSh                   *bool           `json:"skills_sh,omitempty"`
+	Devcontainer               *bool           `json:"devcontainer,omitempty"`
 	OverrideAgentMode          *bool           `json:"override_agent_mode,omitempty"`
 	MaxSteps                   *int            `json:"max_steps,omitempty"`
 	MCPParallel                *int            `json:"mcp_parallel,omitempty"`
@@ -2344,6 +2414,10 @@ type agentSettings struct {
 	VisionProviderID           *string         `json:"vision_provider_id,omitempty"`
 	ImageInput                 *string         `json:"image_input,omitempty"`
 	PictureQuality             *int            `json:"picture_quality,omitempty"`
+	ScreenAutoFrame            *bool           `json:"screen_auto_frame,omitempty"`
+	ScreenKeepFrames           *bool           `json:"screen_keep_frames,omitempty"`
+	RealtimeDebug              *bool           `json:"realtime_debug,omitempty"`
+	SafetyPauseSeconds         *int            `json:"safety_pause_seconds,omitempty"`
 	SpeechModel                *string         `json:"speech_model,omitempty"`
 	SpeechProviderID           *string         `json:"speech_provider_id,omitempty"`
 	ImageGenerationModel       *string         `json:"image_generation_model,omitempty"`
@@ -2411,6 +2485,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"approval_policy_custom":        strings.TrimSpace(s.agent.Cfg.ApprovalPolicy) != "" && s.agent.Cfg.ApprovalPolicyReplace,
 		"tool_ask":                      builtinToolChoices(s.agent.Cfg.ToolAsk),
 		"artifact_proxy":                s.agent.Cfg.ArtifactProxy,
+		"devcontainer":                  !s.agent.Cfg.DevcontainerOff,
 		"trace_enabled":                 traceLive.Enabled,
 		"trace_dir":                     traceDirFor(traceLive),
 		"trace_match":                   traceLive.Match,
@@ -2428,6 +2503,10 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"vision_provider_id":            s.agent.Cfg.VisionProviderID,
 		"image_input":                   s.agent.Cfg.ImageInput,
 		"picture_quality":               jpegQuality(),
+		"screen_auto_frame":             s.agent.Cfg.ScreenAutoFrame,
+		"screen_keep_frames":            s.agent.Cfg.ScreenKeepFrames,
+		"realtime_debug":                s.agent.Cfg.RealtimeDebug,
+		"safety_pause_seconds":          s.agent.Cfg.SafetyPauseSeconds,
 		"speech_model":                  s.agent.Cfg.SpeechModel,
 		"speech_provider_id":            s.agent.Cfg.SpeechProviderID,
 		"image_generation_model":        s.agent.Cfg.ImageGenerationModel,
@@ -2589,6 +2668,9 @@ func (s *appServer) applySettings(body agentSettings) error {
 	if body.ArtifactProxy != nil {
 		cfg.ArtifactProxy = *body.ArtifactProxy
 	}
+	if body.Devcontainer != nil {
+		cfg.DevcontainerOff = !*body.Devcontainer
+	}
 	if body.TraceEnabled != nil || body.TraceDir != nil || body.TraceMatch != nil {
 		// Start from the saved value: this agent may not be the one that last
 		// changed it, and its own copy would then write a stale switch back.
@@ -2665,6 +2747,23 @@ func (s *appServer) applySettings(body agentSettings) error {
 		cfg.PictureQuality = *body.PictureQuality
 		setPictureQuality(cfg.PictureQuality)
 	}
+	if body.ScreenAutoFrame != nil {
+		cfg.ScreenAutoFrame = *body.ScreenAutoFrame
+	}
+	if body.ScreenKeepFrames != nil {
+		cfg.ScreenKeepFrames = *body.ScreenKeepFrames
+	}
+	if body.RealtimeDebug != nil {
+		cfg.RealtimeDebug = *body.RealtimeDebug
+	}
+	if body.SafetyPauseSeconds != nil {
+		v := *body.SafetyPauseSeconds
+		if v < 0 || v > 10 {
+			return fmt.Errorf("safety_pause_seconds must be 0..10")
+		}
+		cfg.SafetyPauseSeconds = v
+	}
+	setScreenFrameOptions(cfg.ScreenAutoFrame, cfg.ScreenKeepFrames)
 	if body.ImageInput != nil {
 		cfg.ImageInput = strings.TrimSpace(*body.ImageInput)
 		if !strings.EqualFold(cfg.ImageInput, "delegate") {
@@ -3209,6 +3308,8 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.Features.OutputFilter = cfg.OutputFilter
 		skillsSh := !cfg.SkillsOff
 		fc.Features.SkillsSh = &skillsSh
+		devcontainer := !cfg.DevcontainerOff
+		fc.Features.Devcontainer = &devcontainer
 		fc.OverrideAgentMode = cfg.OverrideAgentMode
 		fc.Reasoning = cfg.Reasoning
 		fc.VoiceModel = cfg.VoiceModel
@@ -3219,6 +3320,12 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.VisionProviderID = cfg.VisionProviderID
 		fc.ImageInput = cfg.ImageInput
 		fc.PictureQuality = cfg.PictureQuality
+		autoFrame := cfg.ScreenAutoFrame
+		fc.ScreenAutoFrame = &autoFrame
+		fc.ScreenKeepFrames = cfg.ScreenKeepFrames
+		fc.RealtimeDebug = cfg.RealtimeDebug
+		safetyPause := cfg.SafetyPauseSeconds
+		fc.SafetyPauseSeconds = &safetyPause
 		fc.SpeechModel = cfg.SpeechModel
 		fc.SpeechProviderID = cfg.SpeechProviderID
 		fc.ImageGenerationModel = cfg.ImageGenerationModel
@@ -3316,6 +3423,45 @@ func (s *appServer) handleStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Error(w, "agent not running", http.StatusConflict)
+}
+
+func (s *appServer) handlePause(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.agent == nil {
+		http.Error(w, "no agent", http.StatusServiceUnavailable)
+		return
+	}
+	var body struct {
+		Paused bool   `json:"paused"`
+		Thread string `json:"thread"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	view := strings.TrimSpace(body.Thread)
+	if view == "" {
+		view = s.requestThread(r)
+	}
+	s.mu.Lock()
+	run := s.runs[view]
+	if run == nil && view == "" {
+		run = s.runs[s.shellThreadID()]
+	}
+	if run == nil || run.Agent == nil || run.Agent.Control == nil {
+		s.mu.Unlock()
+		http.Error(w, "agent not running", http.StatusConflict)
+		return
+	}
+	run.Agent.Control.setPaused(body.Paused)
+	chat := run.Chat
+	s.mu.Unlock()
+	s.hub.Broadcast("control", map[string]any{"paused": body.Paused, "thread_id": chat})
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "paused": body.Paused})
 }
 
 func drainApproval(a *Agent) {
@@ -4121,9 +4267,14 @@ func (s *appServer) newRunAgent(threadID string) (*Agent, error) {
 	if s.agent == nil || s.agent.Client == nil {
 		return nil, fmt.Errorf("no model client")
 	}
+	session := s.agent.Client.session
+	if session == nil {
+		session = newSessionUsage(s.agent.Client.InputTokens, s.agent.Client.OutputTokens)
+		s.agent.Client.session = session
+	}
 	b := &Agent{
 		Cfg:         s.agent.Cfg,
-		Client:      &Client{APIKey: s.agent.Client.APIKey, BaseURL: s.agent.Client.BaseURL, HTTP: s.agent.Client.HTTP, Parallel: s.agent.Client.Parallel, Spend: s.agent.Client.Spend, SessionID: s.agent.Client.SessionID},
+		Client:      &Client{APIKey: s.agent.Client.APIKey, BaseURL: s.agent.Client.BaseURL, HTTP: s.agent.Client.HTTP, Parallel: s.agent.Client.Parallel, Spend: s.agent.Client.Spend, SessionID: s.agent.Client.SessionID, session: session},
 		Skills:      s.agent.Skills,
 		MCP:         s.agent.MCP,
 		Credentials: s.agent.Credentials,
@@ -5033,7 +5184,9 @@ func (s *appServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 			since[strings.TrimSpace(id)] = n
 		}
 	}
-	ch := s.hub.Subscribe(filter, 64)
+	// A burst of model deltas must survive a short UI hiccup instead of being
+	// dropped by the non-blocking hub; still bounded per subscriber.
+	ch := s.hub.Subscribe(filter, 512)
 	defer s.hub.Unsubscribe(ch)
 
 	fmt.Fprintf(w, "event: ready\ndata: {\"ok\":true,\"started_at\":%q}\n\n", s.startedAt.Format(time.RFC3339Nano))

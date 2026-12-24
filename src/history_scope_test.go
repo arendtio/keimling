@@ -48,7 +48,10 @@ func TestSearchHistoryScopeWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Journal = j
-	a.recallHints("wo liegt das gate PIER-CODE-77")
+	seen := map[string]bool{}
+	a.recallHints("wo liegt das gate PIER-CODE-77", seen)
+	a.recallHints("wo liegt das gate PIER-CODE-77", seen)
+	a.recallHints("[Watch]\nwo liegt das gate PIER-CODE-77", map[string]bool{})
 	if err := j.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +61,13 @@ func TestSearchHistoryScopeWorkspace(t *testing.T) {
 	}
 	if len(events) != 1 || !strings.Contains(string(events[0]), "[RECALL") || !strings.Contains(string(events[0]), "Piers") {
 		t.Fatalf("expected one recall note, got %d events", len(events))
+	}
+	if !strings.Contains(string(events[0]), "not a wake event") {
+		t.Fatalf("recall note lacks wake disclaimer: %s", events[0])
+	}
+	normalized, err := normalizeResponseInput(events)
+	if err != nil || len(normalized) != 1 || !strings.Contains(string(normalized[0]), `"role":"developer"`) {
+		t.Fatalf("recall note did not replay as developer: %v %s", err, normalized)
 	}
 	if task, ok := pendingTask(here); ok {
 		t.Fatalf("recall note became a task: %q", task)

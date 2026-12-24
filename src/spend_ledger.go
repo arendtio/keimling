@@ -392,6 +392,63 @@ func readBudgetRecords(dir string) []spendBudgetRecord {
 	return out
 }
 
+// spendMonthFromThreadID reads YYYY-MM from the thread id prefix
+// (YYYYMMDD-HHMMSS-...), so a scan skips ledger months before the chat existed.
+func spendMonthFromThreadID(id string) string {
+	if len(id) < 6 {
+		return ""
+	}
+	for i := 0; i < 6; i++ {
+		if id[i] < '0' || id[i] > '9' {
+			return ""
+		}
+	}
+	return id[:4] + "-" + id[4:6]
+}
+
+// threadSpend sums one chat thread's ledger calls. Every record was priced with
+// the model that produced it, so switching the chat model does not reprice it.
+func threadSpend(dir, threadID string) (input, output int64, usd float64, priced bool) {
+	threadID = strings.TrimSpace(threadID)
+	if dir == "" || threadID == "" {
+		return
+	}
+	needle := `"thread_id":"` + threadID + `"`
+	start := ""
+	if month := spendMonthFromThreadID(threadID); month != "" {
+		start = spendRecordPrefix + "-" + month + ".jsonl"
+	}
+	for _, path := range ledgerFiles(dir, spendRecordPrefix) {
+		if start != "" && filepath.Base(path) < start {
+			continue
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+		for sc.Scan() {
+			line := sc.Text()
+			if !strings.Contains(line, needle) {
+				continue
+			}
+			var rec spendRecord
+			if json.Unmarshal([]byte(line), &rec) != nil || rec.ThreadID != threadID {
+				continue
+			}
+			input += rec.InputTokens
+			output += rec.OutputTokens
+			if rec.Priced && rec.USD != nil {
+				usd += *rec.USD
+				priced = true
+			}
+		}
+		f.Close()
+	}
+	return
+}
+
 // spendTotals is one aggregation cell.
 type spendTotals struct {
 	USD          float64 `json:"usd"`
