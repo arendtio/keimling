@@ -542,6 +542,8 @@
   var mediaStream = null;
   var lastRecording = null;
   var recording = false;
+  var voiceStarting = false;
+  var voiceGen = 0;
   var voiceSendPending = false;
   var voiceTarget = "msg";
   var voiceDiscard = false;
@@ -2847,6 +2849,7 @@
       web_search_price: m.web_search_price || "",
       pricing_tiers: Array.isArray(m.pricing_tiers) ? m.pricing_tiers : [],
       instructions: m.instructions || "",
+      base_url: m.base_url || "",
       transcribes: !!m.transcribes,
       speaks: !!m.speaks,
       realtime: !!m.realtime,
@@ -3844,7 +3847,8 @@
 
   function noticeIdle() {
     if (idleWindowQuiet()) return;
-    if (idleSoundOn) playIdleSound();
+    // Playback can interrupt microphone capture on some WebViews.
+    if (idleSoundOn && !recording && !callLive) playIdleSound();
     if (idleNotifyOn && typeof Notification === "function" && Notification.permission === "granted") {
       try { new Notification("Keimling", { body: "The run is idle." }); } catch (e) {}
     }
@@ -16669,6 +16673,15 @@
   }
 
   function stopRecording(sendAfter) {
+    if (voiceStarting) {
+      voiceGen += 1;
+      voiceStarting = false;
+      voiceSendPending = false;
+      voiceDiscard = false;
+      setVoiceStatus("");
+      syncDictateChrome();
+      return;
+    }
     voiceSendPending = !!sendAfter;
     if (!mediaRecorder || mediaRecorder.state === "inactive") {
       recording = false;
@@ -16687,7 +16700,7 @@
   }
 
   function startRecording() {
-    if (!canUseVoice() || recording || voiceWorking) return;
+    if (!canUseVoice() || recording || voiceWorking || voiceStarting) return;
     if (composerMobile) {
       voiceTarget = "dictate";
       showComposerPage("dictate");
@@ -16698,22 +16711,35 @@
       return;
     }
     var mime = pickMime();
+    var gen = ++voiceGen;
+    voiceStarting = true;
     navigator.mediaDevices.getUserMedia({ audio: true })
       .then(function (stream) {
+        if (gen !== voiceGen) {
+          stream.getTracks().forEach(function (t) { t.stop(); });
+          return;
+        }
+        voiceStarting = false;
         mediaStream = stream;
         mediaChunks = [];
         var opts = mime ? { mimeType: mime } : undefined;
-        mediaRecorder = new MediaRecorder(stream, opts);
-        mediaRecorder.ondataavailable = function (e) {
+        var rec = new MediaRecorder(stream, opts);
+        mediaRecorder = rec;
+        rec.ondataavailable = function (e) {
           if (e.data && e.data.size > 0) mediaChunks.push(e.data);
         };
-        mediaRecorder.onstop = function () {
+        rec.onerror = function (ev) {
+          setVoiceStatus("Recording error: " + ((ev && ev.error && ev.error.name) || "microphone stopped"));
+        };
+        rec.onstop = function () {
+          if (mediaRecorder !== rec) return;
           var sendAfter = voiceSendPending;
           var discard = voiceDiscard;
           voiceSendPending = false;
           voiceDiscard = false;
           recording = false;
           dictateMuted = false;
+          mediaRecorder = null;
           voiceBtn.classList.remove("recording");
           var type = mime || (mediaChunks[0] && mediaChunks[0].type) || "audio/webm";
           var blob = new Blob(mediaChunks, { type: type });
@@ -16732,7 +16758,7 @@
           }
           uploadRecording(blob, recordingName(blob), sendAfter);
         };
-        mediaRecorder.start();
+        rec.start();
         recording = true;
         voiceSendPending = false;
         voiceBtn.classList.add("recording");
@@ -16741,6 +16767,8 @@
         if (voiceTarget !== "dictate") msg.focus();
       })
       .catch(function (err) {
+        if (gen !== voiceGen) return;
+        voiceStarting = false;
         setVoiceStatus("Mic permission: " + err);
       });
   }
@@ -16950,6 +16978,7 @@
     if (document.activeElement !== msg) return;
 
     if (recording) {
+      if (e.repeat) return;
       if (e.key === " " || e.code === "Space") {
         e.preventDefault();
         stopRecording(false);
@@ -17007,6 +17036,7 @@
     }
 
       if (e.key === "Enter" && !e.shiftKey) {
+        if (e.repeat) return;
         e.preventDefault();
         if (msg.value.trim() === "" && !pendingFiles.length && canUseVoice()) {
           startRecording();
@@ -17019,6 +17049,7 @@
     if (!canUseVoice()) return;
     if (msg.value.trim() !== "") return;
     if (e.key === " " || e.code === "Space" || e.key === "F1") {
+      if (e.repeat) return;
       e.preventDefault();
       startRecording();
     }

@@ -25,7 +25,7 @@ type Config struct {
 	// DecisionModel handles small verdict calls such as the automatic approval
 	// review. Any configured model can be selected; empty falls back to the
 	// auxiliary model and then the chat model.
-	DecisionModel string
+	DecisionModel, DecisionProviderID string
 	// VisionModel looks at images when a delegate carries one. Empty uses the chat model.
 	VisionModel, VisionProviderID string
 	// ImageInput is "delegate" to send pictures through delegate even when the
@@ -163,6 +163,7 @@ type fileConfig struct {
 	VoiceModel              string                     `json:"voice_model,omitempty"`
 	AuxiliaryModel          string                     `json:"auxiliary_model,omitempty"`
 	DecisionModel           string                     `json:"decision_model,omitempty"`
+	DecisionProviderID      string                     `json:"decision_provider_id,omitempty"`
 	VoiceProviderID         string                     `json:"voice_provider_id,omitempty"`
 	VisionModel             string                     `json:"vision_model,omitempty"`
 	VisionProviderID        string                     `json:"vision_provider_id,omitempty"`
@@ -694,6 +695,8 @@ func main() {
 	a.Cfg.AuxiliaryModel = strings.TrimSpace(*auxiliaryModel)
 	a.Cfg.DecisionModel = strings.TrimSpace(*decisionModel)
 	a.Cfg.VisionModel = strings.TrimSpace(fc.VisionModel)
+	a.Cfg.DecisionModel = strings.TrimSpace(fc.DecisionModel)
+	a.Cfg.DecisionProviderID = strings.TrimSpace(fc.DecisionProviderID)
 	a.Cfg.VisionProviderID = strings.TrimSpace(fc.VisionProviderID)
 	a.Cfg.ImageInput = strings.TrimSpace(fc.ImageInput)
 	a.Cfg.PictureQuality = fc.PictureQuality

@@ -2412,6 +2412,7 @@ type agentSettings struct {
 	VoiceProviderID            *string         `json:"voice_provider_id,omitempty"`
 	VisionModel                *string         `json:"vision_model,omitempty"`
 	VisionProviderID           *string         `json:"vision_provider_id,omitempty"`
+	DecisionProviderID         *string         `json:"decision_provider_id,omitempty"`
 	ImageInput                 *string         `json:"image_input,omitempty"`
 	PictureQuality             *int            `json:"picture_quality,omitempty"`
 	ScreenAutoFrame            *bool           `json:"screen_auto_frame,omitempty"`
@@ -2501,6 +2502,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"voice_provider_id":             s.agent.Cfg.VoiceProviderID,
 		"vision_model":                  s.agent.Cfg.VisionModel,
 		"vision_provider_id":            s.agent.Cfg.VisionProviderID,
+		"decision_provider_id":          s.agent.Cfg.DecisionProviderID,
 		"image_input":                   s.agent.Cfg.ImageInput,
 		"picture_quality":               jpegQuality(),
 		"screen_auto_frame":             s.agent.Cfg.ScreenAutoFrame,
@@ -2741,6 +2743,14 @@ func (s *appServer) applySettings(body agentSettings) error {
 			cfg.VisionModel = ""
 		} else if body.VisionModel != nil {
 			cfg.VisionModel = strings.TrimSpace(*body.VisionModel)
+		}
+	}
+	if body.DecisionProviderID != nil {
+		cfg.DecisionProviderID = strings.TrimSpace(*body.DecisionProviderID)
+		if cfg.DecisionProviderID == "" {
+			cfg.DecisionModel = ""
+		} else if body.DecisionModel != nil {
+			cfg.DecisionModel = strings.TrimSpace(*body.DecisionModel)
 		}
 	}
 	if body.PictureQuality != nil {
@@ -3318,6 +3328,7 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.VoiceProviderID = cfg.VoiceProviderID
 		fc.VisionModel = cfg.VisionModel
 		fc.VisionProviderID = cfg.VisionProviderID
+		fc.DecisionProviderID = cfg.DecisionProviderID
 		fc.ImageInput = cfg.ImageInput
 		fc.PictureQuality = cfg.PictureQuality
 		autoFrame := cfg.ScreenAutoFrame

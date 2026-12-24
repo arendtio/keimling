@@ -21,11 +21,19 @@ func TestAPIFamilyFromBaseURL(t *testing.T) {
 		"https://opencode.ai/inference/google/v1beta":              apiGemini,
 		"https://generativelanguage.googleapis.com/v1beta":         apiGemini,
 		"https://opencode.ai/inference/openai/v1/chat/completions": apiChatCompletions,
+		"http://localhost:4000/v1/decisions":                       apiDecisions,
+		"http://localhost:4000/v1/systemone/":                      apiSystemOne,
 	}
 	for base, want := range cases {
 		if got := apiFamily(base); got != want {
 			t.Fatalf("%s: got %s want %s", base, got, want)
 		}
+	}
+	if got, family := decisionEndpoint("http://localhost:4000/v1"); got != "http://localhost:4000/v1/decisions" || family != apiDecisions {
+		t.Fatalf("root decision endpoint %s %s", got, family)
+	}
+	if got, family := decisionEndpoint("http://localhost:4000/v1/systemone"); got != "http://localhost:4000/v1/systemone" || family != apiSystemOne {
+		t.Fatalf("systemone decision endpoint %s %s", got, family)
 	}
 	c := &Client{BaseURL: "https://opencode.ai/inference/google/v1beta"}
 	if got := c.apiEndpoint("gemini-4-argon"); got != "https://opencode.ai/inference/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse" {

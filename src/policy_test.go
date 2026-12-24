@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,5 +166,109 @@ func TestYoloToolBodiesDoNotRefuse(t *testing.T) {
 	}
 	if got := executeToolWithEnv(plain, "read_file", `{"path":`+jsonQuote(prot)+`}`, nil); !strings.HasPrefix(got, "access denied") {
 		t.Fatalf("protected read must still be refused: %s", got)
+	}
+}
+
+func TestReviewDecisionOpenAIFormat(t *testing.T) {
+	var gotPath string
+	var payload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		if r.Header.Get("Authorization") != "Bearer key" {
+			t.Errorf("auth %q", r.Header.Get("Authorization"))
+		}
+		b, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(b, &payload); err != nil {
+			t.Errorf("body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"answers":[{"type":"choice","name":"decision","choice":"approve","confidence":0.91}]}`)
+	}))
+	defer srv.Close()
+	c := NewClient("key")
+	c.BaseURL = srv.URL + "/v1"
+	c.HTTP = srv.Client()
+	v, err := c.ReviewDecision(context.Background(), "ms/decision-1.1", "", "exec", `{"command":"ls"}`, "/tmp", "", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/v1/decisions" {
+		t.Fatalf("path %q", gotPath)
+	}
+	if v.Decision != "approve" || !strings.Contains(v.Reason, "0.91") {
+		t.Fatalf("verdict %+v", v)
+	}
+	if payload["model"] != "ms/decision-1.1" {
+		t.Fatalf("model %#v", payload["model"])
+	}
+	questions, _ := payload["questions"].([]any)
+	if len(questions) != 1 {
+		t.Fatalf("questions %#v", payload["questions"])
+	}
+	q, _ := questions[0].(map[string]any)
+	if q["type"] != "choice" || q["name"] != "decision" {
+		t.Fatalf("question %#v", q)
+	}
+	choices, _ := q["choices"].([]any)
+	if len(choices) != 2 {
+		t.Fatalf("choices %#v", q["choices"])
+	}
+	input, _ := payload["input"].([]any)
+	msg, _ := input[0].(map[string]any)
+	content, _ := msg["content"].([]any)
+	part, _ := content[0].(map[string]any)
+	text, _ := part["text"].(string)
+	if !strings.Contains(text, `tool="exec"`) || strings.Contains(text, "Return only JSON") {
+		t.Fatalf("input text %q", text)
+	}
+}
+
+func TestReviewDecisionSystemOneFormat(t *testing.T) {
+	var gotPath string
+	var payload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		b, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(b, &payload); err != nil {
+			t.Errorf("body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"answers":{"decision":{"type":"choice","choice":"ask","confidence":0.72}}}`)
+	}))
+	defer srv.Close()
+	c := NewClient("key")
+	c.BaseURL = srv.URL + "/v1/systemone"
+	c.HTTP = srv.Client()
+	v, err := c.ReviewDecision(context.Background(), "azure_ai/decision", "", "write_file", `{"path":"a.txt"}`, "/tmp", "", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/v1/systemone" {
+		t.Fatalf("path %q", gotPath)
+	}
+	if v.Decision != "ask" || !strings.Contains(v.Reason, "0.72") {
+		t.Fatalf("verdict %+v", v)
+	}
+	state, _ := payload["state"].(string)
+	if !strings.Contains(state, `tool="write_file"`) || strings.Contains(state, "Return only JSON") {
+		t.Fatalf("state %q", state)
+	}
+	questions, _ := payload["questions"].(map[string]any)
+	q, _ := questions["decision"].(map[string]any)
+	if q["type"] != "choice" {
+		t.Fatalf("question %#v", q)
+	}
+	criteria, _ := q["criteria"].(map[string]any)
+	if criteria["approve"] == nil || criteria["ask"] == nil {
+		t.Fatalf("criteria %#v", criteria)
+	}
+}
+
+func TestParseDecisionVerdictRefusalAndInvalid(t *testing.T) {
+	if _, err := parseDecisionVerdict([]byte(`{"answers":{"decision":{"type":"refusal"}}}`)); err == nil {
+		t.Fatal("refusal must fail")
+	}
+	if _, err := parseDecisionVerdict([]byte(`{"answers":{"decision":{"type":"choice","choice":"maybe"}}}`)); err == nil {
+		t.Fatal("invalid choice must fail")
 	}
 }

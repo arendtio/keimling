@@ -181,29 +181,27 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 			marker = f.Name()
 			_ = f.Close()
 			command = wrapDirCommand(dir, x.Command, marker)
-			defer noteThreadDir(slot, marker)
+			defer noteThreadDir(slot, marker, workspaceRootFrom(ctx))
 		}
 		if x.TimeoutSeconds < 1 {
 			if x.Interactive {
 				x.TimeoutSeconds = 900
 			} else {
-				x.TimeoutSeconds = 20
+				x.TimeoutSeconds = 120
 			}
 		}
-		if x.TimeoutSeconds > 120 && !x.Interactive {
-			x.TimeoutSeconds = 120
-		}
-		if x.Interactive && x.TimeoutSeconds > 3600 {
+		if x.TimeoutSeconds > 3600 {
 			x.TimeoutSeconds = 3600
 		}
-		runCtx, cancel := context.WithTimeout(ctx, time.Duration(x.TimeoutSeconds)*time.Second)
-		defer cancel()
+		timeout := time.Duration(x.TimeoutSeconds) * time.Second
 		if x.Interactive {
+			runCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
 			env := append([]string{}, extraEnv...)
 			if binDir != "" {
 				env = append(env, "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			}
-			return reply(interactiveExec(runCtx, shell, command, time.Duration(x.TimeoutSeconds)*time.Second, env...))
+			return reply(interactiveExec(runCtx, shell, command, timeout, env...))
 		}
 		cmd := dcCmd
 		if cmd == nil {
@@ -226,9 +224,10 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 		// Combined output preserves the order of stdout/stderr chunks.
 		var output execSink
 		output.buf.Limit = 36 << 10
-		output.fn = execOutputFrom(runCtx)
+		output.fn = execOutputFrom(ctx)
 		cmd.Stdout = &output
 		cmd.Stderr = &output
+		startedAt := time.Now()
 		if err := cmd.Start(); err != nil {
 			return reply(startErrorText(shell, dir, err))
 		}
@@ -237,21 +236,35 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
 		var err error
-		select {
-		case err = <-done:
-		case <-runCtx.Done():
-			killProcessGroup(cmd.Process.Pid)
-			err = <-done
-			return reply(fmt.Sprintf("exit_status=cancelled (%v); error=%v\n%s", runCtx.Err(), err, output.String()))
-		}
-		exit := 0
-		if err != nil {
-			var ee *exec.ExitError
-			if errors.As(err, &ee) {
-				exit = ee.ExitCode()
-			} else {
-				return reply(fmt.Sprintf("execution error: %v", err))
+		if store := execJobsFrom(ctx); store != nil && timeout > execForegroundGrace {
+			grace := time.NewTimer(execForegroundGrace)
+			defer grace.Stop()
+			select {
+			case err = <-done:
+			case <-ctx.Done():
+				killProcessGroup(cmd.Process.Pid)
+				err = <-done
+				return reply(fmt.Sprintf("exit_status=cancelled (%v); error=%v\n%s", ctx.Err(), err, output.Snapshot()))
+			case <-grace.C:
+				output.Detach()
+				job := store.add(cmd.Process.Pid, x.Command, dir, startedAt, timeout, &output, execSecretsFrom(ctx))
+				go store.supervise(job, done, timeout-time.Since(startedAt))
+				return reply(backgroundJobNotice(job))
 			}
+		} else {
+			runCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			select {
+			case err = <-done:
+			case <-runCtx.Done():
+				killProcessGroup(cmd.Process.Pid)
+				err = <-done
+				return reply(fmt.Sprintf("exit_status=cancelled (%v); error=%v\n%s", runCtx.Err(), err, output.Snapshot()))
+			}
+		}
+		exit, errText := execExitResult(err)
+		if errText != "" {
+			return reply(fmt.Sprintf("execution error: %s", errText))
 		}
 		return reply(fmt.Sprintf("exit_code=%d\n%s", exit, output.String()))
 	case "read_file":
@@ -398,6 +411,15 @@ func (b *execSink) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func (b *execSink) Snapshot() string { return b.String() }
+
+// Detach stops streaming snapshots to a tool card once the job is backgrounded.
+func (b *execSink) Detach() {
+	b.mu.Lock()
+	b.fn = nil
+	b.mu.Unlock()
 }
 
 type limitedBuffer struct {

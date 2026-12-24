@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestExecMovesToBackgroundAndJobStatus(t *testing.T) {
+	old := execForegroundGrace
+	execForegroundGrace = 100 * time.Millisecond
+	t.Cleanup(func() { execForegroundGrace = old })
+
+	a := &Agent{Cfg: Config{WorkspaceRoot: t.TempDir()}}
+	ctx := a.bindDirs(context.Background())
+	got := executeTool(ctx, "exec", `{"command":"printf 'start\\n'; sleep 0.3; printf 'done\\n'","timeout_seconds":5,"interactive":false}`)
+	if !strings.Contains(got, "background_job=job-1") || !strings.Contains(got, "state=running") {
+		t.Fatalf("exec result: %s", got)
+	}
+	t.Cleanup(func() { a.jobStopTool(`{"job_id":"job-1"}`) })
+	status := a.jobStatusTool(`{"job_id":"job-1","wait_seconds":2}`)
+	if !strings.Contains(status, "state=exited") || !strings.Contains(status, "exit_code=0") {
+		t.Fatalf("status: %s", status)
+	}
+	if !strings.Contains(status, "start") || !strings.Contains(status, "done") {
+		t.Fatalf("background output missing: %s", status)
+	}
+	list := a.jobStatusTool(`{"job_id":"","wait_seconds":0}`)
+	if !strings.Contains(list, "job-1") || !strings.Contains(list, "state=exited") {
+		t.Fatalf("list: %s", list)
+	}
+}
+
+func TestBackgroundExecTimesOut(t *testing.T) {
+	old := execForegroundGrace
+	execForegroundGrace = 50 * time.Millisecond
+	t.Cleanup(func() { execForegroundGrace = old })
+
+	a := &Agent{Cfg: Config{WorkspaceRoot: t.TempDir()}}
+	ctx := a.bindDirs(context.Background())
+	got := executeTool(ctx, "exec", `{"command":"sleep 5","timeout_seconds":1,"interactive":false}`)
+	if !strings.Contains(got, "background_job=job-1") {
+		t.Fatalf("exec result: %s", got)
+	}
+	t.Cleanup(func() { a.jobStopTool(`{"job_id":"job-1"}`) })
+	status := a.jobStatusTool(`{"job_id":"job-1","wait_seconds":3}`)
+	if !strings.Contains(status, "state=timed_out") || !strings.Contains(status, "timed out") {
+		t.Fatalf("status: %s", status)
+	}
+}
+
+func TestBackgroundExecCanBeStopped(t *testing.T) {
+	old := execForegroundGrace
+	execForegroundGrace = 50 * time.Millisecond
+	t.Cleanup(func() { execForegroundGrace = old })
+
+	a := &Agent{Cfg: Config{WorkspaceRoot: t.TempDir()}}
+	ctx := a.bindDirs(context.Background())
+	got := executeTool(ctx, "exec", `{"command":"sleep 30","timeout_seconds":10,"interactive":false}`)
+	if !strings.Contains(got, "background_job=job-1") {
+		t.Fatalf("exec result: %s", got)
+	}
+	stopped := a.jobStopTool(`{"job_id":"job-1"}`)
+	if !strings.Contains(stopped, "state=exited") || strings.Contains(stopped, "state=running") {
+		t.Fatalf("stopped: %s", stopped)
+	}
+	if unknown := a.jobStatusTool(`{"job_id":"nope","wait_seconds":0}`); !strings.Contains(unknown, "unknown job") {
+		t.Fatalf("unknown job: %s", unknown)
+	}
+}
+
+func TestBackgroundJobOutputRedactsSecrets(t *testing.T) {
+	old := execForegroundGrace
+	execForegroundGrace = 50 * time.Millisecond
+	t.Cleanup(func() { execForegroundGrace = old })
+
+	a := &Agent{Cfg: Config{WorkspaceRoot: t.TempDir()}}
+	ctx := withExecSecrets(a.bindDirs(context.Background()), []string{"topsecret"})
+	got := executeTool(ctx, "exec", `{"command":"printf topsecret; sleep 0.2","timeout_seconds":5,"interactive":false}`)
+	if strings.Contains(got, "topsecret") {
+		t.Fatalf("secret leaked in detach notice: %s", got)
+	}
+	t.Cleanup(func() { a.jobStopTool(`{"job_id":"job-1"}`) })
+	status := a.jobStatusTool(`{"job_id":"job-1","wait_seconds":2}`)
+	if strings.Contains(status, "topsecret") {
+		t.Fatalf("secret leaked in job status: %s", status)
+	}
+}
+
+func TestExecForegroundWithStore(t *testing.T) {
+	a := &Agent{Cfg: Config{WorkspaceRoot: t.TempDir()}}
+	ctx := a.bindDirs(context.Background())
+	got := executeTool(ctx, "exec", `{"command":"printf ok","timeout_seconds":5,"interactive":false}`)
+	if !strings.Contains(got, "exit_code=0") || !strings.Contains(got, "ok") {
+		t.Fatalf("foreground: %s", got)
+	}
+	if list := a.jobStatusTool(`{"job_id":"","wait_seconds":0}`); !strings.Contains(list, "no background jobs") {
+		t.Fatalf("unexpected jobs: %s", list)
+	}
+	_ = os.Getenv("PATH")
+}

@@ -483,6 +483,10 @@ func (a *Agent) chatSessionID() string {
 // Chat-bound delegate calls use withChatEndpoint instead, so they follow the
 // active chat provider rather than a model-id lookup.
 func (a *Agent) modelClient(modelID string) *Client {
+	return a.modelClientFor(modelID, "")
+}
+
+func (a *Agent) modelClientFor(modelID, preferProvider string) *Client {
 	if a == nil || a.Client == nil {
 		return nil
 	}
@@ -492,7 +496,10 @@ func (a *Agent) modelClient(modelID string) *Client {
 	if !ok {
 		return &c
 	}
-	p, m := findProviderModel(providers, modelID, active)
+	if strings.TrimSpace(preferProvider) == "" {
+		preferProvider = active
+	}
+	p, m := findProviderModel(providers, modelID, preferProvider)
 	if p == nil || m == nil {
 		return &c
 	}
@@ -510,7 +517,11 @@ func (a *Agent) modelClient(modelID string) *Client {
 // sideClient is the client for one side-task model: modelClient with the
 // process client as the fallback, so a caller never sends on nothing.
 func (a *Agent) sideClient(modelID string) *Client {
-	if c := a.modelClient(modelID); c != nil {
+	return a.sideClientFor(modelID, "")
+}
+
+func (a *Agent) sideClientFor(modelID, preferProvider string) *Client {
+	if c := a.modelClientFor(modelID, preferProvider); c != nil {
 		return c
 	}
 	if a == nil {

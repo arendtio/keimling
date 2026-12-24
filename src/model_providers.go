@@ -210,6 +210,13 @@ func publicModelProviders(list []modelProvider) []map[string]any {
 				row["hears_audio"] = true
 				row["use_audio"] = m.nativeAudio()
 			}
+			decisionBase := m.BaseURL
+			if strings.TrimSpace(decisionBase) == "" {
+				decisionBase = p.BaseURL
+			}
+			if isDecisionFamily(decisionBase) {
+				row["decision"] = true
+			}
 			models = append(models, row)
 		}
 		out = append(out, map[string]any{
