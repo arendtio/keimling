@@ -396,6 +396,14 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 		return a.tracingTool(item.Arguments), ""
 	case "trace_log":
 		return a.traceLogTool(item.Arguments), ""
+	case "generate_image", "generate_video", "generate_audio":
+		modality := strings.TrimPrefix(item.Name, "generate_")
+		a.printf("\033[35m◇ Generate\033[0m · %s\n", modality)
+		answer, e := a.runGenerateTool(ctx, modality, item.Arguments)
+		if e != nil {
+			return item.Name + " error: " + e.Error(), ""
+		}
+		return answer, ""
 	default:
 		if defineAgentTool(item.Name) {
 			return a.runDefineAgentTool(item.Name, item.Arguments), ""

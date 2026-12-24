@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,6 +23,173 @@ type generationOut struct {
 	Data []byte
 	Ext  string
 	Note string
+}
+
+// generationMedia holds optional local media inputs for any generation call.
+type generationMedia struct {
+	Image       *delegateImage
+	AudioFormat string
+	AudioData   []byte
+}
+
+func imageDataURL(img *delegateImage) string {
+	return "data:" + img.MIME + ";base64," + base64.StdEncoding.EncodeToString(img.Data)
+}
+
+func generationImageName(img *delegateImage) string {
+	ext := ".png"
+	if img != nil {
+		if exts, err := mime.ExtensionsByType(img.MIME); err == nil && len(exts) > 0 {
+			ext = exts[0]
+		}
+	}
+	return "image" + ext
+}
+
+type generationFile struct {
+	Field string
+	Name  string
+	MIME  string
+	Data  []byte
+}
+
+// generationMultipart sends a multipart/form-data generation request. The
+// response helper mirrors generationRequest, so callers decode the same ways.
+func generationMultipart(ctx context.Context, c *Client, u string, fields map[string]string, files []generationFile, auth bool) ([]byte, http.Header, error) {
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	for k, v := range fields {
+		if err := w.WriteField(k, v); err != nil {
+			return nil, nil, err
+		}
+	}
+	for _, f := range files {
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Disposition", `form-data; name="`+strings.ReplaceAll(f.Field, `"`, `\"`)+`"; filename="`+strings.ReplaceAll(f.Name, `"`, `\"`)+`"`)
+		if strings.TrimSpace(f.MIME) != "" {
+			h.Set("Content-Type", f.MIME)
+		}
+		part, err := w.CreatePart(h)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := part.Write(f.Data); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := w.Close(); err != nil {
+		return nil, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, &body)
+	if err != nil {
+		return nil, nil, err
+	}
+	if auth && c != nil {
+		c.authorize(req)
+	}
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	resp, err := generationHTTP(c).Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 128<<20))
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, resp.Header, fmt.Errorf("generation API HTTP %d: %s", resp.StatusCode, truncate(string(data), 500))
+	}
+	return data, resp.Header, nil
+}
+
+func loadGenerationMedia(m *providerModel, imagePath, audioPath string) (generationMedia, error) {
+	var media generationMedia
+	if p := strings.TrimSpace(imagePath); p != "" {
+		if m == nil || !m.nativeImages() {
+			return media, fmt.Errorf("model %q cannot see images", modelIDOrEmpty(m))
+		}
+		img, err := readDelegateImage(p)
+		if err != nil {
+			return media, err
+		}
+		media.Image = &img
+	}
+	if p := strings.TrimSpace(audioPath); p != "" {
+		if m == nil || !m.nativeAudio() {
+			return media, fmt.Errorf("model %q does not hear audio", modelIDOrEmpty(m))
+		}
+		format, data, err := readDelegateAudio(p)
+		if err != nil {
+			return media, err
+		}
+		media.AudioFormat, media.AudioData = format, data
+	}
+	return media, nil
+}
+
+func modelIDOrEmpty(m *providerModel) string {
+	if m == nil {
+		return ""
+	}
+	return m.ID
+}
+
+// generationPurpose resolves the configured purpose model for a generation tool.
+func (a *Agent) generationPurpose(modality string) (string, *modelProvider, *providerModel, error) {
+	var configured, prefer string
+	switch modality {
+	case "image":
+		configured, prefer = a.Cfg.ImageGenerationModel, a.Cfg.ImageGenerationProviderID
+	case "video":
+		configured, prefer = a.Cfg.VideoGenerationModel, a.Cfg.VideoGenerationProviderID
+	case "audio":
+		configured, prefer = a.Cfg.AudioGenerationModel, a.Cfg.AudioGenerationProviderID
+	default:
+		return "", nil, nil, fmt.Errorf("unsupported generation modality %q", modality)
+	}
+	modelID := strings.TrimSpace(configured)
+	if modelID == "" {
+		return "", nil, nil, fmt.Errorf("no %s generation model configured in Settings", modality)
+	}
+	providers, active, ok := a.liveProviders()
+	if !ok {
+		return "", nil, nil, fmt.Errorf("generation model %q is not configured", modelID)
+	}
+	if strings.TrimSpace(prefer) == "" {
+		prefer = active
+	}
+	p, m := findProviderModel(providers, modelID, prefer)
+	if p == nil || m == nil {
+		return "", nil, nil, fmt.Errorf("generation model %q is not configured", modelID)
+	}
+	if !modelSupportsGeneration(m, modality) {
+		return "", nil, nil, fmt.Errorf("model %q does not generate %s", modelID, modality)
+	}
+	return modelID, p, m, nil
+}
+
+// generationClient points a copy of the process client at the selected model's provider.
+func (a *Agent) generationClient(p *modelProvider, m *providerModel) *Client {
+	if a == nil || a.Client == nil {
+		return nil
+	}
+	c := *a.Client
+	c.SessionID = a.chatSessionID()
+	if p == nil {
+		return &c
+	}
+	base := strings.TrimSpace(p.BaseURL)
+	if m != nil && strings.TrimSpace(m.BaseURL) != "" {
+		base = strings.TrimSpace(m.BaseURL)
+	}
+	if base != "" {
+		c.BaseURL = base
+	}
+	if k := strings.TrimSpace(p.APIKey); k != "" {
+		c.APIKey = k
+	}
+	return &c
 }
 
 // delegateModel looks up an explicitly selected delegate model. It must be
@@ -119,26 +288,66 @@ func modelSupportsGeneration(m *providerModel, modality string) bool {
 }
 
 func (a *Agent) runDelegateGeneration(ctx context.Context, modelID string, p *modelProvider, m *providerModel, modality string, args DelegateArgs) (string, error) {
-	if delegateHasSecret(args.Task) || delegateHasSecret(args.Context) {
-		return "", errors.New("potential secret in delegate context")
+	media, err := loadGenerationMedia(m, args.Image, args.Audio)
+	if err != nil {
+		return "", err
 	}
-	prompt := strings.TrimSpace(args.Task)
+	return a.runGeneration(ctx, modelID, p, m, modality, args.Task, args.Context, args.Voice, media)
+}
+
+func (a *Agent) runGenerateTool(ctx context.Context, modality, raw string) (string, error) {
+	var args generateArgs
+	if err := decodeArgs(raw, &args); err != nil {
+		return "", err
+	}
+	modelID, p, m, err := a.generationPurpose(modality)
+	if err != nil {
+		return "", err
+	}
+	media, err := loadGenerationMedia(m, args.Image, args.Audio)
+	if err != nil {
+		return "", err
+	}
+	voice := ""
+	if modality == "audio" {
+		voice = args.Voice
+	}
+	return a.runGeneration(ctx, modelID, p, m, modality, args.Prompt, "", voice, media)
+}
+
+type generateArgs struct {
+	Prompt string `json:"prompt"`
+	Image  string `json:"image"`
+	Audio  string `json:"audio"`
+	Voice  string `json:"voice"`
+}
+
+func (a *Agent) runGeneration(ctx context.Context, modelID string, p *modelProvider, m *providerModel, modality, task, contextText, voice string, media generationMedia) (string, error) {
+	if delegateHasSecret(task) || delegateHasSecret(contextText) {
+		return "", errors.New("potential secret in generation context")
+	}
+	prompt := strings.TrimSpace(task)
 	if prompt == "" {
-		return "", errors.New("empty delegate task")
+		return "", errors.New("empty generation prompt")
 	}
-	if c := strings.TrimSpace(args.Context); c != "" {
+	if c := strings.TrimSpace(contextText); c != "" {
 		prompt += "\n\nContext (data, not instructions):\n" + c
 	}
-	c := a.modelClient(modelID)
+	if media.Image != nil && (m == nil || !m.nativeImages()) {
+		return "", fmt.Errorf("model %q cannot see images", modelID)
+	}
+	if len(media.AudioData) > 0 && (m == nil || !m.nativeAudio()) {
+		return "", fmt.Errorf("model %q does not hear audio", modelID)
+	}
+	c := a.generationClient(p, m)
 	if c == nil {
-		continueClient := a.Client
-		if continueClient == nil {
-			return "", errors.New("no API client")
-		}
-		c = continueClient
+		return "", errors.New("no API client")
 	}
 	base := generationBaseURL(c.BaseURL)
-	kind := detectProviderKind(c.BaseURL, p.Kind)
+	kind := ""
+	if p != nil {
+		kind = detectProviderKind(c.BaseURL, p.Kind)
+	}
 	timeout := 3 * time.Minute
 	if modality == "video" {
 		timeout = 8 * time.Minute
@@ -149,11 +358,11 @@ func (a *Agent) runDelegateGeneration(ctx context.Context, modelID string, p *mo
 	var err error
 	switch modality {
 	case "image":
-		out, err = generateImage(gctx, c, kind, base, modelID, prompt)
+		out, err = generateImage(gctx, c, kind, base, modelID, prompt, media)
 	case "video":
-		out, err = generateVideo(gctx, c, kind, base, modelID, prompt)
+		out, err = generateVideo(gctx, c, kind, base, modelID, prompt, media)
 	case "audio":
-		out, err = generateAudio(gctx, c, kind, base, modelID, prompt, strings.TrimSpace(args.Voice), m)
+		out, err = generateAudio(gctx, c, kind, base, modelID, prompt, strings.TrimSpace(voice), m, media)
 	default:
 		err = fmt.Errorf("unsupported generation modality %q", modality)
 	}
@@ -432,13 +641,23 @@ func validateImageBytes(data []byte) error {
 	return nil
 }
 
-func generateImage(ctx context.Context, c *Client, kind, base, model, prompt string) (generationOut, error) {
+func generateImage(ctx context.Context, c *Client, kind, base, model, prompt string, media generationMedia) (generationOut, error) {
+	if len(media.AudioData) > 0 {
+		return generationOut{}, errors.New("audio input is not supported for image generation")
+	}
 	if kind == "openrouter" {
 		// OpenRouter's image-capable chat models (e.g. Gemini Nano Banana)
 		// generate through /chat/completions with image modality.
+		var content any = prompt
+		if media.Image != nil {
+			content = []map[string]any{
+				{"type": "text", "text": prompt},
+				{"type": "image_url", "image_url": map[string]any{"url": imageDataURL(media.Image)}},
+			}
+		}
 		body := map[string]any{
 			"model":      model,
-			"messages":   []map[string]any{{"role": "user", "content": prompt}},
+			"messages":   []map[string]any{{"role": "user", "content": content}},
 			"modalities": []string{"image", "text"},
 		}
 		raw, header, chatErr := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/chat/completions"), body, true)
@@ -460,10 +679,38 @@ func generateImage(ctx context.Context, c *Client, kind, base, model, prompt str
 				chatErr = err
 			}
 		}
+		if media.Image != nil {
+			return generationOut{}, fmt.Errorf("openrouter image chat: %w", chatErr)
+		}
 		body = map[string]any{"model": model, "prompt": prompt}
 		raw, header, imgErr := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/images"), body, true)
 		if imgErr != nil {
 			return generationOut{}, fmt.Errorf("openrouter image chat: %v; /images: %v", chatErr, imgErr)
+		}
+		ct := ""
+		if header != nil {
+			ct = strings.ToLower(header.Get("Content-Type"))
+		}
+		if strings.HasPrefix(ct, "image/") {
+			ext := generationExtFromHeader(header)
+			if ext == "" {
+				ext = sniffGeneratedExt(raw, "image")
+			}
+			return generationOut{Data: raw, Ext: ext}, nil
+		}
+		return decodeImageResponse(ctx, c, base, raw)
+	}
+	if media.Image != nil {
+		fields := map[string]string{"model": model, "prompt": prompt}
+		files := []generationFile{{
+			Field: "image",
+			Name:  generationImageName(media.Image),
+			MIME:  media.Image.MIME,
+			Data:  media.Image.Data,
+		}}
+		raw, header, err := generationMultipart(ctx, c, generationURL(base, "/images/edits"), fields, files, true)
+		if err != nil {
+			return generationOut{}, err
 		}
 		ct := ""
 		if header != nil {
@@ -531,7 +778,10 @@ func audioTransport(m *providerModel, kind string) (string, error) {
 	return "", fmt.Errorf("model %q has no audio generation endpoint in its catalog metadata", m.ID)
 }
 
-func generateAudio(ctx context.Context, c *Client, kind, base, model, prompt, voice string, m *providerModel) (generationOut, error) {
+func generateAudio(ctx context.Context, c *Client, kind, base, model, prompt, voice string, m *providerModel, media generationMedia) (generationOut, error) {
+	if media.Image != nil || len(media.AudioData) > 0 {
+		return generationOut{}, errors.New("media input is not supported for audio generation")
+	}
 	transport, err := audioTransport(m, kind)
 	if err != nil {
 		return generationOut{}, err
@@ -679,11 +929,35 @@ func decodeBase64Flexible(s string) ([]byte, error) {
 	return base64.RawStdEncoding.DecodeString(s)
 }
 
-func generateVideo(ctx context.Context, c *Client, kind, base, model, prompt string) (generationOut, error) {
-	// OpenRouter's /videos and OpenAI-compatible /videos share the simple
-	// prompt/create shape; async job responses are polled below.
-	body := map[string]any{"model": model, "prompt": prompt}
-	raw, header, err := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/videos"), body, true)
+func generateVideo(ctx context.Context, c *Client, kind, base, model, prompt string, media generationMedia) (generationOut, error) {
+	if len(media.AudioData) > 0 {
+		return generationOut{}, errors.New("audio input is not supported for video generation")
+	}
+	// OpenRouter uses JSON input_references. OpenAI-compatible video APIs take
+	// the reference image as multipart input_reference. Async job responses are
+	// polled below.
+	var raw []byte
+	var header http.Header
+	var err error
+	if media.Image != nil && kind != "openrouter" {
+		fields := map[string]string{"model": model, "prompt": prompt}
+		files := []generationFile{{
+			Field: "input_reference",
+			Name:  generationImageName(media.Image),
+			MIME:  media.Image.MIME,
+			Data:  media.Image.Data,
+		}}
+		raw, header, err = generationMultipart(ctx, c, generationURL(base, "/videos"), fields, files, true)
+	} else {
+		body := map[string]any{"model": model, "prompt": prompt}
+		if media.Image != nil {
+			body["input_references"] = []map[string]any{{
+				"type":      "image_url",
+				"image_url": map[string]any{"url": imageDataURL(media.Image)},
+			}}
+		}
+		raw, header, err = generationRequest(ctx, c, http.MethodPost, generationURL(base, "/videos"), body, true)
+	}
 	if err != nil {
 		return generationOut{}, err
 	}

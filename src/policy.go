@@ -488,7 +488,7 @@ func builtinToolNames() []string {
 		"exec", "read_file", "edit_file", "write_file", "share_file", "show_artifact",
 		"search_history", "read_history", "activate_skill", "read_skill_file",
 		"search_skills", "preview_skill", "install_skill",
-		"delegate", "update_plan", "finish_task", "web_search",
+		"delegate", "generate_image", "generate_video", "generate_audio", "update_plan", "finish_task", "web_search",
 		"agent_instructions", "save_agent", "spawn_agent", "save_team", "spawn_team",
 		"list_agents", "message_agent", "stop_agent", "delete_agent", "escalate",
 		"create_watch", "list_watches", "cancel_watch", "change_workspace",

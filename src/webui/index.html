@@ -291,74 +291,75 @@
         </select>
 
         <p class="settings-section-title">Purposes</p>
-        <p class="hint">Each purpose uses one saved model. Saving here stores only these choices.</p>
-        <label>Main chat
-          <select id="set-main-model">
-            <option value="">No saved model</option>
-          </select>
-        </label>
-        <label>Image analysis
-          <select id="set-vision-model">
-            <option value="">Use the chat model</option>
-          </select>
-        </label>
-        <p class="hint">Only models that can see images. Empty uses the chat model.</p>
-        <label>Picture attachments
-          <select id="set-image-input">
-            <option value="direct">Into the chat</option>
-            <option value="delegate">Through delegate</option>
-          </select>
-        </label>
-        <p class="hint">Into the chat sends the newest picture with the message when the chat model can see. Through delegate always sends it to the image analysis model, and the chat keeps the path.</p>
-        <label>Decision
-          <select id="set-decision-model">
-            <option value="">Use the auxiliary model</option>
-          </select>
-        </label>
-        <p class="hint">Any configured model, including a normal text model. Used for automatic approval decisions. Empty falls back to the auxiliary model, then the chat model.</p>
-        <label>Side task
-          <select id="set-auxiliary-model">
-            <option value="">Use the chat model</option>
-          </select>
-        </label>
-        <p class="hint">Output filtering and autopilot share this model. Delegates use the selected delegate model or the main chat model.</p>
+        <div class="purpose-grid">
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-main-model">Main chat</label><button type="button" class="purpose-info" title="Each purpose uses one saved model. Saving stores only these choices." aria-label="Each purpose uses one saved model. Saving stores only these choices.">i</button></div>
+            <select id="set-main-model"><option value="">No saved model</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-vision-model">Image analysis</label><button type="button" class="purpose-info" title="Only models that can see images. Empty uses the chat model." aria-label="Only models that can see images. Empty uses the chat model.">i</button></div>
+            <select id="set-vision-model"><option value="">Use the chat model</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-image-input">Picture attachments</label><button type="button" class="purpose-info" title="Into the chat sends the newest picture with the message when the chat model can see. Through delegate always sends it to the image analysis model, and the chat keeps the path." aria-label="Into the chat sends the newest picture with the message when the chat model can see. Through delegate always sends it to the image analysis model, and the chat keeps the path.">i</button></div>
+            <select id="set-image-input"><option value="direct">Into the chat</option><option value="delegate">Through delegate</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-decision-model">Decision</label><button type="button" class="purpose-info" title="Any configured model, including a normal text model. Used for automatic approval decisions. Empty falls back to the auxiliary model, then the chat model." aria-label="Any configured model, including a normal text model. Used for automatic approval decisions. Empty falls back to the auxiliary model, then the chat model.">i</button></div>
+            <select id="set-decision-model"><option value="">Use the auxiliary model</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-auxiliary-model">Side task</label><button type="button" class="purpose-info" title="Output filtering and autopilot share this model. Delegates use the selected delegate model or the main chat model." aria-label="Output filtering and autopilot share this model. Delegates use the selected delegate model or the main chat model.">i</button></div>
+            <select id="set-auxiliary-model"><option value="">Use the chat model</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-image-generation-model">Image generation</label><button type="button" class="purpose-info" title="Model used by generate_image. Empty disables the tool until a model is chosen." aria-label="Model used by generate_image. Empty disables the tool until a model is chosen.">i</button></div>
+            <select id="set-image-generation-model"><option value="">Off</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-video-generation-model">Video generation</label><button type="button" class="purpose-info" title="Model used by generate_video. Empty disables the tool until a model is chosen." aria-label="Model used by generate_video. Empty disables the tool until a model is chosen.">i</button></div>
+            <select id="set-video-generation-model"><option value="">Off</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-audio-generation-model">Audio generation</label><button type="button" class="purpose-info" title="Model used by generate_audio. Empty disables the tool until a model is chosen." aria-label="Model used by generate_audio. Empty disables the tool until a model is chosen.">i</button></div>
+            <select id="set-audio-generation-model"><option value="">Off</option></select>
+          </div>
+        </div>
 
         <p class="settings-section-title">Voice</p>
-        <p class="hint">Transcription stays off until a saved transcription model is chosen.</p>
-        <label>Transcription
-          <select id="set-voice-model">
-            <option value="">Off</option>
-          </select>
-        </label>
-
-        <label>Speech synthesis
-          <select id="set-speech-model">
-            <option value="">Off</option>
-          </select>
-        </label>
-        <p class="hint">Stores which model can speak. Playback comes later.</p>
+        <div class="purpose-grid">
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-voice-model">Transcription</label><button type="button" class="purpose-info" title="Transcription stays off until a saved transcription model is chosen." aria-label="Transcription stays off until a saved transcription model is chosen.">i</button></div>
+            <select id="set-voice-model"><option value="">Off</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-speech-model">Speech synthesis</label><button type="button" class="purpose-info" title="Stores which model can speak. Playback comes later." aria-label="Stores which model can speak. Playback comes later.">i</button></div>
+            <select id="set-speech-model"><option value="">Off</option></select>
+          </div>
+        </div>
 
         <p class="settings-section-title">Live call</p>
-        <p class="hint">A voice conversation on a provider that speaks the Realtime API. OpenAI and a LiteLLM proxy do. Record still only saves a message.</p>
-        <label>Model
-          <select id="set-realtime-model">
-            <option value="">Off</option>
-          </select>
-        </label>
-        <label>Voice
-          <select id="set-realtime-voice">
-            <option value="marin">marin</option>
-            <option value="cedar">cedar</option>
-            <option value="alloy">alloy</option>
-            <option value="ash">ash</option>
-            <option value="ballad">ballad</option>
-            <option value="coral">coral</option>
-            <option value="echo">echo</option>
-            <option value="sage">sage</option>
-            <option value="shimmer">shimmer</option>
-            <option value="verse">verse</option>
-          </select>
-        </label>
+        <div class="purpose-grid">
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-realtime-model">Model</label><button type="button" class="purpose-info" title="A voice conversation on a provider that speaks the Realtime API. OpenAI and a LiteLLM proxy do. Record still only saves a message." aria-label="A voice conversation on a provider that speaks the Realtime API. OpenAI and a LiteLLM proxy do. Record still only saves a message.">i</button></div>
+            <select id="set-realtime-model"><option value="">Off</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-realtime-voice">Voice</label><button type="button" class="purpose-info" title="Voice used for the live call." aria-label="Voice used for the live call.">i</button></div>
+            <select id="set-realtime-voice">
+              <option value="marin">marin</option>
+              <option value="cedar">cedar</option>
+              <option value="alloy">alloy</option>
+              <option value="ash">ash</option>
+              <option value="ballad">ballad</option>
+              <option value="coral">coral</option>
+              <option value="echo">echo</option>
+              <option value="sage">sage</option>
+              <option value="shimmer">shimmer</option>
+              <option value="verse">verse</option>
+            </select>
+          </div>
+        </div>
         <div class="skills-row">
           <button type="button" id="set-purposes-save">Save purposes</button>
         </div>

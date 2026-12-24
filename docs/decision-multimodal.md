@@ -1,6 +1,7 @@
 # Decision proposal: decision purpose and generation models
 
-Status: implemented for the first slice. Video input for models remains step 2.
+Status: implemented for the first slice, plus dedicated generation tools and
+purpose model choices. Video input for models remains step 2.
 
 ## Agreed decisions
 
@@ -9,6 +10,14 @@ Status: implemented for the first slice. Video input for models remains step 2.
   a normal text/chat model. No capability flag or model restriction.
 - `delegate` supports all generation modalities directly in the first slice:
   image, video, and audio generation.
+- Dedicated `generate_image`, `generate_video`, and `generate_audio` tools use
+  purpose model choices (`image_generation_model`, `video_generation_model`,
+  `audio_generation_model`). `delegate` keeps flexible per-call generation
+  model selection. Generation calls accept one optional image or audio reference
+  when the model declares that input capability; image references map to
+  OpenRouter `input_references`/chat content and OpenAI-compatible multipart
+  `/images/edits` and `input_reference`; unsupported adapter/media combinations
+  return an explicit error.
 - Model readability of generated video is step 2, not part of the first
   slice. OpenAI live/realtime models may already support video input; verify
   that in step 2.

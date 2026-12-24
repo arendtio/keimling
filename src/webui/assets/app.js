@@ -299,6 +299,9 @@
   var setVisionModel = document.getElementById("set-vision-model");
   var setImageInput = document.getElementById("set-image-input");
   var setSpeechModel = document.getElementById("set-speech-model");
+  var setImageGenerationModel = document.getElementById("set-image-generation-model");
+  var setVideoGenerationModel = document.getElementById("set-video-generation-model");
+  var setAudioGenerationModel = document.getElementById("set-audio-generation-model");
   var setIdleSound = document.getElementById("set-idle-sound");
   var setIdleNotify = document.getElementById("set-idle-notify");
   var setIdleTone = document.getElementById("set-idle-tone");
@@ -2636,6 +2639,12 @@
     if (setImageInput) setImageInput.value = j.image_input === "delegate" ? "delegate" : "direct";
     var speech = (j.speech_provider_id && j.speech_model) ? j.speech_provider_id + "\n" + j.speech_model : "";
     fillCapabilitySelect(setSpeechModel, speech, function (m) { return !!m.speaks; });
+    var imageGen = (j.image_generation_provider_id && j.image_generation_model) ? j.image_generation_provider_id + "\n" + j.image_generation_model : "";
+    fillCapabilitySelect(setImageGenerationModel, imageGen, function (m) { return !!m.generates_images; });
+    var videoGen = (j.video_generation_provider_id && j.video_generation_model) ? j.video_generation_provider_id + "\n" + j.video_generation_model : "";
+    fillCapabilitySelect(setVideoGenerationModel, videoGen, function (m) { return !!m.generates_video; });
+    var audioGen = (j.audio_generation_provider_id && j.audio_generation_model) ? j.audio_generation_provider_id + "\n" + j.audio_generation_model : "";
+    fillCapabilitySelect(setAudioGenerationModel, audioGen, function (m) { return !!m.generates_audio; });
     var voice = (j.voice_provider_id && j.voice_model) ? j.voice_provider_id + "\n" + j.voice_model : "";
     fillCapabilitySelect(setVoiceModel, voice, function (m) { return !!m.transcribes; });
     var live = (j.realtime_provider_id && j.realtime_model) ? j.realtime_provider_id + "\n" + j.realtime_model : "";
@@ -2866,6 +2875,9 @@
     var speech = purposePair(setSpeechModel && setSpeechModel.value);
     var voice = purposePair(setVoiceModel && setVoiceModel.value);
     var live = purposePair(setRealtimeModel && setRealtimeModel.value);
+    var imageGen = purposePair(setImageGenerationModel && setImageGenerationModel.value);
+    var videoGen = purposePair(setVideoGenerationModel && setVideoGenerationModel.value);
+    var audioGen = purposePair(setAudioGenerationModel && setAudioGenerationModel.value);
     if (status) status.textContent = "Saving purposes…";
     putSettings({
       auxiliary_model: auxiliaryModelPayload(),
@@ -2877,6 +2889,12 @@
       image_input: setImageInput ? setImageInput.value : "",
       speech_model: speech.model,
       speech_provider_id: speech.provider,
+      image_generation_model: imageGen.model,
+      image_generation_provider_id: imageGen.provider,
+      video_generation_model: videoGen.model,
+      video_generation_provider_id: videoGen.provider,
+      audio_generation_model: audioGen.model,
+      audio_generation_provider_id: audioGen.provider,
       realtime_model: live.model,
       realtime_provider_id: live.provider,
       realtime_voice: setRealtimeVoice ? setRealtimeVoice.value : "marin",

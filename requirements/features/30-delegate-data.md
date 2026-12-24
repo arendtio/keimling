@@ -56,5 +56,19 @@
 - Generated images and audio can be passed to later delegate calls via `image`
   and `audio` on models with `sees_images` / `hears_audio`; generated video
   model input remains a later step.
+- The `generate_image`, `generate_video`, and `generate_audio` tools use the
+  purpose model choices `image_generation_model`, `video_generation_model`, and
+  `audio_generation_model` in Settings (with their provider ids). Empty disables
+  the tool until a model is chosen. Optional `image` and `audio` paths are
+  reference inputs when the model declares `sees_images` / `hears_audio`.
+  Generation models called through `delegate` accept the same media inputs.
+  Local image references are sent as provider image inputs: OpenRouter video
+  uses `input_references`, OpenRouter image chat uses image content parts, and
+  OpenAI-compatible providers (OpenAI, LiteLLM, local) use multipart
+  `/images/edits` for image input and multipart `input_reference` on `/videos`
+  for video input. Unsupported media or providers give a clear error instead of
+  silently ignoring the input.
+- The Settings purposes section keeps each purpose compact, with explanations
+  behind info buttons rather than inline paragraphs.
 - **Priority:** shall
 - **Status:** confirmed

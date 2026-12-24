@@ -274,6 +274,11 @@ Speech synthesis is only the purpose choice for now. How spoken output is produc
   flags manually and warns when capability or endpoint metadata is missing.
 - Only models available to delegate can be selected by the `delegate` tool's
   `model` argument; errors list the currently enabled models.
+- Separate `generate_image`, `generate_video`, and `generate_audio` tools use
+  saved purpose choices (`image_generation_model`, `video_generation_model`,
+  `audio_generation_model` plus provider ids) instead of requiring a model id
+  on every call. Their selects offer only models with the matching generation
+  capability. `delegate` keeps its flexible model selection for generation.
 - `decision_model` is a normal purpose selector accepting any configured model
   (text or dedicated decision model), with fallback to `auxiliary_model` and
   then the chat model.

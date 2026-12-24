@@ -2346,6 +2346,12 @@ type agentSettings struct {
 	PictureQuality             *int            `json:"picture_quality,omitempty"`
 	SpeechModel                *string         `json:"speech_model,omitempty"`
 	SpeechProviderID           *string         `json:"speech_provider_id,omitempty"`
+	ImageGenerationModel       *string         `json:"image_generation_model,omitempty"`
+	ImageGenerationProviderID  *string         `json:"image_generation_provider_id,omitempty"`
+	VideoGenerationModel       *string         `json:"video_generation_model,omitempty"`
+	VideoGenerationProviderID  *string         `json:"video_generation_provider_id,omitempty"`
+	AudioGenerationModel       *string         `json:"audio_generation_model,omitempty"`
+	AudioGenerationProviderID  *string         `json:"audio_generation_provider_id,omitempty"`
 	RealtimeModel              string          `json:"realtime_model,omitempty"`
 	RealtimeProviderID         *string         `json:"realtime_provider_id,omitempty"`
 	RealtimeVoice              string          `json:"realtime_voice,omitempty"`
@@ -2424,6 +2430,12 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"picture_quality":               jpegQuality(),
 		"speech_model":                  s.agent.Cfg.SpeechModel,
 		"speech_provider_id":            s.agent.Cfg.SpeechProviderID,
+		"image_generation_model":        s.agent.Cfg.ImageGenerationModel,
+		"image_generation_provider_id":  s.agent.Cfg.ImageGenerationProviderID,
+		"video_generation_model":        s.agent.Cfg.VideoGenerationModel,
+		"video_generation_provider_id":  s.agent.Cfg.VideoGenerationProviderID,
+		"audio_generation_model":        s.agent.Cfg.AudioGenerationModel,
+		"audio_generation_provider_id":  s.agent.Cfg.AudioGenerationProviderID,
 		"idle_sound":                    s.agent.Cfg.IdleSound,
 		"idle_notify":                   s.agent.Cfg.IdleNotify,
 		"realtime_model":                s.agent.Cfg.RealtimeModel,
@@ -2667,6 +2679,20 @@ func (s *appServer) applySettings(body agentSettings) error {
 			cfg.SpeechModel = strings.TrimSpace(*body.SpeechModel)
 		}
 	}
+	setGenerationPurpose := func(model *string, providerID *string, modelField, providerField *string) {
+		if providerID == nil {
+			return
+		}
+		*providerField = strings.TrimSpace(*providerID)
+		if *providerField == "" {
+			*modelField = ""
+		} else if model != nil {
+			*modelField = strings.TrimSpace(*model)
+		}
+	}
+	setGenerationPurpose(body.ImageGenerationModel, body.ImageGenerationProviderID, &cfg.ImageGenerationModel, &cfg.ImageGenerationProviderID)
+	setGenerationPurpose(body.VideoGenerationModel, body.VideoGenerationProviderID, &cfg.VideoGenerationModel, &cfg.VideoGenerationProviderID)
+	setGenerationPurpose(body.AudioGenerationModel, body.AudioGenerationProviderID, &cfg.AudioGenerationModel, &cfg.AudioGenerationProviderID)
 	if body.IdleSound != nil {
 		cfg.IdleSound = *body.IdleSound
 	}
@@ -3195,6 +3221,12 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.PictureQuality = cfg.PictureQuality
 		fc.SpeechModel = cfg.SpeechModel
 		fc.SpeechProviderID = cfg.SpeechProviderID
+		fc.ImageGenerationModel = cfg.ImageGenerationModel
+		fc.ImageGenerationProvider = cfg.ImageGenerationProviderID
+		fc.VideoGenerationModel = cfg.VideoGenerationModel
+		fc.VideoGenerationProvider = cfg.VideoGenerationProviderID
+		fc.AudioGenerationModel = cfg.AudioGenerationModel
+		fc.AudioGenerationProvider = cfg.AudioGenerationProviderID
 		fc.Features.IdleSound = cfg.IdleSound
 		fc.Features.IdleNotify = cfg.IdleNotify
 		fc.RealtimeModel = cfg.RealtimeModel

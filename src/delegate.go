@@ -180,9 +180,6 @@ func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, err
 			return "", fmt.Errorf("voice requires a model that generates audio")
 		}
 		if modality != "" {
-			if strings.TrimSpace(args.Image) != "" || strings.TrimSpace(args.Audio) != "" {
-				return "", errors.New("generation delegate takes no image or audio")
-			}
 			return a.runDelegateGeneration(ctx, actualModel, p, m, modality, args)
 		}
 		effort, err := delegateEffort(args.Profile)

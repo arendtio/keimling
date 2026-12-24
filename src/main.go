@@ -37,6 +37,11 @@ type Config struct {
 	PictureQuality int
 	// SpeechModel is the speech-synthesis purpose. Playback is not built yet.
 	SpeechModel, SpeechProviderID string
+	// Generation purposes select the saved model used by generate_image,
+	// generate_video, and generate_audio.
+	ImageGenerationModel, ImageGenerationProviderID string
+	VideoGenerationModel, VideoGenerationProviderID string
+	AudioGenerationModel, AudioGenerationProviderID string
 	// IdleSound and IdleNotify fire when a run returns to idle and the window is not focused.
 	IdleSound, IdleNotify bool
 	// ConversationMode is the mode stored for workspace threads. Agent workers
@@ -142,36 +147,42 @@ type fileConfig struct {
 		OutputFilter            bool            `json:"output_filter,omitempty"`
 		SkillsSh                *bool           `json:"skills_sh,omitempty"`
 	} `json:"features"`
-	Reasoning             string                     `json:"reasoning,omitempty"`
-	VoiceModel            string                     `json:"voice_model,omitempty"`
-	AuxiliaryModel        string                     `json:"auxiliary_model,omitempty"`
-	DecisionModel         string                     `json:"decision_model,omitempty"`
-	VoiceProviderID       string                     `json:"voice_provider_id,omitempty"`
-	VisionModel           string                     `json:"vision_model,omitempty"`
-	VisionProviderID      string                     `json:"vision_provider_id,omitempty"`
-	ImageInput            string                     `json:"image_input,omitempty"`
-	PictureQuality        int                        `json:"picture_quality,omitempty"`
-	SpeechModel           string                     `json:"speech_model,omitempty"`
-	SpeechProviderID      string                     `json:"speech_provider_id,omitempty"`
-	RealtimeModel         string                     `json:"realtime_model,omitempty"`
-	RealtimeProviderID    string                     `json:"realtime_provider_id,omitempty"`
-	RealtimeVoice         string                     `json:"realtime_voice,omitempty"`
-	ServicesChosen        bool                       `json:"services_chosen,omitempty"`
-	Search                searchConfig               `json:"search,omitempty"`
-	MaxSteps              int                        `json:"max_steps,omitempty"`
-	MCPParallel           int                        `json:"mcp_parallel,omitempty"`
-	ContextLimit          int                        `json:"context_limit,omitempty"`
-	Presentation          string                     `json:"presentation"`
-	Listen                string                     `json:"listen"`
-	Connect               string                     `json:"connect"`
-	AccessSecret          string                     `json:"access_secret"`
-	PublicURL             string                     `json:"public_url"`
-	MCPServers            map[string]MCPServerConfig `json:"mcpServers,omitempty"`
-	MCPStart              string                     `json:"mcp_start,omitempty"`
-	MCP                   mcpPrefsConfig             `json:"mcp,omitempty"`
-	ModelProviders        []modelProvider            `json:"model_providers,omitempty"`
-	ActiveModelProviderID string                     `json:"active_model_provider_id,omitempty"`
-	Skills                skillPrefsConfig           `json:"skills,omitempty"`
+	Reasoning               string                     `json:"reasoning,omitempty"`
+	VoiceModel              string                     `json:"voice_model,omitempty"`
+	AuxiliaryModel          string                     `json:"auxiliary_model,omitempty"`
+	DecisionModel           string                     `json:"decision_model,omitempty"`
+	VoiceProviderID         string                     `json:"voice_provider_id,omitempty"`
+	VisionModel             string                     `json:"vision_model,omitempty"`
+	VisionProviderID        string                     `json:"vision_provider_id,omitempty"`
+	ImageInput              string                     `json:"image_input,omitempty"`
+	PictureQuality          int                        `json:"picture_quality,omitempty"`
+	SpeechModel             string                     `json:"speech_model,omitempty"`
+	SpeechProviderID        string                     `json:"speech_provider_id,omitempty"`
+	ImageGenerationModel    string                     `json:"image_generation_model,omitempty"`
+	ImageGenerationProvider string                     `json:"image_generation_provider_id,omitempty"`
+	VideoGenerationModel    string                     `json:"video_generation_model,omitempty"`
+	VideoGenerationProvider string                     `json:"video_generation_provider_id,omitempty"`
+	AudioGenerationModel    string                     `json:"audio_generation_model,omitempty"`
+	AudioGenerationProvider string                     `json:"audio_generation_provider_id,omitempty"`
+	RealtimeModel           string                     `json:"realtime_model,omitempty"`
+	RealtimeProviderID      string                     `json:"realtime_provider_id,omitempty"`
+	RealtimeVoice           string                     `json:"realtime_voice,omitempty"`
+	ServicesChosen          bool                       `json:"services_chosen,omitempty"`
+	Search                  searchConfig               `json:"search,omitempty"`
+	MaxSteps                int                        `json:"max_steps,omitempty"`
+	MCPParallel             int                        `json:"mcp_parallel,omitempty"`
+	ContextLimit            int                        `json:"context_limit,omitempty"`
+	Presentation            string                     `json:"presentation"`
+	Listen                  string                     `json:"listen"`
+	Connect                 string                     `json:"connect"`
+	AccessSecret            string                     `json:"access_secret"`
+	PublicURL               string                     `json:"public_url"`
+	MCPServers              map[string]MCPServerConfig `json:"mcpServers,omitempty"`
+	MCPStart                string                     `json:"mcp_start,omitempty"`
+	MCP                     mcpPrefsConfig             `json:"mcp,omitempty"`
+	ModelProviders          []modelProvider            `json:"model_providers,omitempty"`
+	ActiveModelProviderID   string                     `json:"active_model_provider_id,omitempty"`
+	Skills                  skillPrefsConfig           `json:"skills,omitempty"`
 	// Trace records the exact model-request bodies. One global setting for
 	// every workspace and chat, off by default.
 	Trace traceConfig `json:"trace,omitempty"`
@@ -673,6 +684,12 @@ func main() {
 	setPictureQuality(fc.PictureQuality)
 	a.Cfg.SpeechModel = strings.TrimSpace(fc.SpeechModel)
 	a.Cfg.SpeechProviderID = strings.TrimSpace(fc.SpeechProviderID)
+	a.Cfg.ImageGenerationModel = strings.TrimSpace(fc.ImageGenerationModel)
+	a.Cfg.ImageGenerationProviderID = strings.TrimSpace(fc.ImageGenerationProvider)
+	a.Cfg.VideoGenerationModel = strings.TrimSpace(fc.VideoGenerationModel)
+	a.Cfg.VideoGenerationProviderID = strings.TrimSpace(fc.VideoGenerationProvider)
+	a.Cfg.AudioGenerationModel = strings.TrimSpace(fc.AudioGenerationModel)
+	a.Cfg.AudioGenerationProviderID = strings.TrimSpace(fc.AudioGenerationProvider)
 	a.Cfg.IdleSound = fc.Features.IdleSound
 	a.Cfg.IdleNotify = fc.Features.IdleNotify
 	a.Cfg.OutputFilter = fc.Features.OutputFilter

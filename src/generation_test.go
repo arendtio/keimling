@@ -365,3 +365,225 @@ func TestDelegateAudioInputIsSent(t *testing.T) {
 		t.Fatalf("request missing audio input: %s", got)
 	}
 }
+
+func TestGenerateToolsUsePurposeModelsAndSendImageReference(t *testing.T) {
+	var mu sync.Mutex
+	var videoBody, imageBody string
+	videoBytes := []byte("\x00\x00\x00\x18ftypmp42fake-video")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		switch r.URL.Path {
+		case "/api/v1/videos":
+			mu.Lock()
+			videoBody = string(raw)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write(videoBytes)
+		case "/api/v1/chat/completions":
+			mu.Lock()
+			imageBody = string(raw)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","images":[{"image_url":{"url":"data:image/png;base64,` + tinyPNG + `"}}]}}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	providers := []modelProvider{{
+		ID: "or", Name: "OpenRouter", BaseURL: srv.URL + "/api/v1", Kind: "openrouter", ActiveModelID: "chat-model",
+		Models: []providerModel{
+			{ID: "chat-model"},
+			{ID: "video-model", GeneratesVideo: true, SeesImages: true, Delegate: boolPtr(true)},
+			{ID: "video-no-image", GeneratesVideo: true, Delegate: boolPtr(true)},
+			{ID: "image-model", GeneratesImages: true, SeesImages: true, Delegate: boolPtr(true)},
+		},
+	}}
+	a := delegateAgentForTest(t, srv, providers)
+	a.Cfg.VideoGenerationModel = "video-model"
+	a.Cfg.VideoGenerationProviderID = "or"
+	a.Cfg.ImageGenerationModel = "image-model"
+	a.Cfg.ImageGenerationProviderID = "or"
+	imgPath := filepath.Join(t.TempDir(), "ref.png")
+	png, _ := base64.StdEncoding.DecodeString(tinyPNG)
+	if err := os.WriteFile(imgPath, png, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	videoArgs := `{"prompt":"a clip","image":"` + imgPath + `","audio":""}`
+	out, err := a.runGenerateTool(context.Background(), "video", videoArgs)
+	if err != nil || !strings.Contains(out, "Generated video saved to") {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	mu.Lock()
+	vbody := videoBody
+	mu.Unlock()
+	if !strings.Contains(vbody, `"input_references"`) || !strings.Contains(vbody, `"data:image/png;base64,`) || !strings.Contains(vbody, `"video-model"`) {
+		t.Fatalf("video request missing image reference: %s", vbody)
+	}
+	videoPath := strings.TrimSpace(strings.Split(strings.TrimPrefix(out, "Generated video saved to "), "\n")[0])
+	if data, err := os.ReadFile(videoPath); err != nil || string(data) != string(videoBytes) {
+		t.Fatalf("video file %q: %v %q", videoPath, err, data)
+	}
+
+	mu.Lock()
+	videoBody = ""
+	mu.Unlock()
+	if _, err := a.runDelegate(context.Background(), DelegateArgs{Model: "video-model", Task: "delegate clip", Image: imgPath, Profile: "fast"}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	vbody = videoBody
+	mu.Unlock()
+	if !strings.Contains(vbody, `"input_references"`) || !strings.Contains(vbody, `"data:image/png;base64,`) {
+		t.Fatalf("delegate generation request missing image reference: %s", vbody)
+	}
+
+	imageArgs := `{"prompt":"a shape","image":"` + imgPath + `","audio":""}`
+	out, err = a.runGenerateTool(context.Background(), "image", imageArgs)
+	if err != nil || !strings.Contains(out, "Generated image saved to") {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	mu.Lock()
+	ibody := imageBody
+	mu.Unlock()
+	if !strings.Contains(ibody, `"type":"image_url"`) || !strings.Contains(ibody, `"data:image/png;base64,`) {
+		t.Fatalf("image request missing image reference: %s", ibody)
+	}
+
+	a.Cfg.VideoGenerationModel = ""
+	if _, err := a.runGenerateTool(context.Background(), "video", videoArgs); err == nil || !strings.Contains(err.Error(), "no video generation model configured") {
+		t.Fatalf("expected missing purpose error, got %v", err)
+	}
+	a.Cfg.VideoGenerationModel = "video-no-image"
+	if _, err := a.runGenerateTool(context.Background(), "video", videoArgs); err == nil || !strings.Contains(err.Error(), "cannot see images") {
+		t.Fatalf("expected capability error, got %v", err)
+	}
+}
+
+func TestGenerationPurposeSettingsRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	a := &Agent{Cfg: Config{Model: "chat-model", Mode: "auto", ConfigPath: path}}
+	s := &appServer{agent: a}
+	imageModel, imageProv := "image-model", "p1"
+	videoModel, videoProv := "video-model", "p2"
+	audioModel, audioProv := "audio-model", "p3"
+	if err := s.applySettings(agentSettings{
+		ImageGenerationModel:      &imageModel,
+		ImageGenerationProviderID: &imageProv,
+		VideoGenerationModel:      &videoModel,
+		VideoGenerationProviderID: &videoProv,
+		AudioGenerationModel:      &audioModel,
+		AudioGenerationProviderID: &audioProv,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fc, err := readConfiguration(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fc.ImageGenerationModel != imageModel || fc.ImageGenerationProvider != imageProv ||
+		fc.VideoGenerationModel != videoModel || fc.VideoGenerationProvider != videoProv ||
+		fc.AudioGenerationModel != audioModel || fc.AudioGenerationProvider != audioProv {
+		t.Fatalf("saved config %+v", fc)
+	}
+	snap := s.settingsSnapshot()
+	if snap["image_generation_model"] != imageModel || snap["video_generation_model"] != videoModel || snap["audio_generation_model"] != audioModel {
+		t.Fatalf("snapshot %#v", snap)
+	}
+	empty := ""
+	if err := s.applySettings(agentSettings{VideoGenerationProviderID: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	if a.Cfg.VideoGenerationModel != "" || a.Cfg.VideoGenerationProviderID != "" {
+		t.Fatalf("clearing provider must clear model: %q %q", a.Cfg.VideoGenerationModel, a.Cfg.VideoGenerationProviderID)
+	}
+}
+
+func TestLiteLLMImageEditAndVideoInputReference(t *testing.T) {
+	png, _ := base64.StdEncoding.DecodeString(tinyPNG)
+	videoBytes := []byte("\x00\x00\x00\x18ftypmp42fake-video")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/images/edits":
+			if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data;") {
+				t.Errorf("image edit content-type %q", r.Header.Get("Content-Type"))
+			}
+			if err := r.ParseMultipartForm(8 << 20); err != nil {
+				t.Errorf("image edit multipart: %v", err)
+				http.Error(w, "bad multipart", http.StatusBadRequest)
+				return
+			}
+			if r.FormValue("model") != "image-model" || r.FormValue("prompt") != "make it blue" {
+				t.Errorf("image edit fields model=%q prompt=%q", r.FormValue("model"), r.FormValue("prompt"))
+			}
+			f, _, err := r.FormFile("image")
+			if err != nil {
+				t.Errorf("image edit file: %v", err)
+				http.Error(w, "missing image", http.StatusBadRequest)
+				return
+			}
+			data, _ := io.ReadAll(f)
+			_ = f.Close()
+			if string(data) != string(png) {
+				t.Errorf("image edit bytes differ")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"b64_json": tinyPNG}}})
+		case "/v1/videos":
+			if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data;") {
+				t.Errorf("video content-type %q", r.Header.Get("Content-Type"))
+			}
+			if err := r.ParseMultipartForm(8 << 20); err != nil {
+				t.Errorf("video multipart: %v", err)
+				http.Error(w, "bad multipart", http.StatusBadRequest)
+				return
+			}
+			if r.FormValue("model") != "video-model" || r.FormValue("prompt") != "move it" {
+				t.Errorf("video fields model=%q prompt=%q", r.FormValue("model"), r.FormValue("prompt"))
+			}
+			f, _, err := r.FormFile("input_reference")
+			if err != nil {
+				t.Errorf("video input_reference: %v", err)
+				http.Error(w, "missing input_reference", http.StatusBadRequest)
+				return
+			}
+			data, _ := io.ReadAll(f)
+			_ = f.Close()
+			if string(data) != string(png) {
+				t.Errorf("video input_reference bytes differ")
+			}
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write(videoBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	providers := []modelProvider{{
+		ID: "ll", Name: "LiteLLM", BaseURL: srv.URL + "/v1", Kind: "litellm", ActiveModelID: "chat-model",
+		Models: []providerModel{
+			{ID: "chat-model"},
+			{ID: "image-model", GeneratesImages: true, SeesImages: true, Delegate: boolPtr(true)},
+			{ID: "video-model", GeneratesVideo: true, SeesImages: true, Delegate: boolPtr(true)},
+		},
+	}}
+	a := delegateAgentForTest(t, srv, providers)
+	a.Cfg.ImageGenerationModel = "image-model"
+	a.Cfg.ImageGenerationProviderID = "ll"
+	a.Cfg.VideoGenerationModel = "video-model"
+	a.Cfg.VideoGenerationProviderID = "ll"
+	imgPath := filepath.Join(t.TempDir(), "ref.png")
+	if err := os.WriteFile(imgPath, png, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	imageArgs := `{"prompt":"make it blue","image":"` + imgPath + `","audio":""}`
+	out, err := a.runGenerateTool(context.Background(), "image", imageArgs)
+	if err != nil || !strings.Contains(out, "Generated image saved to") {
+		t.Fatalf("image out=%q err=%v", out, err)
+	}
+	videoArgs := `{"prompt":"move it","image":"` + imgPath + `","audio":""}`
+	out, err = a.runGenerateTool(context.Background(), "video", videoArgs)
+	if err != nil || !strings.Contains(out, "Generated video saved to") {
+		t.Fatalf("video out=%q err=%v", out, err)
+	}
+}
