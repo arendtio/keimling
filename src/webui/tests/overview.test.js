@@ -73,6 +73,14 @@ test("overview order stays frozen while open until reset", () => {
   assert.equal(second[1].workspace_name, "Beta");
 });
 
+test("overview search score clamps into a percentage", () => {
+  assert.equal(sandbox.overviewScorePct(0.876), 88);
+  assert.equal(sandbox.overviewScorePct(0), 0);
+  assert.equal(sandbox.overviewScorePct(2), 100);
+  assert.equal(sandbox.overviewScorePct(-1), 0);
+  assert.equal(sandbox.overviewScorePct(NaN), 0);
+});
+
 test("overview slider spans 1 minute to a week and lands on 48h by default", () => {
   assert.equal(sandbox.overviewMinutesFromSlider(0), 1);
   assert.equal(sandbox.overviewMinutesFromSlider(1000), 7 * 24 * 60);

@@ -1208,6 +1208,11 @@
             </div>
             <button type="button" id="overview-close" class="ghost" aria-label="Close overview">Close</button>
           </header>
+          <form id="overview-search-form" class="overview-search-row" autocomplete="off">
+            <input id="overview-search-input" type="search" placeholder="Ask about your chats… e.g. Which chat had the most errors?" aria-label="Search chats">
+            <button type="submit" id="overview-search-btn">Search</button>
+            <button type="button" id="overview-search-clear" class="ghost" hidden>Back</button>
+          </form>
           <div id="overview-body" class="overview-body"></div>
         </div>
       </dialog>

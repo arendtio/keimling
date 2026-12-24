@@ -3052,6 +3052,33 @@ body.media-overlay-open { overflow: hidden; }
   outline: none;
 }
 .overview-head button { flex: 0 0 auto; }
+.overview-dialog.searching .overview-range-wrap {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.overview-search-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+.overview-search-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  font-size: 0.86rem;
+  padding: 0.4rem 0.55rem;
+  background: var(--panel-2);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.overview-search-row button {
+  flex: 0 0 auto;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.82rem;
+}
 .overview-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -4026,3 +4053,75 @@ body.media-overlay-open { overflow: hidden; }
 .spend-bar-fill { background: var(--accent); height: 100%; }
 .spend-amount { font-variant-numeric: tabular-nums; opacity: 0.85; }
 .spend-row-unpriced { opacity: 0.6; }
+.overview-search-progress {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.9rem 0.15rem;
+}
+.overview-progress-stage {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.overview-progress-bar {
+  position: relative;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.overview-progress-bar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -35%;
+  width: 35%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: overview-progress-slide 1.1s ease-in-out infinite;
+}
+@keyframes overview-progress-slide {
+  from { left: -35%; }
+  to { left: 100%; }
+}
+.overview-progress-steps {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  display: grid;
+  gap: 0.15rem;
+}
+.overview-result { align-items: flex-start; }
+.overview-score {
+  flex: 0 0 auto;
+  min-width: 3.1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.22rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.overview-score-bar {
+  width: 2.8rem;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.overview-score-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.overview-excerpt {
+  font-size: 0.76rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.overview-search-error { color: var(--danger); font-size: 0.86rem; }
