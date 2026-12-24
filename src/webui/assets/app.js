@@ -412,6 +412,8 @@
   var provModelGenAudio = document.getElementById("prov-model-gen-audio");
   var provModelDelegate = document.getElementById("prov-model-delegate");
   var provModelFlagsWarning = document.getElementById("prov-model-flags-warning");
+  var provModelEndpointsWarning = document.getElementById("prov-model-endpoints-warning");
+  var provModelEndpoints = [];
   var attachRow = document.getElementById("attach-row");
   var attachFileBtn = document.getElementById("attach-file");
   var attachInput = document.getElementById("attach-input");
@@ -1879,6 +1881,8 @@
     if (provModelInstructions) provModelInstructions.value = "";
     setModelCapabilities(null);
     if (provModelFlagsWarning) provModelFlagsWarning.hidden = true;
+    provModelEndpoints = [];
+    if (provModelEndpointsWarning) provModelEndpointsWarning.hidden = true;
   }
 
   function fillModelForm(m) {
@@ -1893,6 +1897,19 @@
     if (provModelInstructions) provModelInstructions.value = m.instructions || "";
     setModelCapabilities(m);
     if (provModelFlagsWarning) provModelFlagsWarning.hidden = m.flags_set !== false;
+    provModelEndpoints = Array.isArray(m.endpoints) ? m.endpoints.slice() : [];
+    updateModelEndpointsWarning();
+  }
+
+  function providerIsOpenRouter() {
+    var p = providerByID(provModelProvider ? provModelProvider.value : "");
+    if (!p) return false;
+    return (p.resolved_kind || p.kind || "") === "openrouter" || /openrouter\.ai/i.test(p.base_url || "");
+  }
+
+  function updateModelEndpointsWarning() {
+    if (!provModelEndpointsWarning) return;
+    provModelEndpointsWarning.hidden = !(providerIsOpenRouter() && !provModelEndpoints.length);
   }
 
   function providerByID(id) {
@@ -1914,6 +1931,7 @@
     if (selected) provModelProvider.value = selected;
     if (!provModelProvider.value && providersCache[0]) provModelProvider.value = providersCache[0].id;
     showProviderCatalog(provModelProvider.value);
+    updateModelEndpointsWarning();
   }
 
   function closeModelForm() {
@@ -1995,6 +2013,7 @@
         if (m.generates_video) meta.push("video gen");
         if (m.generates_audio) meta.push("audio gen");
         if (!m.flags_set) meta.push("flags missing");
+        if ((!m.endpoints || !m.endpoints.length) && ((p.resolved_kind || p.kind || "") === "openrouter" || /openrouter\.ai/i.test(p.base_url || ""))) meta.push("endpoints missing");
         if (m.transcribes) meta.push("transcribes");
         if (m.realtime) meta.push("realtime");
         label.innerHTML = esc(m.name || m.id) +
@@ -2072,6 +2091,7 @@
       generates_audio: !!(provModelGenAudio && provModelGenAudio.checked),
       delegate: !!(provModelDelegate && provModelDelegate.checked),
       flags_set: true,
+      endpoints: provModelEndpoints.slice(),
     };
     if (row.sees_images) row.use_images = true;
     if (row.hears_audio) row.use_audio = true;
@@ -2136,6 +2156,8 @@
     if (provModelBaseURL) provModelBaseURL.value = entry.base_url || "";
     if (provModelPromptPrice && entry.prompt_price) provModelPromptPrice.value = usdPerMillionFromToken(entry.prompt_price);
     if (provModelCompletionPrice && entry.completion_price) provModelCompletionPrice.value = usdPerMillionFromToken(entry.completion_price);
+    if (Array.isArray(entry.endpoints)) provModelEndpoints = entry.endpoints.slice();
+    updateModelEndpointsWarning();
     if (entry.capabilities_known) setModelCapabilities(entry);
     if (provCatalogStatus && entry.go) {
       provCatalogStatus.hidden = false;
@@ -2668,6 +2690,7 @@
       generates_audio: !!m.generates_audio,
       delegate: m.delegate !== false,
       flags_set: !!m.flags_set,
+      endpoints: Array.isArray(m.endpoints) ? m.endpoints.slice() : [],
     };
     if (m.sees_images) {
       model.sees_images = true;

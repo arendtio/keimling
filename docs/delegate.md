@@ -41,10 +41,12 @@ task and context only; a source, media, or model belongs to the tool-less mode.
   `/audio/speech`, and `/videos` (create, poll, content). OpenRouter image
   generation first tries `/chat/completions` with `modalities: ["image","text"]`
   (needed by models such as Gemini Nano Banana) and falls back to `/images`.
-  OpenRouter audio falls back from `/audio/speech` to streaming
-  `/chat/completions` with `modalities: ["audio","text"]` and `stream: true`
-  (needed by models such as Lyria 4). Live provider response shapes should be
-  verified when adding a new provider.
+  Audio transport comes from the OpenRouter catalog `endpoints` metadata saved
+  on the model: `/audio/speech` models use speech, while chat-audio models
+  such as Lyria 4 use streaming `/chat/completions` with
+  `modalities: ["audio","text"]` and `stream: true`. Missing endpoint metadata
+  is an explicit Settings warning/error instead of a blind fallback. Live
+  provider response shapes should be verified when adding a new provider.
 - OpenRouter routing variants (`:floor`, `:nitro`, …) are model-id suffixes,
   not separate catalog entries. Lookup and catalog prefill match the base id
   and send the saved variant id to the provider.

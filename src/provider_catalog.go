@@ -38,6 +38,9 @@ type catalogModel struct {
 	// BaseURL is the endpoint the catalog names for this model. Its path picks
 	// the wire format, which is how one provider serves several API families.
 	BaseURL string `json:"base_url,omitempty"`
+	// Endpoints lists the API paths the provider catalog reports for this model,
+	// so audio generation uses the documented path instead of guessing.
+	Endpoints []string `json:"endpoints,omitempty"`
 	// Go and GoMonthly mark a model the opencode Go subscription pays for, and
 	// its monthly allowance on the plain Go plan.
 	Go        bool   `json:"go,omitempty"`
@@ -226,6 +229,9 @@ func parseModelCatalog(b []byte) ([]catalogModel, error) {
 			m.Outputs = catalogOutputs(outputs)
 		}
 		endpoints := row.Endpoints
+		if len(endpoints) > 0 {
+			m.Endpoints = append([]string(nil), endpoints...)
+		}
 		if row.Modalities != nil {
 			inputs = append(inputs, row.Modalities.Input...)
 			outputs = append(outputs, row.Modalities.Output...)

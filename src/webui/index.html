@@ -220,6 +220,7 @@
             <label class="check"><input id="prov-model-gen-audio" type="checkbox"> Generates audio / music</label>
             <label class="check"><input id="prov-model-delegate" type="checkbox"> Available to delegate</label>
             <p id="prov-model-flags-warning" class="hint" hidden><strong>Warning:</strong> No capability flags are saved for this model yet. Set the checkboxes and click Save model so delegate knows what it can do.</p>
+            <p id="prov-model-endpoints-warning" class="hint" hidden><strong>Warning:</strong> No endpoint metadata is saved for this model. Fetch the provider catalog and click Save model so generation uses the documented endpoint.</p>
             <p class="hint">Prefill checks what that provider’s catalog reports. A catalog with no capability fields, such as OpenAI’s model list, leaves the boxes as they are.</p>
             <label>Instructions
               <textarea id="prov-model-instructions" rows="3" placeholder="Optional. Added when this model answers."></textarea>

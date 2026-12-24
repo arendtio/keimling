@@ -180,6 +180,9 @@ func publicModelProviders(list []modelProvider) []map[string]any {
 			if m.GeneratesAudio {
 				row["generates_audio"] = true
 			}
+			if len(m.Endpoints) > 0 {
+				row["endpoints"] = m.Endpoints
+			}
 			if m.BaseURL != "" {
 				row["base_url"] = m.BaseURL
 			}

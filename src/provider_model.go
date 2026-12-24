@@ -29,6 +29,8 @@ type providerModel struct {
 	// FlagsSet marks a model saved with the capability checkboxes. Older saved
 	// models lack it, so Settings can warn instead of guessing from the id.
 	FlagsSet bool `json:"flags_set,omitempty"`
+	// Endpoints is the provider catalog's endpoint list for this model.
+	Endpoints []string `json:"endpoints,omitempty"`
 	// BaseURL overrides the provider endpoint for this model only. It also
 	// selects the wire format: ".../anthropic/v1" talks Messages, a
 	// ".../google/v1beta" URL talks Gemini, "/chat/completions" talks Chat
@@ -84,6 +86,15 @@ func normalizeProviderModel(m providerModel) (providerModel, error) {
 		default:
 			return m, errors.New("invalid model reasoning")
 		}
+	}
+	if len(m.Endpoints) > 0 {
+		cleaned := make([]string, 0, len(m.Endpoints))
+		for _, ep := range m.Endpoints {
+			if ep = strings.TrimSpace(ep); ep != "" {
+				cleaned = append(cleaned, ep)
+			}
+		}
+		m.Endpoints = cleaned
 	}
 	if m.GeneratesImages || m.GeneratesVideo || m.GeneratesAudio {
 		m.FlagsSet = true
