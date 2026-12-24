@@ -195,9 +195,11 @@ to it.
 - Providers: OpenAI-compatible `/images/generations`, `/audio/speech`, and
   `/videos` (create, poll, content); OpenRouter image-capable chat models use
   `/chat/completions` with `modalities: ["image","text"]` (falling back to
-  `/images`); OpenRouter audio chats fall back from `/audio/speech` to
-  streaming `/chat/completions` with `modalities: ["audio","text"]` and
-  `stream: true` (Lyria 4), accumulating `delta.audio.data` base64 chunks.
+  `/images`); OpenRouter audio transport is chosen from the saved catalog
+  `endpoints` metadata: `/audio/speech` uses speech, while chat-audio models
+  (Lyria 4) stream `/chat/completions` with `modalities: ["audio","text"]` and
+  `stream: true`, accumulating `delta.audio.data` base64 chunks. Missing
+  endpoint metadata yields an explicit error/Settings warning, not a guess.
   Exact OpenRouter/video response shapes should still be verified against live
   provider docs before relying on them.
 - OpenRouter routing variants such as `:floor` and `:nitro` are suffixes on

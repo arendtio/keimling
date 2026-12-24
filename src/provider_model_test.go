@@ -106,7 +106,7 @@ func TestPublicModelProvidersIncludesModels(t *testing.T) {
 	out := publicModelProviders([]modelProvider{{
 		ID: "1", Name: "N", BaseURL: "https://openrouter.ai/api/v1", APIKey: "secret",
 		Kind: "auto", ActiveModelID: "m1",
-		Models: []providerModel{{ID: "m1", ContextLimit: 64000, PromptPrice: "0.1", GeneratesImages: true, Delegate: boolPtr(true)}},
+		Models: []providerModel{{ID: "m1", ContextLimit: 64000, PromptPrice: "0.1", GeneratesImages: true, Delegate: boolPtr(true), Endpoints: []string{"/api/v1/chat/completions"}}},
 	}})
 	if len(out) != 1 {
 		t.Fatal(out)
@@ -120,6 +120,9 @@ func TestPublicModelProvidersIncludesModels(t *testing.T) {
 	}
 	if models[0]["generates_images"] != true || models[0]["delegate"] != true || models[0]["flags_set"] != true {
 		t.Fatalf("generation flags missing: %#v", models[0])
+	}
+	if eps, ok := models[0]["endpoints"].([]string); !ok || len(eps) != 1 || eps[0] != "/api/v1/chat/completions" {
+		t.Fatalf("endpoints missing: %#v", models[0])
 	}
 	if out[0]["resolved_kind"] != "openrouter" {
 		t.Fatalf("resolved_kind=%v", out[0]["resolved_kind"])

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -257,9 +258,11 @@ func TestDelegateOpenRouterChatAudio(t *testing.T) {
 	audioBytes := []byte("ID3lyria-audio-bytes")
 	b64 := base64.StdEncoding.EncodeToString(audioBytes)
 	mid := len(b64) / 2
+	var speechCalls atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/audio/speech":
+			speechCalls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"message":"Model google/lyria-4 does not exist","code":400}}`))
@@ -296,7 +299,8 @@ func TestDelegateOpenRouterChatAudio(t *testing.T) {
 		ID: "or", Name: "OpenRouter", BaseURL: srv.URL + "/api/v1", Kind: "openrouter", ActiveModelID: "chat-model",
 		Models: []providerModel{
 			{ID: "chat-model"},
-			{ID: "google/lyria-4", GeneratesAudio: true, Delegate: boolPtr(true)},
+			{ID: "google/lyria-4", GeneratesAudio: true, Delegate: boolPtr(true), Endpoints: []string{"/api/v1/chat/completions"}},
+			{ID: "google/lyria-no-meta", GeneratesAudio: true, Delegate: boolPtr(true)},
 		},
 	}}
 	a := delegateAgentForTest(t, srv, providers)
@@ -304,12 +308,18 @@ func TestDelegateOpenRouterChatAudio(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Generated audio saved to") {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
+	if speechCalls.Load() != 0 {
+		t.Fatalf("endpoint metadata should skip /audio/speech, got %d calls", speechCalls.Load())
+	}
 	path := strings.TrimSpace(strings.Split(strings.TrimPrefix(out, "Generated audio saved to "), "\n")[0])
 	if !strings.HasSuffix(path, ".mp3") {
 		t.Fatalf("audio path %q", path)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != string(audioBytes) {
 		t.Fatalf("audio file %q: %v %q", path, err, data)
+	}
+	if _, err := a.runDelegate(context.Background(), DelegateArgs{Model: "google/lyria-no-meta", Modality: "audio", Task: "a song", Profile: "fast"}); err == nil || !strings.Contains(err.Error(), "no endpoint metadata saved") {
+		t.Fatalf("expected endpoint metadata error, got %v", err)
 	}
 }
 

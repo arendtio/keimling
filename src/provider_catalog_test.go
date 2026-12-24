@@ -54,6 +54,9 @@ func TestParseModelCatalogCapabilities(t *testing.T) {
 		if m.SeesImages != w.SeesImages || m.HearsAudio != w.HearsAudio || m.Transcribes != w.Transcribes || m.Speaks != w.Speaks || m.Realtime != w.Realtime || !m.CapabilitiesKnown {
 			t.Fatalf("%s %#v", m.ID, m)
 		}
+		if m.ID == "tts" && (len(m.Endpoints) != 1 || m.Endpoints[0] != "/api/v1/audio/speech") {
+			t.Fatalf("tts endpoints %#v", m)
+		}
 	}
 }
 

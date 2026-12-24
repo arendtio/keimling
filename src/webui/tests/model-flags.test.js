@@ -26,12 +26,14 @@ test("modelPayload keeps generation and delegate flags", () => {
     generates_audio: true,
     delegate: false,
     flags_set: true,
+    endpoints: ["/api/v1/chat/completions"],
   });
   assert.equal(row.generates_images, true);
   assert.equal(row.generates_video, false);
   assert.equal(row.generates_audio, true);
   assert.equal(row.delegate, false);
   assert.equal(row.flags_set, true);
+  assert.equal(JSON.stringify(row.endpoints), JSON.stringify(["/api/v1/chat/completions"]));
   const legacy = context.modelPayload({ id: "old", delegate: true, flags_set: false });
   assert.equal(legacy.flags_set, false);
   assert.equal(legacy.delegate, true);

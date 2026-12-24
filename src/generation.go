@@ -153,7 +153,7 @@ func (a *Agent) runDelegateGeneration(ctx context.Context, modelID string, p *mo
 	case "video":
 		out, err = generateVideo(gctx, c, kind, base, modelID, prompt)
 	case "audio":
-		out, err = generateAudio(gctx, c, kind, base, modelID, prompt, strings.TrimSpace(args.Voice))
+		out, err = generateAudio(gctx, c, kind, base, modelID, prompt, strings.TrimSpace(args.Voice), m)
 	default:
 		err = fmt.Errorf("unsupported generation modality %q", modality)
 	}
@@ -501,7 +501,44 @@ func generateImage(ctx context.Context, c *Client, kind, base, model, prompt str
 	return out, nil
 }
 
-func generateAudio(ctx context.Context, c *Client, kind, base, model, prompt, voice string) (generationOut, error) {
+func audioTransport(m *providerModel, kind string) (string, error) {
+	if kind != "openrouter" {
+		// OpenAI-compatible providers use the standard speech endpoint.
+		return "speech", nil
+	}
+	if m == nil {
+		return "", errors.New("audio model not configured")
+	}
+	speech, chat := false, false
+	for _, ep := range m.Endpoints {
+		ep = strings.ToLower(strings.TrimSpace(ep))
+		if strings.Contains(ep, "/audio/speech") || strings.HasSuffix(ep, "/speech") {
+			speech = true
+		}
+		if strings.Contains(ep, "/chat/completions") || strings.HasSuffix(ep, "/responses") {
+			chat = true
+		}
+	}
+	if speech {
+		return "speech", nil
+	}
+	if chat && m.GeneratesAudio {
+		return "chat", nil
+	}
+	if len(m.Endpoints) == 0 {
+		return "", fmt.Errorf("model %q has no endpoint metadata saved; refresh the catalog in Settings", m.ID)
+	}
+	return "", fmt.Errorf("model %q has no audio generation endpoint in its catalog metadata", m.ID)
+}
+
+func generateAudio(ctx context.Context, c *Client, kind, base, model, prompt, voice string, m *providerModel) (generationOut, error) {
+	transport, err := audioTransport(m, kind)
+	if err != nil {
+		return generationOut{}, err
+	}
+	if transport == "chat" {
+		return generateOpenRouterChatAudio(ctx, c, base, model, prompt, voice)
+	}
 	body := map[string]any{
 		"model":           model,
 		"input":           prompt,
@@ -512,15 +549,6 @@ func generateAudio(ctx context.Context, c *Client, kind, base, model, prompt, vo
 	}
 	raw, header, err := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/audio/speech"), body, true)
 	if err != nil {
-		if kind == "openrouter" {
-			// OpenRouter's audio-output chat models (e.g. Lyria 4) are not on
-			// /audio/speech; they stream audio chunks from /chat/completions.
-			if out, chatErr := generateOpenRouterChatAudio(ctx, c, base, model, prompt, voice); chatErr == nil {
-				return out, nil
-			} else {
-				return generationOut{}, fmt.Errorf("%v; chat audio: %v", err, chatErr)
-			}
-		}
 		return generationOut{}, err
 	}
 	ct := ""
