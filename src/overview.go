@@ -3,16 +3,32 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// overviewWindow is how far back the overview looks. Older chats and agents
-// drop out on their own, so the list stays short.
-const overviewWindow = 48 * time.Hour
+// The overview looks back a selectable number of hours. Older chats and
+// agents drop out on their own, so the list stays short.
+const overviewDefaultHours = 48
+
+var overviewHoursOptions = map[int]bool{1: true, 6: true, 12: true, 24: true, 48: true}
+
+func parseOverviewHours(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return overviewDefaultHours, nil
+	}
+	hours, err := strconv.Atoi(raw)
+	if err != nil || !overviewHoursOptions[hours] {
+		return 0, fmt.Errorf("hours must be 1, 6, 12, 24, or 48")
+	}
+	return hours, nil
+}
 
 type overviewThread struct {
 	ID            string    `json:"id"`
@@ -54,14 +70,19 @@ func (h *Host) handleOverview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	hours, err := parseOverviewHours(r.URL.Query().Get("hours"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(h.buildOverview(r.Context(), time.Now()))
+	_ = json.NewEncoder(w).Encode(h.buildOverview(r.Context(), time.Now(), hours))
 }
 
 // buildOverview gathers every open workspace's recent threads and every
 // recent agent, with live run state and pending approvals.
-func (h *Host) buildOverview(ctx context.Context, now time.Time) map[string]any {
-	cutoff := now.Add(-overviewWindow)
+func (h *Host) buildOverview(ctx context.Context, now time.Time, hours int) map[string]any {
+	cutoff := now.Add(-time.Duration(hours) * time.Hour)
 	list, err := listWorkspaces()
 	if err != nil {
 		list = nil
@@ -198,7 +219,7 @@ func (h *Host) buildOverview(ctx context.Context, now time.Time) map[string]any 
 	sort.SliceStable(threads, func(i, j int) bool { return threads[i].UpdatedAt.After(threads[j].UpdatedAt) })
 	sort.SliceStable(agents, func(i, j int) bool { return agents[i].UpdatedAt.After(agents[j].UpdatedAt) })
 	return map[string]any{
-		"hours":   int(overviewWindow / time.Hour),
+		"hours":   hours,
 		"threads": threads,
 		"agents":  agents,
 	}

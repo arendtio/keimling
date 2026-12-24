@@ -688,7 +688,7 @@
     <div class="shell">
       <aside class="sidebar" id="app-sidebar">
         <div class="sidebar-top">
-          <p class="brand brand-sidebar">
+          <div class="brand brand-sidebar">
             <img id="brand-mark" class="brand-mark" src="/assets/keimling.svg" alt="Keimling">
             <svg id="growth-logo" class="brand-mark growth-logo" viewBox="0 0 512 512" role="img" aria-label="Keimling" hidden>
               <defs>
@@ -726,8 +726,11 @@
                 <rect x="226" y="385" width="15" height="26" rx="7.5" fill="url(#kg-eyes)"/><rect x="271" y="385" width="15" height="26" rx="7.5" fill="url(#kg-eyes)"/>
               </g>
             </svg>
-            <span class="brand-name">Keimling</span>
-          </p>
+            <div class="sidebar-brand-row">
+              <span class="brand-name">Keimling</span>
+              <button type="button" id="overview-toggle" class="ghost threads-new" aria-haspopup="dialog" aria-controls="overview-dialog" title="Recent chats and agents">Overview</button>
+            </div>
+          </div>
           <div class="workspace-switch" id="workspace-switch">
             <button type="button" id="workspace-toggle" class="workspace-toggle" aria-expanded="false" aria-controls="workspace-menu">
               <span id="workspace-label" class="workspace-label">Workspace</span>
@@ -1196,7 +1199,13 @@
         <div class="overview-panel">
           <header class="overview-head">
             <h2 id="overview-title">Overview</h2>
-            <span id="overview-sub" class="hint">Active in the last 48 hours</span>
+            <select id="overview-range" class="overview-range" aria-label="Time range">
+              <option value="1">Last hour</option>
+              <option value="6">Last 6 hours</option>
+              <option value="12">Last 12 hours</option>
+              <option value="24">Last 24 hours</option>
+              <option value="48" selected>Last 48 hours</option>
+            </select>
             <button type="button" id="overview-close" class="ghost" aria-label="Close overview">Close</button>
           </header>
           <div id="overview-body" class="overview-body"></div>
@@ -1208,7 +1217,6 @@
           <div class="paper-toolbar-left">
             <button type="button" id="nav-toggle" class="ghost nav-toggle" data-icon="menu" aria-label="Workspaces" aria-expanded="false" aria-controls="app-sidebar"></button>
             <button type="button" id="chapters-toggle" class="ghost" aria-expanded="false" aria-controls="chapters-flyout">Chapters</button>
-            <button type="button" id="overview-toggle" class="ghost" aria-haspopup="dialog" aria-controls="overview-dialog" title="Recent chats and agents (48 hours)">Overview</button>
             <div id="chapters-flyout" class="chapters-flyout" hidden>
               <nav id="chapters" class="chapters" aria-label="Session chapters"></nav>
             </div>

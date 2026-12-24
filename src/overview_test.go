@@ -141,3 +141,52 @@ func TestOverviewListsRecentThreadsAndAgentsAcrossWorkspaces(t *testing.T) {
 		t.Fatalf("agent wrong: %#v", ag)
 	}
 }
+
+func TestOverviewRangeSelectsWindow(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, _, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ageThread(t, ws.ID, th.ID, time.Now().Add(-2*time.Hour))
+	h, err := newHost("tok", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func(query string) int {
+		rec := httptest.NewRecorder()
+		h.handleOverview(rec, httptest.NewRequest(http.MethodGet, "/api/overview"+query, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d: %s", query, rec.Code, rec.Body.String())
+		}
+		var got struct {
+			Hours   int              `json:"hours"`
+			Threads []overviewThread `json:"threads"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if query == "" && got.Hours != 48 {
+			t.Fatalf("default hours %d", got.Hours)
+		}
+		return len(got.Threads)
+	}
+	if n := count("?hours=1"); n != 0 {
+		t.Fatalf("1h should hide a 2h thread, got %d", n)
+	}
+	if n := count("?hours=6"); n != 1 {
+		t.Fatalf("6h should show a 2h thread, got %d", n)
+	}
+	if n := count(""); n != 1 {
+		t.Fatalf("default 48h should show a 2h thread, got %d", n)
+	}
+	rec := httptest.NewRecorder()
+	h.handleOverview(rec, httptest.NewRequest(http.MethodGet, "/api/overview?hours=2", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid hours status %d", rec.Code)
+	}
+}

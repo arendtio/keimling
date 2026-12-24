@@ -132,6 +132,12 @@ body {
   font-size: 1.45rem;
   line-height: 1.1;
 }
+.sidebar-brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
 .growth-logo .kg-seed,
 .growth-logo .kg-plant,
 .growth-logo .kg-fruit {
@@ -2965,7 +2971,16 @@ body.media-overlay-open { overflow: hidden; }
   border-bottom: 1px solid var(--line);
 }
 .overview-head h2 { margin: 0; font-size: 1rem; }
-.overview-head button { margin-left: auto; }
+.overview-range {
+  margin-left: auto;
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.22rem 0.4rem;
+  background: var(--panel-2);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
 .overview-body {
   overflow: auto;
   padding: 0.6rem 0.9rem 0.9rem;
