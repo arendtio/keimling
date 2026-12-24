@@ -45,3 +45,14 @@ test("overview status names what is running, waiting, or needs you", () => {
   assert.equal(sandbox.overviewStatus({ kind: "agent", phase: "waiting", waiting: "alarm" }).label, "Waiting for an alarm");
   assert.equal(sandbox.overviewStatus({ kind: "agent", phase: "running" }).cls, "running");
 });
+
+test("overview slider spans 1 minute to a week and lands on 48h by default", () => {
+  assert.equal(sandbox.overviewMinutesFromSlider(0), 1);
+  assert.equal(sandbox.overviewMinutesFromSlider(1000), 7 * 24 * 60);
+  const pos = sandbox.overviewSliderFromMinutes(48 * 60);
+  const back = sandbox.overviewMinutesFromSlider(pos);
+  assert.ok(back >= 47 * 60 && back <= 49 * 60, `roundtrip got ${back}`);
+  assert.equal(sandbox.overviewRangeLabel(48 * 60), "48 h");
+  assert.equal(sandbox.overviewRangeLabel(1), "1 min");
+  assert.equal(sandbox.overviewRangeLabel(7 * 24 * 60), "7 d");
+});

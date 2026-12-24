@@ -108,15 +108,15 @@ func TestOverviewListsRecentThreadsAndAgentsAcrossWorkspaces(t *testing.T) {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
 	var got struct {
-		Hours   int              `json:"hours"`
+		Minutes int              `json:"minutes"`
 		Threads []overviewThread `json:"threads"`
 		Agents  []overviewAgent  `json:"agents"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Hours != 48 {
-		t.Fatalf("hours %d", got.Hours)
+	if got.Minutes != 48*60 {
+		t.Fatalf("minutes %d", got.Minutes)
 	}
 	byThread := map[string]overviewThread{}
 	for _, th := range got.Threads {
@@ -164,29 +164,29 @@ func TestOverviewRangeSelectsWindow(t *testing.T) {
 			t.Fatalf("%s: status %d: %s", query, rec.Code, rec.Body.String())
 		}
 		var got struct {
-			Hours   int              `json:"hours"`
+			Minutes int              `json:"minutes"`
 			Threads []overviewThread `json:"threads"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
-		if query == "" && got.Hours != 48 {
-			t.Fatalf("default hours %d", got.Hours)
+		if query == "" && got.Minutes != 48*60 {
+			t.Fatalf("default minutes %d", got.Minutes)
 		}
 		return len(got.Threads)
 	}
-	if n := count("?hours=1"); n != 0 {
+	if n := count("?minutes=60"); n != 0 {
 		t.Fatalf("1h should hide a 2h thread, got %d", n)
 	}
-	if n := count("?hours=6"); n != 1 {
+	if n := count("?minutes=360"); n != 1 {
 		t.Fatalf("6h should show a 2h thread, got %d", n)
 	}
 	if n := count(""); n != 1 {
 		t.Fatalf("default 48h should show a 2h thread, got %d", n)
 	}
 	rec := httptest.NewRecorder()
-	h.handleOverview(rec, httptest.NewRequest(http.MethodGet, "/api/overview?hours=2", nil))
+	h.handleOverview(rec, httptest.NewRequest(http.MethodGet, "/api/overview?minutes=0", nil))
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("invalid hours status %d", rec.Code)
+		t.Fatalf("invalid minutes status %d", rec.Code)
 	}
 }

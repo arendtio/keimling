@@ -3003,22 +3003,36 @@ body.media-overlay-open { overflow: hidden; }
 }
 .overview-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.7rem;
   padding: 0.7rem 0.9rem;
   border-bottom: 1px solid var(--line);
 }
-.overview-head h2 { margin: 0; font-size: 1rem; }
-.overview-range {
+.overview-head h2 { margin: 0; font-size: 1rem; flex: 0 0 auto; }
+.overview-range-wrap {
   margin-left: auto;
-  font: inherit;
-  font-size: 0.8rem;
-  padding: 0.22rem 0.4rem;
-  background: var(--panel-2);
-  color: var(--fg);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  width: 50%;
+  max-width: 24rem;
+  min-width: 11rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
+.overview-range-label {
+  min-width: 3.6rem;
+  text-align: right;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.overview-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.overview-head button { flex: 0 0 auto; }
 .overview-body {
   overflow: auto;
   padding: 0.6rem 0.9rem 0.9rem;

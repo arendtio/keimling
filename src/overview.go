@@ -9,25 +9,29 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-// The overview looks back a selectable number of hours. Older chats and
-// agents drop out on their own, so the list stays short.
-const overviewDefaultHours = 48
+// The overview looks back a selectable number of minutes (1 minute to a week),
+// 48 hours by default. Older chats and agents drop out on their own, so the
+// list stays short.
+const (
+	overviewDefaultMinutes = 48 * 60
+	overviewMinMinutes     = 1
+	overviewMaxMinutes     = 7 * 24 * 60
+)
 
-var overviewHoursOptions = map[int]bool{1: true, 6: true, 12: true, 24: true, 48: true}
-
-func parseOverviewHours(raw string) (int, error) {
+func parseOverviewMinutes(raw string) (int, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return overviewDefaultHours, nil
+		return overviewDefaultMinutes, nil
 	}
-	hours, err := strconv.Atoi(raw)
-	if err != nil || !overviewHoursOptions[hours] {
-		return 0, fmt.Errorf("hours must be 1, 6, 12, 24, or 48")
+	minutes, err := strconv.Atoi(raw)
+	if err != nil || minutes < overviewMinMinutes || minutes > overviewMaxMinutes {
+		return 0, fmt.Errorf("minutes must be between %d and %d", overviewMinMinutes, overviewMaxMinutes)
 	}
-	return hours, nil
+	return minutes, nil
 }
 
 type overviewThread struct {
@@ -70,19 +74,20 @@ func (h *Host) handleOverview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	hours, err := parseOverviewHours(r.URL.Query().Get("hours"))
+	minutes, err := parseOverviewMinutes(r.URL.Query().Get("minutes"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(h.buildOverview(r.Context(), time.Now(), hours))
+	_ = json.NewEncoder(w).Encode(h.buildOverview(r.Context(), time.Now(), minutes))
 }
 
 // buildOverview gathers every open workspace's recent threads and every
-// recent agent, with live run state and pending approvals.
-func (h *Host) buildOverview(ctx context.Context, now time.Time, hours int) map[string]any {
-	cutoff := now.Add(-time.Duration(hours) * time.Hour)
+// recent agent, with live run state and pending approvals. Worker queries and
+// the disk scan run at the same time so one does not wait for the other.
+func (h *Host) buildOverview(ctx context.Context, now time.Time, minutes int) map[string]any {
+	cutoff := now.Add(-time.Duration(minutes) * time.Minute)
 	list, err := listWorkspaces()
 	if err != nil {
 		list = nil
@@ -90,22 +95,6 @@ func (h *Host) buildOverview(ctx context.Context, now time.Time, hours int) map[
 	wsNames := map[string]string{}
 	for _, ws := range list {
 		wsNames[ws.ID] = ws.Name
-	}
-
-	approvals := h.listApprovals(ctx)
-	threadApproval := map[string]string{}
-	agentApproval := map[string]string{}
-	for _, a := range approvals {
-		switch a.Kind {
-		case "workspace":
-			if a.Ref != "" && a.ThreadID != "" {
-				threadApproval[a.Ref+"/"+a.ThreadID] = a.Tool
-			}
-		case "agent":
-			if a.Ref != "" {
-				agentApproval[a.Ref] = a.Tool
-			}
-		}
 	}
 
 	h.mu.Lock()
@@ -123,36 +112,61 @@ func (h *Host) buildOverview(ctx context.Context, now time.Time, hours int) map[
 		}
 	}
 	h.mu.Unlock()
+
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	wsPulse := h.workersPulse(callCtx, wsWorkers)
-	agentPulse := h.workersPulse(callCtx, agentWorkers)
 
-	recipeName := map[string]string{}
-	scopes := append([]WorkspaceMeta{}, list...)
-	seenWs := map[string]bool{}
-	for _, ws := range scopes {
-		seenWs[ws.ID] = true
-		if recipes, err := scopeFor(ws.ID).listRecipes(); err == nil {
-			for _, rec := range recipes {
-				recipeName[rec.ID] = rec.Name
+	type workspaceThreads struct {
+		ws    WorkspaceMeta
+		items []ThreadMeta
+	}
+	rawThreads := make([]workspaceThreads, len(list))
+	var (
+		approvals  []approvalItem
+		wsPulse    map[string]workerPulse
+		agentPulse map[string]workerPulse
+		instances  []AgentInstanceMeta
+		wg         sync.WaitGroup
+	)
+	wg.Add(4)
+	go func() { defer wg.Done(); approvals = h.listApprovals(callCtx) }()
+	go func() {
+		defer wg.Done()
+		wsPulse = h.workersPulse(callCtx, wsWorkers)
+		agentPulse = h.workersPulse(callCtx, agentWorkers)
+	}()
+	go func() {
+		defer wg.Done()
+		for i, ws := range list {
+			if items, err := listThreads(ws.ID); err == nil {
+				rawThreads[i] = workspaceThreads{ws: ws, items: items}
 			}
 		}
-	}
-	if !seenWs[""] {
-		if recipes, err := scopeFor("").listRecipes(); err == nil {
-			for _, rec := range recipes {
-				recipeName[rec.ID] = rec.Name
+	}()
+	go func() {
+		defer wg.Done()
+		instances, _ = listAgentInstances()
+	}()
+	wg.Wait()
+
+	threadApproval := map[string]string{}
+	agentApproval := map[string]string{}
+	for _, a := range approvals {
+		switch a.Kind {
+		case "workspace":
+			if a.Ref != "" && a.ThreadID != "" {
+				threadApproval[a.Ref+"/"+a.ThreadID] = a.Tool
+			}
+		case "agent":
+			if a.Ref != "" {
+				agentApproval[a.Ref] = a.Tool
 			}
 		}
 	}
 
 	threads := []overviewThread{}
-	for _, ws := range list {
-		items, err := listThreads(ws.ID)
-		if err != nil {
-			continue
-		}
+	for _, scan := range rawThreads {
+		ws := scan.ws
 		pulse := wsPulse[ws.ID]
 		running := map[string]bool{}
 		for _, id := range pulse.RunningThreads {
@@ -162,7 +176,7 @@ func (h *Host) buildOverview(ctx context.Context, now time.Time, hours int) map[
 		if name == "" {
 			name = ws.ID
 		}
-		for _, th := range items {
+		for _, th := range scan.items {
 			updated := lastActivity(th.UpdatedAt, threadSessionPath(ws.ID, th.ID))
 			run := running[th.ID]
 			tool := threadApproval[ws.ID+"/"+th.ID]
@@ -182,11 +196,9 @@ func (h *Host) buildOverview(ctx context.Context, now time.Time, hours int) map[
 		}
 	}
 
-	instances, err := listAgentInstances()
-	if err != nil {
-		instances = nil
-	}
 	agents := []overviewAgent{}
+	recipeIDs := []string{}
+	recipeWanted := map[string]bool{}
 	for _, m := range instances {
 		updated := lastActivity(m.UpdatedAt, agentInstanceSessionPath(m.ID))
 		pulse := agentPulse[m.ID]
@@ -204,7 +216,6 @@ func (h *Host) buildOverview(ctx context.Context, now time.Time, hours int) map[
 		agents = append(agents, overviewAgent{
 			ID:            m.ID,
 			Name:          m.Name,
-			RecipeName:    recipeName[m.RecipeID],
 			WorkspaceID:   wsID,
 			WorkspaceName: wsName,
 			UpdatedAt:     updated,
@@ -215,11 +226,27 @@ func (h *Host) buildOverview(ctx context.Context, now time.Time, hours int) map[
 			ApprovalTool:  tool,
 			Attached:      m.ID == attached,
 		})
+		recipeIDs = append(recipeIDs, m.RecipeID)
+		recipeWanted[wsID] = true
 	}
+	if len(agents) > 0 {
+		recipeName := map[string]string{}
+		for wsID := range recipeWanted {
+			if recipes, err := scopeFor(wsID).listRecipes(); err == nil {
+				for _, rec := range recipes {
+					recipeName[rec.ID] = rec.Name
+				}
+			}
+		}
+		for i := range agents {
+			agents[i].RecipeName = recipeName[recipeIDs[i]]
+		}
+	}
+
 	sort.SliceStable(threads, func(i, j int) bool { return threads[i].UpdatedAt.After(threads[j].UpdatedAt) })
 	sort.SliceStable(agents, func(i, j int) bool { return agents[i].UpdatedAt.After(agents[j].UpdatedAt) })
 	return map[string]any{
-		"hours":   hours,
+		"minutes": minutes,
 		"threads": threads,
 		"agents":  agents,
 	}

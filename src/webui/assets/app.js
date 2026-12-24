@@ -185,6 +185,11 @@
   var overviewToggle = document.getElementById("overview-toggle");
   var overviewClose = document.getElementById("overview-close");
   var overviewRange = document.getElementById("overview-range");
+  var overviewRangeValueEl = document.getElementById("overview-range-label");
+  var overviewMinutes = 48 * 60;
+  var overviewRequestSeq = 0;
+  var overviewLoadTimer = 0;
+  var overviewDrawnSig = "";
   var definitionsCache = [];
   var teamsCache = [];
   var teamSelectIDs = {};
@@ -11544,7 +11549,15 @@
     overviewClose.addEventListener("click", closeOverview);
   }
   if (overviewRange) {
-    overviewRange.addEventListener("change", loadOverview);
+    syncOverviewRange();
+    overviewRange.addEventListener("input", function () {
+      readOverviewRange();
+      scheduleOverviewLoad();
+    });
+    overviewRange.addEventListener("change", function () {
+      readOverviewRange();
+      flushOverviewLoad();
+    });
   }
   if (overviewDialog) {
     overviewDialog.addEventListener("click", function (e) {
@@ -12173,7 +12186,33 @@
       .catch(function () { renderApprovals([]); });
   }
 
-  // Overview overlay: recent threads and agents across workspaces (48h).
+  // Overview overlay: recent threads and agents across workspaces.
+  var OVERVIEW_MIN_MINUTES = 1;
+  var OVERVIEW_MAX_MINUTES = 7 * 24 * 60;
+  var OVERVIEW_SLIDER_STEPS = 1000;
+
+  // The slider is logarithmic: 1 minute sits at the left end, a week at the
+  // right, so small ranges are easy to hit and 48 hours lands near the middle.
+  function overviewMinutesFromSlider(pos) {
+    var t = Math.min(Math.max(Number(pos) || 0, 0), OVERVIEW_SLIDER_STEPS) / OVERVIEW_SLIDER_STEPS;
+    var m = OVERVIEW_MIN_MINUTES * Math.pow(OVERVIEW_MAX_MINUTES / OVERVIEW_MIN_MINUTES, t);
+    return Math.max(OVERVIEW_MIN_MINUTES, Math.round(m));
+  }
+
+  function overviewSliderFromMinutes(minutes) {
+    var m = Math.min(Math.max(Number(minutes) || 48 * 60, OVERVIEW_MIN_MINUTES), OVERVIEW_MAX_MINUTES);
+    return Math.round(Math.log(m / OVERVIEW_MIN_MINUTES) / Math.log(OVERVIEW_MAX_MINUTES / OVERVIEW_MIN_MINUTES) * OVERVIEW_SLIDER_STEPS);
+  }
+
+  function overviewRangeLabel(minutes) {
+    minutes = Math.max(1, Math.round(Number(minutes) || 0));
+    if (minutes < 60) return minutes + " min";
+    var hrs = minutes / 60;
+    if (hrs < 72) return (hrs >= 10 ? Math.round(hrs) : Math.round(hrs * 10) / 10) + " h";
+    var days = hrs / 24;
+    return (days >= 10 ? Math.round(days) : Math.round(days * 10) / 10) + " d";
+  }
+
   function overviewAgo(iso) {
     var t = Date.parse(iso);
     if (isNaN(t)) return "";
@@ -12237,14 +12276,20 @@
 
   function renderOverview(data) {
     if (!overviewBody) return;
-    overviewBody.innerHTML = "";
+    var sig = JSON.stringify([
+      data && data.minutes,
+      (data && data.threads) || [],
+      (data && data.agents) || [],
+    ]);
+    if (sig === overviewDrawnSig && overviewBody.childElementCount) return;
+    overviewDrawnSig = sig;
     var groups = overviewGroups(data);
+    var frag = document.createDocumentFragment();
     if (!groups.length) {
       var empty = document.createElement("p");
       empty.className = "hint";
       empty.textContent = "No chats or agents active in this range.";
-      overviewBody.appendChild(empty);
-      return;
+      frag.appendChild(empty);
     }
     groups.forEach(function (g) {
       var section = document.createElement("section");
@@ -12281,30 +12326,66 @@
         btn.addEventListener("click", function () { openOverviewItem(item); });
         section.appendChild(btn);
       });
-      overviewBody.appendChild(section);
+      frag.appendChild(section);
     });
+    overviewBody.textContent = "";
+    overviewBody.appendChild(frag);
   }
 
   function overviewIsOpen() {
     return !!(overviewDialog && overviewDialog.open);
   }
 
+  function syncOverviewRange() {
+    if (overviewRange) overviewRange.value = String(overviewSliderFromMinutes(overviewMinutes));
+    if (overviewRangeValueEl) overviewRangeValueEl.textContent = overviewRangeLabel(overviewMinutes);
+  }
+
+  function readOverviewRange() {
+    if (!overviewRange) return;
+    overviewMinutes = overviewMinutesFromSlider(overviewRange.value);
+    if (overviewRangeValueEl) overviewRangeValueEl.textContent = overviewRangeLabel(overviewMinutes);
+  }
+
+  function scheduleOverviewLoad() {
+    if (overviewLoadTimer) clearTimeout(overviewLoadTimer);
+    overviewLoadTimer = setTimeout(function () {
+      overviewLoadTimer = 0;
+      loadOverview();
+    }, 160);
+  }
+
+  function flushOverviewLoad() {
+    if (overviewLoadTimer) {
+      clearTimeout(overviewLoadTimer);
+      overviewLoadTimer = 0;
+    }
+    loadOverview();
+  }
+
   function loadOverview() {
     if (!connected) return Promise.resolve();
-    var hours = overviewRange ? overviewRange.value : "48";
-    return fetch(apiURL("/api/overview?hours=" + encodeURIComponent(hours)), { headers: headers() })
+    var seq = ++overviewRequestSeq;
+    return fetch(apiURL("/api/overview?minutes=" + encodeURIComponent(overviewMinutes)), { headers: headers() })
       .then(function (r) {
         return r.json().then(function (j) {
           if (!r.ok) throw new Error((j && j.error) || r.status);
           return j;
         });
       })
-      .then(renderOverview)
-      .catch(function (err) { appendLive("\n[overview] " + err + "\n"); });
+      .then(function (j) {
+        if (seq !== overviewRequestSeq) return;
+        renderOverview(j);
+      })
+      .catch(function (err) {
+        if (seq !== overviewRequestSeq) return;
+        appendLive("\n[overview] " + err + "\n");
+      });
   }
 
   function openOverview() {
     if (!overviewDialog) return;
+    syncOverviewRange();
     if (!overviewDialog.open) {
       if (overviewDialog.showModal) overviewDialog.showModal();
       else overviewDialog.setAttribute("open", "");
@@ -12313,6 +12394,11 @@
   }
 
   function closeOverview() {
+    if (overviewLoadTimer) {
+      clearTimeout(overviewLoadTimer);
+      overviewLoadTimer = 0;
+    }
+    overviewRequestSeq++;
     if (!overviewDialog) return;
     if (overviewDialog.open && overviewDialog.close) overviewDialog.close();
     else overviewDialog.removeAttribute("open");
