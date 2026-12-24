@@ -193,9 +193,6 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 				x.TimeoutSeconds = 120
 			}
 		}
-		if x.TimeoutSeconds > 3600 {
-			x.TimeoutSeconds = 3600
-		}
 		timeout := time.Duration(x.TimeoutSeconds) * time.Second
 		if x.Interactive {
 			runCtx, cancel := context.WithTimeout(ctx, timeout)

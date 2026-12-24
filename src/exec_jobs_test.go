@@ -119,12 +119,19 @@ func TestBackgroundJobArmsAFinishWatch(t *testing.T) {
 	a := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: th.ID, WorkspaceRoot: ws.Root, WatchesLive: true}}
 	t.Cleanup(func() { stopThreadWatches(ws.ID, th.ID) })
 	ctx := a.bindDirs(context.Background())
-	got := executeTool(ctx, "exec", `{"command":"printf 'started\n'; sleep 0.3; printf 'done\n'","timeout_seconds":5,"interactive":false}`)
-	if !strings.Contains(got, "background_job=job-1") {
+	got := executeTool(ctx, "exec", `{"command":"printf 'started\n'; sleep 0.4; printf 'done\n'","timeout_seconds":7200,"interactive":false}`)
+	if !strings.Contains(got, "background_job=job-1") || !strings.Contains(got, "timeout=2h0m0s") {
 		t.Fatalf("exec result: %s", got)
+	}
+	if !strings.Contains(got, "do not poll job_status") {
+		t.Fatalf("notice still pushes polling: %s", got)
 	}
 	if list := a.listWatchesTool(""); !strings.Contains(list, "job job-1") {
 		t.Fatalf("job watch not listed: %s", list)
+	}
+	vol := a.volatileInstructions()
+	if !strings.Contains(vol, "job-1 running") || !strings.Contains(vol, "watch=watch-") || !strings.Contains(vol, "timeout=2h0m0s") {
+		t.Fatalf("running job missing from context: %q", vol)
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -137,4 +144,46 @@ func TestBackgroundJobArmsAFinishWatch(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("job finish wake did not arrive")
+}
+
+func TestParallelJobFinishWakesAreBundled(t *testing.T) {
+	old := execForegroundGrace
+	execForegroundGrace = 50 * time.Millisecond
+	t.Cleanup(func() { execForegroundGrace = old })
+
+	withTempAgentHomes(t)
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, _, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: th.ID, WorkspaceRoot: ws.Root, WatchesLive: true}}
+	t.Cleanup(func() { stopThreadWatches(ws.ID, th.ID) })
+	ctx := a.bindDirs(context.Background())
+	for _, cmd := range []string{`printf one; sleep 0.25`, `printf two; sleep 0.25`} {
+		got := executeTool(ctx, "exec", `{"command":"`+cmd+`","timeout_seconds":5,"interactive":false}`)
+		if !strings.Contains(got, "background_job=job-") {
+			t.Fatalf("exec result: %s", got)
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		items, _ := peekThreadMessages(ws.ID, th.ID)
+		if len(items) == 0 {
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		if len(items) != 1 {
+			t.Fatalf("parallel job wakes were not bundled: %d items: %+v", len(items), items)
+		}
+		text := items[0].Text
+		if strings.Contains(text, "job-1") && strings.Contains(text, "job-2") && strings.Contains(text, "one") && strings.Contains(text, "two") {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("bundled job finish wake did not arrive")
 }

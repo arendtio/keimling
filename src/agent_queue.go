@@ -127,8 +127,14 @@ func (p watchPlace) takeWatchWakes(watchID string) []AgentQueueItem {
 	if watchID == "" {
 		return nil
 	}
+	return p.takeQueueItems(func(it AgentQueueItem) bool { return it.WatchID == watchID })
+}
+
+// takeQueueItems removes queued wakes matching match, so a newer wake can join
+// them or a cancelled watch can drop them.
+func (p watchPlace) takeQueueItems(match func(AgentQueueItem) bool) []AgentQueueItem {
 	path := p.queuePath()
-	if path == "" {
+	if path == "" || match == nil {
 		return nil
 	}
 	if p.instance != "" {
@@ -153,7 +159,7 @@ func (p watchPlace) takeWatchWakes(watchID string) []AgentQueueItem {
 		if json.Unmarshal([]byte(line), &it) != nil {
 			continue
 		}
-		if it.WatchID == watchID {
+		if match(it) {
 			taken = append(taken, it)
 			continue
 		}
