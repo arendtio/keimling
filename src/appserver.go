@@ -403,22 +403,6 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 	if !instance && strings.TrimSpace(s.agent.Cfg.WorkspaceID) != "" {
 		path = threadSessionPath(s.agent.Cfg.WorkspaceID, threadID)
 	}
-	var uiHistory []json.RawMessage
-	var branchLines []int
-	// The agent's own chat (an instance, or a CLI agent without a workspace)
-	// keeps its history in memory; a workspace chat is read from its journal.
-	if path == s.agent.Cfg.SessionPath && len(s.agent.History) > 0 {
-		uiHistory = s.agent.History
-	}
-	// The reader just opened this thread: warm its prompt cache in the
-	// background, so the next message does not wait for the prefill.
-	go s.prewarmThreadPrompt(threadID, path)
-	if items, lines, err := visibleJournal(path); err == nil && len(items) > 0 {
-		uiHistory = items
-		branchLines = lines
-	} else if events, err := originalEvents(path); err == nil && len(events) > 0 {
-		uiHistory = events
-	}
 	// The transcript keeps the tail by default. A reader who wants the start of a
 	// long session asks for a larger limit; the total lets the UI say how much is
 	// missing instead of silently cutting it.
@@ -431,13 +415,36 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	allMsgs := sessionMessages(uiHistory, 1<<30)
-	msgTotal := len(allMsgs)
-	msgs := allMsgs
-	if len(msgs) > msgLimit {
-		msgs = msgs[len(msgs)-msgLimit:]
-	}
-	annotateBranchMessages(path, msgs, branchLines)
+	// The reader just opened this thread: warm its prompt cache in the
+	// background, so the next message does not wait for the prefill.
+	go s.prewarmThreadPrompt(threadID, path)
+	view := cachedSessionView(path, msgLimit, func() sessionViewCacheEntry {
+		var uiHistory []json.RawMessage
+		var branchLines []int
+		// The agent's own chat (an instance, or a CLI agent without a workspace)
+		// keeps its history in memory; a workspace chat is read from its journal.
+		if path == s.agent.Cfg.SessionPath && len(s.agent.History) > 0 {
+			uiHistory = s.agent.History
+		}
+		if items, lines, err := visibleJournal(path); err == nil && len(items) > 0 {
+			uiHistory = items
+			branchLines = lines
+		} else if events, err := originalEvents(path); err == nil && len(events) > 0 {
+			uiHistory = events
+		}
+		total, msgs := sessionMessagesWithTotal(uiHistory, msgLimit)
+		annotateBranchMessages(path, msgs, branchLines)
+		return sessionViewCacheEntry{
+			total:        total,
+			msgs:         msgs,
+			lines:        sessionTranscript(uiHistory, 200),
+			chapters:     sessionChaptersFor(path),
+			timings:      sessionTimings(path),
+			workingState: sessionWorkingState(path),
+		}
+	})
+	msgTotal := view.total
+	msgs := append([]sessionMessage(nil), view.msgs...)
 	if !instance {
 		if queued, err := peekThreadMessages(s.agent.Cfg.WorkspaceID, threadID); err == nil {
 			for _, q := range queued {
@@ -491,12 +498,12 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 		"background_busy":       s.otherBusy(threadID),
 		"approval":              s.pendingApproval(threadID),
 		"agent_instance_id":     s.agent.Cfg.AgentInstanceID,
-		"lines":                 sessionTranscript(uiHistory, 200),
+		"lines":                 view.lines,
 		"messages":              msgs,
 		"messages_total":        msgTotal,
-		"chapters":              sessionChaptersFor(path),
-		"timings":               sessionTimings(path),
-		"working_state":         sessionWorkingState(path),
+		"chapters":              view.chapters,
+		"timings":               view.timings,
+		"working_state":         view.workingState,
 		"busy":                  s.threadBusy(threadID),
 		"voice":                 s.voiceAvailable(),
 		"state": func() string {
@@ -3978,21 +3985,29 @@ func (s *appServer) noteUserTurn(threadID string) {
 	if threadID == "" && s.agent != nil {
 		threadID = strings.TrimSpace(s.agent.Cfg.ThreadID)
 	}
+	changed := false
 	if threadID != "" {
-		delete(s.peerWoken, threadID)
+		if _, ok := s.peerWoken[threadID]; ok {
+			delete(s.peerWoken, threadID)
+			changed = true
+		}
 	}
-	s.savePendingLocked()
+	if changed {
+		s.savePendingLocked()
+	}
 	s.mu.Unlock()
 }
 
 // startAgentRunWake starts a run of the shell agent for a queued wake. It
 // reports the watch it handled once that run ends.
 func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueueItem) bool {
-	// Lazy MCP tools do not survive a restart. A resumed thread gets back the
-	// ones it used before, so its plan does not hit a missing tool.
-	if s.agent != nil {
-		if note := s.agent.preloadMCPTools(); note != "" {
-			s.agent.println(note)
+	preload := func() {
+		// Lazy MCP tools do not survive a restart. A resumed thread gets back
+		// the ones it used before, so its plan does not hit a missing tool.
+		if s.agent != nil {
+			if note := s.agent.preloadMCPTools(); note != "" {
+				s.agent.println(note)
+			}
 		}
 	}
 	if s.realtimeCallOpen() {
@@ -4000,6 +4015,7 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 		callThread := s.realtimeThread
 		s.mu.Unlock()
 		if callThread == "" || callThread == threadID {
+			preload()
 			if s.injectRealtimeWake(text, threadID) {
 				s.finishThreadWake(ws, threadID, item)
 				return true
@@ -4019,7 +4035,6 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.runs[threadID] = &Run{Chat: threadID, Workspace: ws, Shell: true, Agent: agent, Cancel: cancel, Started: time.Now()}
-	markThreadRun(s.runMarkerPlace(ws, threadID, agent))
 	control := newTaskControl(cancel)
 	agent.Control = control
 	s.mu.Unlock()
@@ -4033,6 +4048,8 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 	s.hub.Broadcast("status", map[string]string{"state": "running", "thread_id": agent.Cfg.ThreadID})
 
 	go func() {
+		markThreadRun(s.runMarkerPlace(ws, threadID, agent))
+		preload()
 		finished := false
 		defer func() {
 			clearThreadRun(s.runMarkerPlace(ws, threadID, agent))

@@ -71,6 +71,7 @@ type Host struct {
 	waking         map[string]bool
 	attached       string
 	focusWorkspace string // sidebar workspace; kept when an agent instance is attached
+	prefsWorkspace string // last workspace written to gui-prefs.json
 	baseURL        string // http://127.0.0.1:port this process serves
 }
 
@@ -336,8 +337,14 @@ func (h *Host) Attach(ctx context.Context, workspaceID string) error {
 	h.mu.Lock()
 	h.attached = w.Key
 	h.focusWorkspace = w.Ref
+	writePrefs := h.prefsWorkspace != w.Ref
+	if writePrefs {
+		h.prefsWorkspace = w.Ref
+	}
 	h.mu.Unlock()
-	_ = mergeGuiPrefsWorkspace(h.config, w.Ref)
+	if writePrefs {
+		_ = mergeGuiPrefsWorkspace(h.config, w.Ref)
+	}
 	return nil
 }
 

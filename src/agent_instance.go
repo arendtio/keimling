@@ -179,6 +179,9 @@ type resolvedAgentMention struct {
 // that may use workspaceID. A name shared by several instances is resolved only
 // when picks names the id. ambiguous is true when at least one token still needs a choice.
 func resolveWorkspaceAgentMentions(workspaceID, text string, picks []agentMentionPick) ([]resolvedAgentMention, bool, error) {
+	if !strings.Contains(text, "@") {
+		return nil, false, nil
+	}
 	agents, err := listAgentInstancesForWorkspace(workspaceID)
 	if err != nil {
 		return nil, false, err

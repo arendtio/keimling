@@ -406,6 +406,20 @@ func spendMonthFromThreadID(id string) string {
 	return id[:4] + "-" + id[4:6]
 }
 
+type threadSpendCacheEntry struct {
+	sig           string
+	input, output int64
+	usd           float64
+	priced        bool
+}
+
+var (
+	threadSpendCacheMu sync.Mutex
+	threadSpendCache   = map[string]threadSpendCacheEntry{}
+)
+
+const threadSpendCacheMax = 64
+
 // threadSpend sums one chat thread's ledger calls. Every record was priced with
 // the model that produced it, so switching the chat model does not reprice it.
 func threadSpend(dir, threadID string) (input, output int64, usd float64, priced bool) {
@@ -418,7 +432,27 @@ func threadSpend(dir, threadID string) (input, output int64, usd float64, priced
 	if month := spendMonthFromThreadID(threadID); month != "" {
 		start = spendRecordPrefix + "-" + month + ".jsonl"
 	}
-	for _, path := range ledgerFiles(dir, spendRecordPrefix) {
+	files := ledgerFiles(dir, spendRecordPrefix)
+	var sigBuilder strings.Builder
+	for _, path := range files {
+		if start != "" && filepath.Base(path) < start {
+			continue
+		}
+		if st, err := os.Stat(path); err == nil {
+			fmt.Fprintf(&sigBuilder, "%s:%d:%d|", path, st.ModTime().UnixNano(), st.Size())
+		} else {
+			fmt.Fprintf(&sigBuilder, "%s:?|", path)
+		}
+	}
+	signature := sigBuilder.String()
+	cacheKey := dir + "\x00" + threadID
+	threadSpendCacheMu.Lock()
+	if entry, ok := threadSpendCache[cacheKey]; ok && entry.sig == signature {
+		threadSpendCacheMu.Unlock()
+		return entry.input, entry.output, entry.usd, entry.priced
+	}
+	threadSpendCacheMu.Unlock()
+	for _, path := range files {
 		if start != "" && filepath.Base(path) < start {
 			continue
 		}
@@ -446,6 +480,15 @@ func threadSpend(dir, threadID string) (input, output int64, usd float64, priced
 		}
 		f.Close()
 	}
+	threadSpendCacheMu.Lock()
+	if len(threadSpendCache) >= threadSpendCacheMax {
+		for old := range threadSpendCache {
+			delete(threadSpendCache, old)
+			break
+		}
+	}
+	threadSpendCache[cacheKey] = threadSpendCacheEntry{sig: signature, input: input, output: output, usd: usd, priced: priced}
+	threadSpendCacheMu.Unlock()
 	return
 }
 
