@@ -4017,6 +4017,10 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 	if err != nil {
 		return false
 	}
+	agent.wakeWatchID = ""
+	if item.Kind == "watch" || item.Kind == "alarm" {
+		agent.wakeWatchID = strings.TrimSpace(item.WatchID)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.runs[threadID] = &Run{Chat: threadID, Workspace: ws, Shell: true, Agent: agent, Cancel: cancel, Started: time.Now()}
 	markThreadRun(s.runMarkerPlace(ws, threadID, agent))
@@ -4035,6 +4039,7 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 	go func() {
 		finished := false
 		defer func() {
+			agent.wakeWatchID = ""
 			clearThreadRun(s.runMarkerPlace(ws, threadID, agent))
 			s.mu.Lock()
 			delete(s.runs, threadID)
@@ -4408,7 +4413,7 @@ func (s *appServer) pumpAgentWakes() {
 	for _, it := range items[1:] {
 		_ = enqueueAgentQueueItem(inst, it)
 	}
-	if !s.startAgentRun(formatQueueWake(first)) {
+	if !s.startAgentRunWake(formatQueueWake(first), s.agent.Cfg.WorkspaceID, s.shellThreadID(), first) {
 		// Still busy (race) — put the head back so nothing is lost.
 		_ = enqueueAgentQueueItem(inst, first)
 	}

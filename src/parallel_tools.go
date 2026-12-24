@@ -47,6 +47,7 @@ type toolCallPrep struct {
 	cwd      string
 	agentRun bool
 	purpose  string
+	trigger  string
 	sus      *SoftSuspicion
 }
 
@@ -98,17 +99,19 @@ func (a *Agent) beginToolCalls(ctx context.Context, reader *bufio.Reader, items 
 				sus = &hit
 				a.println("◌ Soft rule", hit.ID, "— reviewer checking for false positive…")
 			}
-			if agentPurposeClears(agentRun, a.Cfg.Mode, a.reviewPurpose(), item.Name, item.Arguments) {
+			if agentPurposeClears(agentRun, a.Cfg.Mode, a.reviewGrantPurpose(), item.Name, item.Arguments) {
 				g = toolGate{Allow: true}
 				reason = ""
 			} else {
 				purpose := ""
+				trigger := ""
 				if agentRun {
 					purpose = a.reviewPurpose()
+					trigger = a.reviewTrigger(item.Name, item.Arguments)
 				}
 				a.presentToolReview(item.Name, item.Arguments)
 				preps[i] = toolCallPrep{
-					gate: g, reason: reason, cwd: cwd, agentRun: agentRun, purpose: purpose, sus: sus,
+					gate: g, reason: reason, cwd: cwd, agentRun: agentRun, purpose: purpose, trigger: trigger, sus: sus,
 				}
 				reviews = append(reviews, i)
 				continue
@@ -127,7 +130,7 @@ func (a *Agent) beginToolCalls(ctx context.Context, reader *bufio.Reader, items 
 			wg.Add(1)
 			go func(j int, item Item, p toolCallPrep) {
 				defer wg.Done()
-				verdicts[j], errs[j] = a.approvalReview(ctx, item.Name, item.Arguments, p.cwd, p.purpose, p.sus)
+				verdicts[j], errs[j] = a.approvalReview(ctx, item.Name, item.Arguments, p.cwd, p.purpose, p.trigger, p.sus)
 			}(j, item, p)
 		}
 		wg.Wait()

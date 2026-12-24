@@ -140,7 +140,7 @@ func TestReviewModelSpendShowsInChatCost(t *testing.T) {
 	spendConfigFile = a.Cfg.ConfigPath
 	t.Cleanup(func() { spendConfigFile = prevSpend })
 
-	verdict, err := a.approvalReview(context.Background(), "exec", `{"command":"echo asd > /test.txt"}`, a.threadDir(), "", nil)
+	verdict, err := a.approvalReview(context.Background(), "exec", `{"command":"echo asd > /test.txt"}`, a.threadDir(), "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
