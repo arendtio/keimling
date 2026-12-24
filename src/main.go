@@ -794,13 +794,17 @@ func main() {
 		}
 		return
 	}
+	runInteractiveCLI(a)
+}
+
+func runInteractiveCLI(a *Agent) {
 	input := bufio.NewReader(os.Stdin)
 	_, _, voiceErr := a.voiceClient()
 	voiceHint := "F1/Space/Enter on empty prompt: record; F1/Space/Enter: stop; Enter: send draft"
 	if voiceErr != nil {
 		voiceHint = voiceErr.Error() + "; set a voice provider and model in Settings"
 	}
-	fmt.Printf("keimling | %s | mode=%s | web=%v\nWorkspace: %s (%s)\nThread: %s\nSession: %s\n%s; /newchat, /mode, /status, /help, /exit\n", c.Model, c.Mode, c.Web, c.WorkspaceID, c.WorkspaceRoot, c.ThreadID, c.SessionPath, voiceHint)
+	fmt.Printf("keimling | %s | mode=%s | web=%v\nWorkspace: %s (%s)\nThread: %s\nSession: %s\n%s; /newchat, /mode, /status, /help, /exit\n", a.Cfg.Model, a.Cfg.Mode, a.Cfg.Web, a.Cfg.WorkspaceID, a.Cfg.WorkspaceRoot, a.Cfg.ThreadID, a.Cfg.SessionPath, voiceHint)
 	for {
 		discardPendingInput()
 		voiceClient, voiceModelName, _ := a.voiceClient()

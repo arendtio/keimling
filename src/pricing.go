@@ -156,21 +156,23 @@ func responseUsageToUsage(u responseUsage) usageInfo {
 
 func basePriceFields(m *providerModel) modelPriceTier {
 	return modelPriceTier{
-		PromptPrice:            m.PromptPrice,
-		CompletionPrice:        m.CompletionPrice,
-		RequestPrice:           m.RequestPrice,
-		InputCacheReadPrice:    m.InputCacheReadPrice,
-		InputCacheWritePrice:   m.InputCacheWritePrice,
-		InputCacheWrite1hPrice: m.InputCacheWrite1hPrice,
-		InputAudioCachePrice:   m.InputAudioCachePrice,
-		ImagePrice:             m.ImagePrice,
-		ImageTokenPrice:        m.ImageTokenPrice,
-		ImageOutputPrice:       m.ImageOutputPrice,
-		ImageRequestPrice:      m.ImageRequestPrice,
-		AudioPrice:             m.AudioPrice,
-		AudioOutputPrice:       m.AudioOutputPrice,
-		WebSearchPrice:         m.WebSearchPrice,
-		InternalReasoningPrice: m.InternalReasoningPrice,
+		modelPriceFields: modelPriceFields{
+			PromptPrice:            m.PromptPrice,
+			CompletionPrice:        m.CompletionPrice,
+			RequestPrice:           m.RequestPrice,
+			InputCacheReadPrice:    m.InputCacheReadPrice,
+			InputCacheWritePrice:   m.InputCacheWritePrice,
+			InputCacheWrite1hPrice: m.InputCacheWrite1hPrice,
+			InputAudioCachePrice:   m.InputAudioCachePrice,
+			ImagePrice:             m.ImagePrice,
+			ImageTokenPrice:        m.ImageTokenPrice,
+			ImageOutputPrice:       m.ImageOutputPrice,
+			ImageRequestPrice:      m.ImageRequestPrice,
+			AudioPrice:             m.AudioPrice,
+			AudioOutputPrice:       m.AudioOutputPrice,
+			WebSearchPrice:         m.WebSearchPrice,
+			InternalReasoningPrice: m.InternalReasoningPrice,
+		},
 	}
 }
 

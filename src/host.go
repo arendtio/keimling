@@ -750,111 +750,26 @@ func (h *Host) handleThreadDeliver(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleWorkspaceOpen(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var body struct {
-		Path string `json:"path"`
-		Name string `json:"name"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
-		return
-	}
-	ws, err := ensureWorkspaceNamed(body.Path, body.Name)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	h.respondAttach(w, ws.ID)
+	handleWorkspaceOpenRequest(w, r, h.respondAttach)
 }
 
 func (h *Host) handleWorkspaceRename(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var body struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
-		return
-	}
-	ws, err := renameWorkspace(body.ID, body.Name)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(ws)
+	handleWorkspaceRenameRequest(w, r)
 }
 
 func (h *Host) handleWorkspaceRestore(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var body struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
-		http.Error(w, "id required", http.StatusBadRequest)
-		return
-	}
-	if err := showWorkspace(body.ID); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": strings.TrimSpace(body.ID)})
+	handleWorkspaceRestoreRequest(w, r)
 }
 
 func (h *Host) handleWorkspaceSwitch(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var body struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
-		http.Error(w, "id required", http.StatusBadRequest)
-		return
-	}
-	id := strings.TrimSpace(body.ID)
-	if _, err := readOpenWorkspaceMeta(id); err != nil {
-		http.Error(w, "unknown workspace", http.StatusNotFound)
-		return
-	}
-	h.respondAttach(w, id)
+	handleWorkspaceSwitchRequest(w, r, func(id string) error {
+		_, err := readOpenWorkspaceMeta(id)
+		return err
+	}, h.respondAttach)
 }
 
 func (h *Host) handleWorkspaceHide(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var body struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
-		http.Error(w, "id required", http.StatusBadRequest)
-		return
-	}
-	id := strings.TrimSpace(body.ID)
-	if id == h.focusWorkspaceID() {
-		http.Error(w, "switch to another workspace before removing this one from the menu", http.StatusBadRequest)
-		return
-	}
-	if err := hideWorkspace(id); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id})
+	handleWorkspaceHideRequest(w, r, h.focusWorkspaceID())
 }
 
 func (h *Host) respondAttach(w http.ResponseWriter, id string) {

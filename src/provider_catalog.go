@@ -16,34 +16,19 @@ import (
 
 // catalogModel is a non-persisted upstream model entry for Settings prefill.
 type catalogModel struct {
-	ID              string `json:"id"`
-	Name            string `json:"name,omitempty"`
-	ContextLimit    int    `json:"context_limit,omitempty"`
-	PromptPrice     string `json:"prompt_price,omitempty"`
-	CompletionPrice string `json:"completion_price,omitempty"`
-	// Full pricing schema, mirroring providerModel JSON names for prefill.
-	RequestPrice           string           `json:"request_price,omitempty"`
-	InputCacheReadPrice    string           `json:"input_cache_read_price,omitempty"`
-	InputCacheWritePrice   string           `json:"input_cache_write_price,omitempty"`
-	InputCacheWrite1hPrice string           `json:"input_cache_write_1h_price,omitempty"`
-	InputAudioCachePrice   string           `json:"input_audio_cache_price,omitempty"`
-	ImagePrice             string           `json:"image_price,omitempty"`
-	ImageTokenPrice        string           `json:"image_token_price,omitempty"`
-	ImageOutputPrice       string           `json:"image_output_price,omitempty"`
-	ImageRequestPrice      string           `json:"image_request_price,omitempty"`
-	AudioPrice             string           `json:"audio_price,omitempty"`
-	AudioOutputPrice       string           `json:"audio_output_price,omitempty"`
-	WebSearchPrice         string           `json:"web_search_price,omitempty"`
-	InternalReasoningPrice string           `json:"internal_reasoning_price,omitempty"`
-	PricingTiers           []modelPriceTier `json:"pricing_tiers,omitempty"`
-	SeesImages             bool             `json:"sees_images,omitempty"`
-	HearsAudio             bool             `json:"hears_audio,omitempty"`
-	Transcribes            bool             `json:"transcribes,omitempty"`
-	Speaks                 bool             `json:"speaks,omitempty"`
-	Realtime               bool             `json:"realtime,omitempty"`
-	GeneratesImages        bool             `json:"generates_images,omitempty"`
-	GeneratesVideo         bool             `json:"generates_video,omitempty"`
-	GeneratesAudio         bool             `json:"generates_audio,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name,omitempty"`
+	ContextLimit int    `json:"context_limit,omitempty"`
+	modelPriceFields
+	PricingTiers    []modelPriceTier `json:"pricing_tiers,omitempty"`
+	SeesImages      bool             `json:"sees_images,omitempty"`
+	HearsAudio      bool             `json:"hears_audio,omitempty"`
+	Transcribes     bool             `json:"transcribes,omitempty"`
+	Speaks          bool             `json:"speaks,omitempty"`
+	Realtime        bool             `json:"realtime,omitempty"`
+	GeneratesImages bool             `json:"generates_images,omitempty"`
+	GeneratesVideo  bool             `json:"generates_video,omitempty"`
+	GeneratesAudio  bool             `json:"generates_audio,omitempty"`
 	// CapabilitiesKnown is false when the catalog has no capability fields,
 	// as with OpenAI's model list. Prefill then leaves the checkboxes alone.
 	CapabilitiesKnown bool `json:"capabilities_known,omitempty"`
