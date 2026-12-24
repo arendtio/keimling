@@ -184,6 +184,7 @@
   var overviewBody = document.getElementById("overview-body");
   var overviewToggle = document.getElementById("overview-toggle");
   var overviewClose = document.getElementById("overview-close");
+  var overviewRange = document.getElementById("overview-range");
   var definitionsCache = [];
   var teamsCache = [];
   var teamSelectIDs = {};
@@ -11357,6 +11358,9 @@
   if (overviewClose) {
     overviewClose.addEventListener("click", closeOverview);
   }
+  if (overviewRange) {
+    overviewRange.addEventListener("change", loadOverview);
+  }
   if (overviewDialog) {
     overviewDialog.addEventListener("click", function (e) {
       if (e.target === overviewDialog) closeOverview();
@@ -12053,7 +12057,7 @@
     if (!groups.length) {
       var empty = document.createElement("p");
       empty.className = "hint";
-      empty.textContent = "No chats or agents active in the last 48 hours.";
+      empty.textContent = "No chats or agents active in this range.";
       overviewBody.appendChild(empty);
       return;
     }
@@ -12102,18 +12106,15 @@
 
   function loadOverview() {
     if (!connected) return Promise.resolve();
-    return fetch(apiURL("/api/overview"), { headers: headers() })
+    var hours = overviewRange ? overviewRange.value : "48";
+    return fetch(apiURL("/api/overview?hours=" + encodeURIComponent(hours)), { headers: headers() })
       .then(function (r) {
         return r.json().then(function (j) {
           if (!r.ok) throw new Error((j && j.error) || r.status);
           return j;
         });
       })
-      .then(function (j) {
-        var sub = document.getElementById("overview-sub");
-        if (sub && j && j.hours) sub.textContent = "Active in the last " + j.hours + " hours";
-        renderOverview(j);
-      })
+      .then(renderOverview)
       .catch(function (err) { appendLive("\n[overview] " + err + "\n"); });
   }
 
