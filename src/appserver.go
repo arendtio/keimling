@@ -4474,6 +4474,7 @@ func (s *appServer) pumpAgentWakes() {
 	if s.pumpPeerWakes() {
 		return
 	}
+	s.agent.retryFailedMCP()
 	if inst != "" {
 		now := time.Now()
 		if due, err := dueAgentAlarms(inst, now); err == nil {
