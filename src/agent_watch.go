@@ -235,6 +235,9 @@ func watchSummary(w AgentWatch) string {
 	if w.Command != "" {
 		where = " " + w.Command
 	}
+	if w.JobID != "" {
+		where = " " + w.JobID
+	}
 	ended := ""
 	if w.Exited != "" {
 		ended = " exited"

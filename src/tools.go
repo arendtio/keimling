@@ -252,7 +252,7 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 				output.Detach()
 				job := store.add(cmd.Process.Pid, x.Command, dir, startedAt, timeout, &output, execSecretsFrom(ctx))
 				go store.supervise(job, done, timeout-time.Since(startedAt))
-				return reply(backgroundJobNotice(job))
+				return reply(backgroundJobNotice(job, store.armJobWatch(job)))
 			}
 		} else {
 			runCtx, cancel := context.WithTimeout(ctx, timeout)
