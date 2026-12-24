@@ -1787,19 +1787,28 @@ button.wide { width: 100%; max-width: 100%; }
 }
 .msg-audio,
 .msg-video {
-  display: grid;
-  gap: 0.35rem;
   width: min(32rem, 100%);
-  padding: 0.5rem 0.6rem;
+  padding: 0.35rem 0.45rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--panel);
   box-sizing: border-box;
 }
+.msg-audio {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.45rem;
+}
 .msg-audio audio {
   display: block;
   width: 100%;
+  height: 2.5rem;
   min-width: 0;
+}
+.msg-video {
+  display: grid;
+  gap: 0.35rem;
 }
 .msg-video video {
   display: block;
@@ -1808,6 +1817,11 @@ button.wide { width: 100%; max-width: 100%; }
   max-height: 60vh;
   border-radius: calc(var(--radius) - 4px);
   background: #000;
+}
+.msg-audio .msg-media-download {
+  justify-self: auto;
+  padding: 0.22rem 0.5rem;
+  font-size: 0.75rem;
 }
 .msg-media-download {
   justify-self: start;
