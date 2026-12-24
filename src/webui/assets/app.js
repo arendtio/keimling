@@ -180,6 +180,10 @@
   var threadsSearchTimer = null;
   var threadsSearchActive = false;
   var agentsCache = [];
+  var overviewDialog = document.getElementById("overview-dialog");
+  var overviewBody = document.getElementById("overview-body");
+  var overviewToggle = document.getElementById("overview-toggle");
+  var overviewClose = document.getElementById("overview-close");
   var definitionsCache = [];
   var teamsCache = [];
   var teamSelectIDs = {};
@@ -4236,9 +4240,9 @@
   function switchWorkspace(id, force) {
     if (!id || (!force && id === currentWorkspaceID && !currentAgentInstanceID)) {
       setWorkspaceMenuOpen(false);
-      return;
+      return Promise.resolve();
     }
-    fetch(apiURL("/api/workspaces/switch"), {
+    return fetch(apiURL("/api/workspaces/switch"), {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({ id: id }),
@@ -4770,6 +4774,7 @@
       if (sideTab === "agents" || sideTab === "now") loadAgentBoard();
       if (sideTab === "now") loadNowWatches();
       loadApprovals();
+      if (overviewIsOpen()) loadOverview();
       if (artifactPane && !artifactPane.hidden) {
         if (sideTab === "gateways") loadGateways();
         if (sideTab === "escalations") loadEscalations();
@@ -11346,6 +11351,17 @@
   if (artifactClose) {
     artifactClose.addEventListener("click", closeArtifactPane);
   }
+  if (overviewToggle) {
+    overviewToggle.addEventListener("click", openOverview);
+  }
+  if (overviewClose) {
+    overviewClose.addEventListener("click", closeOverview);
+  }
+  if (overviewDialog) {
+    overviewDialog.addEventListener("click", function (e) {
+      if (e.target === overviewDialog) closeOverview();
+    });
+  }
   if (artifactBackdrop) {
     artifactBackdrop.addEventListener("click", closeArtifactPane);
   }
@@ -11966,6 +11982,171 @@
         else hideApproval();
       })
       .catch(function () { renderApprovals([]); });
+  }
+
+  // Overview overlay: recent threads and agents across workspaces (48h).
+  function overviewAgo(iso) {
+    var t = Date.parse(iso);
+    if (isNaN(t)) return "";
+    var sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (sec < 60) return "just now";
+    var min = Math.round(sec / 60);
+    if (min < 60) return min + "m ago";
+    var hrs = Math.round(min / 60);
+    if (hrs < 48) return hrs + "h ago";
+    return Math.round(hrs / 24) + "d ago";
+  }
+
+  function overviewStatus(item) {
+    if (item.needs_you) {
+      return { label: item.approval_tool ? "Needs you · " + item.approval_tool : "Needs you", cls: "awaiting_approval" };
+    }
+    if (item.kind === "agent") {
+      if (item.call) return { label: "On a call", cls: "running" };
+      return { label: agentPhaseLabel(item), cls: item.phase === "running" ? "running" : (item.phase === "waiting" ? "waiting" : "") };
+    }
+    if (item.running) return { label: "Running", cls: "running" };
+    return { label: "Idle", cls: "" };
+  }
+
+  // One group per workspace, items newest first. Threads and agents mix in the
+  // same list so the workspace heading is the only grouping.
+  function overviewGroups(data) {
+    var groups = {};
+    var order = [];
+    function add(wsID, wsName, item) {
+      var key = wsID || "";
+      if (!groups[key]) {
+        groups[key] = { workspace_id: key, workspace_name: wsName || key || "Workspace", items: [] };
+        order.push(key);
+      }
+      groups[key].items.push(item);
+    }
+    ((data && data.threads) || []).forEach(function (th) {
+      add(th.workspace_id, th.workspace_name, {
+        kind: "thread", id: th.id, title: th.title || th.id,
+        workspace_id: th.workspace_id, updated_at: th.updated_at,
+        running: th.running, needs_you: th.needs_you, approval_tool: th.approval_tool,
+      });
+    });
+    ((data && data.agents) || []).forEach(function (ag) {
+      add(ag.workspace_id, ag.workspace_name, {
+        kind: "agent", id: ag.id, title: ag.name || ag.id, recipe_name: ag.recipe_name || "",
+        workspace_id: ag.workspace_id, updated_at: ag.updated_at,
+        phase: ag.phase, waiting: ag.waiting, call: ag.call,
+        needs_you: ag.needs_you, approval_tool: ag.approval_tool, attached: ag.attached,
+      });
+    });
+    return order.map(function (key) {
+      var g = groups[key];
+      g.items.sort(function (a, b) {
+        return (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0);
+      });
+      return g;
+    });
+  }
+
+  function renderOverview(data) {
+    if (!overviewBody) return;
+    overviewBody.innerHTML = "";
+    var groups = overviewGroups(data);
+    if (!groups.length) {
+      var empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "No chats or agents active in the last 48 hours.";
+      overviewBody.appendChild(empty);
+      return;
+    }
+    groups.forEach(function (g) {
+      var section = document.createElement("section");
+      section.className = "overview-group";
+      var head = document.createElement("h3");
+      head.textContent = g.workspace_name || g.workspace_id || "Workspace";
+      section.appendChild(head);
+      g.items.forEach(function (item) {
+        var st = overviewStatus(item);
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "overview-row" + (item.needs_you ? " needs-you" : "");
+        btn.title = (item.workspace_id || "") + " / " + item.id;
+        var dot = document.createElement("span");
+        dot.className = "thread-status" + (st.cls ? " " + st.cls : "");
+        dot.title = st.label;
+        var main = document.createElement("span");
+        main.className = "overview-main";
+        var title = document.createElement("span");
+        title.className = "overview-title";
+        title.textContent = item.title;
+        var meta = document.createElement("span");
+        meta.className = "overview-meta";
+        var bits = [item.kind === "agent" ? "Agent" : "Chat"];
+        if (item.kind === "agent" && item.recipe_name) bits.push(item.recipe_name);
+        bits.push(st.label);
+        var ago = overviewAgo(item.updated_at);
+        if (ago) bits.push(ago);
+        meta.textContent = bits.join(" · ");
+        main.appendChild(title);
+        main.appendChild(meta);
+        btn.appendChild(dot);
+        btn.appendChild(main);
+        btn.addEventListener("click", function () { openOverviewItem(item); });
+        section.appendChild(btn);
+      });
+      overviewBody.appendChild(section);
+    });
+  }
+
+  function overviewIsOpen() {
+    return !!(overviewDialog && overviewDialog.open);
+  }
+
+  function loadOverview() {
+    if (!connected) return Promise.resolve();
+    return fetch(apiURL("/api/overview"), { headers: headers() })
+      .then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error((j && j.error) || r.status);
+          return j;
+        });
+      })
+      .then(function (j) {
+        var sub = document.getElementById("overview-sub");
+        if (sub && j && j.hours) sub.textContent = "Active in the last " + j.hours + " hours";
+        renderOverview(j);
+      })
+      .catch(function (err) { appendLive("\n[overview] " + err + "\n"); });
+  }
+
+  function openOverview() {
+    if (!overviewDialog) return;
+    if (!overviewDialog.open) {
+      if (overviewDialog.showModal) overviewDialog.showModal();
+      else overviewDialog.setAttribute("open", "");
+    }
+    loadOverview();
+  }
+
+  function closeOverview() {
+    if (!overviewDialog) return;
+    if (overviewDialog.open && overviewDialog.close) overviewDialog.close();
+    else overviewDialog.removeAttribute("open");
+  }
+
+  function openOverviewItem(item) {
+    if (!item) return;
+    closeOverview();
+    if (item.kind === "agent") {
+      attachAgent(item.id);
+      return;
+    }
+    var goThread = function () {
+      if (item.id && (currentAgentInstanceID || item.id !== currentThreadID)) switchThread(item.id);
+    };
+    if (item.workspace_id && (item.workspace_id !== currentWorkspaceID || currentAgentInstanceID)) {
+      switchWorkspace(item.workspace_id, true).then(goThread);
+      return;
+    }
+    goThread();
   }
 
   function renderGateways(j) {

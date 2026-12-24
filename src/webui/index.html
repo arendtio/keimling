@@ -1146,11 +1146,23 @@
         </form>
       </dialog>
 
+      <dialog id="overview-dialog" class="overview-dialog" aria-labelledby="overview-title">
+        <div class="overview-panel">
+          <header class="overview-head">
+            <h2 id="overview-title">Overview</h2>
+            <span id="overview-sub" class="hint">Active in the last 48 hours</span>
+            <button type="button" id="overview-close" class="ghost" aria-label="Close overview">Close</button>
+          </header>
+          <div id="overview-body" class="overview-body"></div>
+        </div>
+      </dialog>
+
       <main class="main">
         <header class="paper-toolbar">
           <div class="paper-toolbar-left">
             <button type="button" id="nav-toggle" class="ghost nav-toggle" data-icon="menu" aria-label="Workspaces" aria-expanded="false" aria-controls="app-sidebar"></button>
             <button type="button" id="chapters-toggle" class="ghost" aria-expanded="false" aria-controls="chapters-flyout">Chapters</button>
+            <button type="button" id="overview-toggle" class="ghost" aria-haspopup="dialog" aria-controls="overview-dialog" title="Recent chats and agents (48 hours)">Overview</button>
             <div id="chapters-flyout" class="chapters-flyout" hidden>
               <nav id="chapters" class="chapters" aria-label="Session chapters"></nav>
             </div>
