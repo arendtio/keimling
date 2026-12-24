@@ -54,10 +54,11 @@ func execSecretsFrom(ctx context.Context) []string {
 }
 
 type execJobStore struct {
-	mu   sync.Mutex
-	seq  int
-	jobs map[string]*execJob
-	ids  []string
+	mu    sync.Mutex
+	seq   int
+	jobs  map[string]*execJob
+	ids   []string
+	agent *Agent
 }
 
 type execJob struct {
@@ -83,7 +84,7 @@ func (a *Agent) jobStore() *execJobStore {
 		return nil
 	}
 	a.jobsOnce.Do(func() {
-		a.execJobs = &execJobStore{jobs: map[string]*execJob{}}
+		a.execJobs = &execJobStore{jobs: map[string]*execJob{}, agent: a}
 	})
 	return a.execJobs
 }
@@ -149,11 +150,41 @@ func execExitResult(err error) (int, string) {
 	return -1, err.Error()
 }
 
-func backgroundJobNotice(job *execJob) string {
-	return "background_job=" + job.ID + "\n" +
-		"The command is still running after " + execForegroundGrace.String() + " and continues in the background. Do not repeat it. " +
-		"Call job_status with job_id=\"" + job.ID + "\" (wait_seconds 0-30) to inspect status/output, or job_stop to cancel.\n" +
-		formatJobStatus(job, true)
+func backgroundJobNotice(job *execJob, watchID string) string {
+	line := "The command is still running after " + execForegroundGrace.String() + " and continues in the background. Do not repeat it. "
+	if watchID != "" {
+		line += "Watch " + watchID + " is armed and wakes you when the job finishes. "
+	}
+	line += "Call job_status with job_id=\"" + job.ID + "\" (wait_seconds 0-30) to inspect status/output, or job_stop to cancel.\n"
+	return "background_job=" + job.ID + "\n" + line + formatJobStatus(job, true)
+}
+
+// armJobWatch creates the one-shot watch that wakes this chat or agent when the
+// job finishes. It returns the watch id, or empty when this host has no wake
+// loop to deliver it.
+func (s *execJobStore) armJobWatch(job *execJob) string {
+	if s == nil || s.agent == nil || job == nil {
+		return ""
+	}
+	a := s.agent
+	place, ok := a.watchPlace()
+	if !ok {
+		return ""
+	}
+	if place.threadPlace() && !a.Cfg.WatchesLive {
+		return ""
+	}
+	w := AgentWatch{
+		ID:      newStampedID("watch"),
+		Kind:    "job",
+		JobID:   job.ID,
+		Message: "Background job " + job.ID + " finished.",
+	}
+	if err := addAgentWatch(place.path, w); err != nil {
+		return ""
+	}
+	a.ensureLiveWatchesAt(place)
+	return w.ID
 }
 
 func (s *execJobStore) status(jobID string, wait time.Duration) string {
