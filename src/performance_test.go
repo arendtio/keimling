@@ -63,6 +63,59 @@ func BenchmarkDataLangExtractFilter(b *testing.B) {
 	}
 }
 
+func BenchmarkSessionViewCacheHit(b *testing.B) {
+	path := "/tmp/bench-session-view-cache"
+	build := func() sessionViewCacheEntry { return sessionViewCacheEntry{} }
+	cachedSessionView(path, 600, build)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		entry := cachedSessionView(path, 600, build)
+		if entry.total != 0 {
+			b.Fatalf("unexpected entry: %#v", entry)
+		}
+	}
+}
+
+func BenchmarkAgentListCacheHit(b *testing.B) {
+	b.Setenv("XDG_DATA_HOME", b.TempDir())
+	meta := AgentInstanceMeta{ID: newAgentInstanceID(), Name: "Bench", RecipeID: "r", CurrentWorkspace: "ws"}
+	if err := writeAgentInstanceMeta(meta); err != nil {
+		b.Fatal(err)
+	}
+	if list, err := listAgentInstances(); err != nil || len(list) != 1 {
+		b.Fatalf("warmup: %#v %v", list, err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if list, err := listAgentInstances(); err != nil || len(list) != 1 {
+			b.Fatalf("got %#v err=%v", list, err)
+		}
+	}
+}
+
+func BenchmarkThreadListCacheHit(b *testing.B) {
+	b.Setenv("XDG_DATA_HOME", b.TempDir())
+	ws, err := ensureWorkspaceForRoot(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, _, err := createThread(ws.ID); err != nil {
+		b.Fatal(err)
+	}
+	if list, err := listThreads(ws.ID); err != nil || len(list) != 1 {
+		b.Fatalf("warmup: %#v %v", list, err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if list, err := listThreads(ws.ID); err != nil || len(list) != 1 {
+			b.Fatalf("got %#v err=%v", list, err)
+		}
+	}
+}
+
 func BenchmarkParseModelCatalog(b *testing.B) {
 	rows := make([]map[string]any, 400)
 	for i := range rows {

@@ -72,7 +72,11 @@ func saveCharter(sessionPath string, c *Charter) error {
 	if err := os.WriteFile(tmp, b, 0600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	if err := os.Rename(tmp, p); err != nil {
+		return err
+	}
+	bumpSessionViewRevision()
+	return nil
 }
 
 func (c *Charter) clamp() {

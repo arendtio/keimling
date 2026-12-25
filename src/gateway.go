@@ -331,8 +331,7 @@ func (h *Host) handleGateways(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleGatewayInspect(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -352,8 +351,7 @@ func (h *Host) handleGatewayInspect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleGatewayDecide(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {

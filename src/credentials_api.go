@@ -121,8 +121,7 @@ func (s *appServer) handleCredentialsItem(w http.ResponseWriter, r *http.Request
 }
 
 func (s *appServer) handleCredentialsUnlock(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	b := s.credentialsBroker()

@@ -252,8 +252,7 @@ func liveSpeechSummary(text string) string {
 }
 
 func (s *appServer) handleLiveDelegate(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	if s.agent == nil {

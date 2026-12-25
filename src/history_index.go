@@ -267,7 +267,11 @@ func saveHistoryIndex(session string, idx HistoryIndex) error {
 	if e = f.Close(); e != nil {
 		return e
 	}
-	return os.Rename(f.Name(), p)
+	if e = os.Rename(f.Name(), p); e != nil {
+		return e
+	}
+	bumpSessionViewRevision()
+	return nil
 }
 func (a *Agent) updateHistoryIndex(summary string) error {
 	events, e := originalEvents(a.Cfg.SessionPath)

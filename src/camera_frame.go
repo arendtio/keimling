@@ -70,8 +70,7 @@ func cameraShareCaption() string {
 // handleCameraShare takes one JPEG frame per request from the browser, or
 // clears the frame when the client stops the share with ?stop=1.
 func (s *appServer) handleCameraShare(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

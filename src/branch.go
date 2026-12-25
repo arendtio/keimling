@@ -116,7 +116,11 @@ func writeFileAtomic(path string, body []byte) error {
 	if err := os.WriteFile(tmp, body, 0600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	bumpSessionViewRevision()
+	return nil
 }
 
 // journalRowsCache keeps recently parsed journals. A GUI session GET and a

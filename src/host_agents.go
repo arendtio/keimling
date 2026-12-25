@@ -269,8 +269,7 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleAgentAttach(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -290,8 +289,7 @@ func (h *Host) handleAgentAttach(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleAgentStop(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -322,8 +320,7 @@ func (h *Host) handleAgentStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleAgentReset(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -380,8 +377,7 @@ func resetAgentInstanceFiles(id string) error {
 }
 
 func (h *Host) handleAgentDelete(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -453,8 +449,7 @@ func (h *Host) handleAgentRecipeUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleAgentRecipeDelete(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -472,8 +467,7 @@ func (h *Host) handleAgentRecipeDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleAgentInstanceMessage(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -854,8 +848,7 @@ func (h *Host) handleAgentTeams(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleAgentTeamDelete(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -873,8 +866,7 @@ func (h *Host) handleAgentTeamDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleAgentTeamSpawn(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -938,8 +930,7 @@ func (h *Host) handleAgentTeamSpawn(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleDefinitionTests(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -959,8 +950,7 @@ func (h *Host) handleDefinitionTests(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleDefinitionTestDelete(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -1006,8 +996,7 @@ func (h *Host) definitionTestWorkspace() (string, error) {
 }
 
 func (h *Host) handleDefinitionTestRun(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {

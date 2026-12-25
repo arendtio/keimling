@@ -29,8 +29,7 @@ func (s *appServer) handlePlugins(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handlePluginAdd(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -55,8 +54,7 @@ func (s *appServer) handlePluginAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handlePluginEnabled(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -77,8 +75,7 @@ func (s *appServer) handlePluginEnabled(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *appServer) handlePluginUnit(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -100,8 +97,7 @@ func (s *appServer) handlePluginUnit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handlePluginRefresh(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -125,8 +121,7 @@ func (s *appServer) handlePluginRefresh(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *appServer) handlePluginRemove(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -153,8 +148,7 @@ func (s *appServer) handlePluginCommands(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *appServer) handlePluginCode(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -186,8 +180,7 @@ func (s *appServer) handlePluginCode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handlePluginAgent(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {

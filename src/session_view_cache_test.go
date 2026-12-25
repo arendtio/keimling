@@ -3,8 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -20,8 +18,8 @@ func TestSessionMessagesWithTotalKeepsTailAndCountsAll(t *testing.T) {
 	}
 }
 
-func TestSessionViewCacheInvalidatesOnFileChange(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+func TestSessionViewCacheInvalidatesOnRevisionBump(t *testing.T) {
+	path := "/tmp/session-view-cache-test-" + t.Name()
 	builds := 0
 	build := func() sessionViewCacheEntry {
 		builds++
@@ -33,9 +31,7 @@ func TestSessionViewCacheInvalidatesOnFileChange(t *testing.T) {
 	if entry := cachedSessionView(path, 10, build); entry.total != 1 || builds != 1 {
 		t.Fatalf("cache miss: entry=%#v builds=%d", entry, builds)
 	}
-	if err := os.WriteFile(path, []byte("changed\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	bumpSessionViewRevision()
 	if entry := cachedSessionView(path, 10, build); entry.total != 2 || builds != 2 {
 		t.Fatalf("stale cache: entry=%#v builds=%d", entry, builds)
 	}

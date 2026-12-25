@@ -586,8 +586,7 @@ func (s *appServer) realtimeReady() bool {
 }
 
 func (s *appServer) handleRealtimeSession(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	if s.agent == nil {
@@ -652,8 +651,7 @@ func (s *appServer) handleRealtimeSession(w http.ResponseWriter, r *http.Request
 }
 
 func (s *appServer) handleRealtimeSDP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	if s.agent == nil {
@@ -731,8 +729,7 @@ func (s *appServer) handleRealtimeSDP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handleRealtimeEnd(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	s.endRealtimeCall()
@@ -795,8 +792,7 @@ func (s *appServer) endRealtimeCall() {
 }
 
 func (s *appServer) handleRealtimeLine(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	if s.agent == nil {
@@ -916,8 +912,7 @@ func (a *Agent) runRealtimeTool(ctx context.Context, name, callID, args string) 
 }
 
 func (s *appServer) handleRealtimeTool(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	if s.agent == nil {

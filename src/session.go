@@ -110,6 +110,7 @@ func (j *Journal) AppendRow(typ string, value any) error {
 		return err
 	}
 	bumpThreadListRevision()
+	bumpSessionViewRevision()
 	return j.syncLocked()
 }
 
@@ -158,6 +159,7 @@ func appendSessionItem(path string, item any) error {
 		return err
 	}
 	bumpThreadListRevision()
+	bumpSessionViewRevision()
 	return f.Sync()
 }
 
@@ -171,6 +173,7 @@ func (j *Journal) writeItemLocked(item json.RawMessage) error {
 		return err
 	}
 	bumpThreadListRevision()
+	bumpSessionViewRevision()
 	return j.syncLocked()
 }
 func (j *Journal) AppendCheckpoint(history []json.RawMessage, level string) error {
@@ -186,6 +189,7 @@ func (j *Journal) AppendCheckpoint(history []json.RawMessage, level string) erro
 		return err
 	}
 	bumpThreadListRevision()
+	bumpSessionViewRevision()
 	if err := j.File.Sync(); err != nil {
 		return err
 	}
@@ -210,6 +214,7 @@ func (j *Journal) NewChat() error {
 		return err
 	}
 	bumpThreadListRevision()
+	bumpSessionViewRevision()
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err

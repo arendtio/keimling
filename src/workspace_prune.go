@@ -67,8 +67,7 @@ func pruneMissingWorkspaces(keep map[string]bool) []WorkspaceMeta {
 // host is focused on stays, even if its folder is gone: removing the place the
 // user is standing in is not a cleanup.
 func (h *Host) handleWorkspacePrune(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	keep := map[string]bool{}
