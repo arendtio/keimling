@@ -22,6 +22,9 @@ test("chat switches show a delayed spinner only after 100ms", () => {
   assert.match(app, /window\.setTimeout\(function \(\) \{[\s\S]*?chatSwitchSpinner\.hidden = false;\s*\}, 100\);/);
   assert.match(app, /beginChatSwitch\(\)/);
   assert.match(app, /endChatSwitch\(switchSeq\)/);
+  assert.match(css, /\.switch-spinner\s*\{[^}]*top:\s*50%;[^}]*left:\s*50%;[^}]*transform:\s*translate\(-50%,\s*-50%\)/s);
+  assert.match(css, /\.shell\.chat-switching \.thread\s*\{[^}]*visibility:\s*hidden/s);
+  assert.match(app, /classList\.add\("chat-switching"\)/);
 });
 
 test("watch messages collapse to their first line by default", () => {

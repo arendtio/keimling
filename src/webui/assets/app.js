@@ -4787,6 +4787,7 @@
   var chatSwitchSpinnerTimer = 0;
   function beginChatSwitch() {
     var seq = ++chatSwitchSpinnerSeq;
+    if (typeof shellEl !== "undefined" && shellEl) shellEl.classList.add("chat-switching");
     if (chatSwitchSpinnerTimer && typeof clearTimeout === "function") clearTimeout(chatSwitchSpinnerTimer);
     chatSwitchSpinnerTimer = 0;
     if (typeof window !== "undefined" && window.setTimeout) {
@@ -4801,6 +4802,7 @@
   }
   function endChatSwitch(seq) {
     if (seq !== chatSwitchSpinnerSeq) return;
+    if (typeof shellEl !== "undefined" && shellEl) shellEl.classList.remove("chat-switching");
     if (chatSwitchSpinnerTimer && typeof clearTimeout === "function") {
       clearTimeout(chatSwitchSpinnerTimer);
       chatSwitchSpinnerTimer = 0;

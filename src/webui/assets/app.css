@@ -1623,9 +1623,9 @@ button.wide { width: 100%; max-width: 100%; }
 }
 .switch-spinner {
   position: fixed;
-  top: 4.35rem;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   z-index: 80;
   display: flex;
   align-items: center;
@@ -1638,6 +1638,10 @@ button.wide { width: 100%; max-width: 100%; }
   color: var(--fg);
   font-size: 0.82rem;
   font-weight: 600;
+  pointer-events: none;
+}
+.shell.chat-switching .thread {
+  visibility: hidden;
   pointer-events: none;
 }
 .switch-spinner-ring {
