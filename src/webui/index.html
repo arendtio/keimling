@@ -333,7 +333,7 @@
             <select id="set-voice-model"><option value="">Off</option></select>
           </div>
           <div class="purpose-row">
-            <div class="purpose-label"><label for="set-speech-model">Speech synthesis</label><button type="button" class="purpose-info" title="Stores which model can speak. Playback comes later." aria-label="Stores which model can speak. Playback comes later.">i</button></div>
+            <div class="purpose-label"><label for="set-speech-model">Text to speech</label><button type="button" class="purpose-info" title="Model used to read assistant messages aloud. Empty disables read aloud." aria-label="Model used to read assistant messages aloud. Empty disables read aloud.">i</button></div>
             <select id="set-speech-model"><option value="">Off</option></select>
           </div>
         </div>
@@ -1301,6 +1301,7 @@
                         <button id="audio-upload" type="button" class="ghost" role="menuitem" disabled title="Transcribe an audio file into the draft"><span class="btn-caption">Transcribe audio file</span></button>
                         <button id="low-context" type="button" class="ghost" role="menuitemcheckbox" aria-checked="false" title="Off. Internal tools stay in the request. Turn on to send only their names."><span class="btn-caption">Reduce context</span><span id="low-context-state" class="menu-state">Off</span></button>
                         <button id="follow-thinking" type="button" class="ghost" role="menuitemcheckbox" aria-checked="false" title="Off. Thinking stays closed. Turn on to keep the live thinking row open."><span class="btn-caption">Follow thinking</span><span id="follow-thinking-state" class="menu-state">Off</span></button>
+                        <button id="read-aloud" type="button" class="ghost" role="menuitemcheckbox" aria-checked="false" title="Off. New assistant messages are not spoken. Turn on to read them aloud."><span class="btn-caption">Read aloud</span><span id="read-aloud-state" class="menu-state">Off</span></button>
                       </div>
                     </div>
                     <input id="attach-input" type="file" multiple hidden>

@@ -299,6 +299,7 @@ func newAppServer(opts appServerOpts) *appServer {
 	s.mux.Handle("/api/approve", s.requireSecret(http.HandlerFunc(s.handleApprove)))
 	s.mux.Handle("/api/approvals", s.requireSecret(http.HandlerFunc(s.handleApprovals)))
 	s.mux.Handle("/api/transcribe", s.requireSecret(http.HandlerFunc(s.handleTranscribe)))
+	s.mux.Handle("/api/speech", s.requireSecret(http.HandlerFunc(s.handleSpeech)))
 	s.mux.Handle("/api/screen/targets", s.requireSecret(http.HandlerFunc(s.handleScreenTargets)))
 	s.mux.Handle("/api/screen/share", s.requireSecret(http.HandlerFunc(s.handleScreenShare)))
 	s.mux.Handle("/api/camera/share", s.requireSecret(http.HandlerFunc(s.handleCameraShare)))

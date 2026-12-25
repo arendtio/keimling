@@ -43,7 +43,7 @@ type Config struct {
 	RealtimeDebug bool
 	// SafetyPauseSeconds is a visible cancelable pause before risky actions. Zero is off.
 	SafetyPauseSeconds int
-	// SpeechModel is the speech-synthesis purpose. Playback is not built yet.
+	// SpeechModel is the text-to-speech purpose used to read assistant messages aloud.
 	SpeechModel, SpeechProviderID string
 	// Generation purposes select the saved model used by generate_image,
 	// generate_video, and generate_audio.

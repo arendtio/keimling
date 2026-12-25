@@ -529,6 +529,14 @@
   var followDismissedKey = "";
   var applyingFollow = false;
   try { followThinking = localStorage.getItem("keimling.follow_thinking") === "1"; } catch (e) {}
+  var readAloudBtn = document.getElementById("read-aloud");
+  var readAloud = false;
+  try { readAloud = localStorage.getItem("keimling.read_aloud") === "1"; } catch (e) {}
+  var readAloudChain = Promise.resolve();
+  var readAloudGeneration = 0;
+  var readAloudAudio = null;
+  var readAloudURL = "";
+  var readAloudResolve = null;
   var voiceStatus = document.getElementById("voice-status");
 
   var es = null;
@@ -8206,6 +8214,7 @@
       }
       paintTranscript();
       noteGrowthMessage(payload);
+      if (role === "assistant") speakAssistantText(text);
       return;
     }
     // Drop an unfinished backend stream bubble if a full message arrives.
@@ -8232,6 +8241,7 @@
     paintTranscript();
     if (role === "user") scrollTranscriptToEnd();
     noteGrowthMessage(payload);
+    if (role === "assistant") speakAssistantText(text);
   }
 
   // A message the user just sent is shown here at once, and a run that starts in
@@ -13339,11 +13349,12 @@
   mountGlyphs();
   function paintComposerMore() {
     if (!composerMoreBtn) return;
-    var on = lowContextOn || followThinking;
+    var on = lowContextOn || followThinking || readAloud;
     composerMoreBtn.classList.toggle("low-on", on);
     var bits = [];
     if (lowContextOn) bits.push("Reduce context is on");
     if (followThinking) bits.push("Follow thinking is on");
+    if (readAloud) bits.push("Read aloud is on");
     composerMoreBtn.title = bits.length ? bits.join(". ") : "More";
   }
   function applyLowContext(on) {
@@ -13380,6 +13391,111 @@
       e.preventDefault();
       e.stopPropagation();
       applyFollowThinking(!followThinking);
+    });
+  }
+  function stopReadAloudAudio() {
+    if (readAloudAudio) {
+      var audio = readAloudAudio;
+      readAloudAudio = null;
+      try { audio.pause(); } catch (e) {}
+      try { audio.removeAttribute("src"); audio.load(); } catch (e) {}
+    }
+    if (readAloudURL) {
+      try { URL.revokeObjectURL(readAloudURL); } catch (e) {}
+      readAloudURL = "";
+    }
+    if (readAloudResolve) {
+      var done = readAloudResolve;
+      readAloudResolve = null;
+      done();
+    }
+  }
+  function applyReadAloud(on) {
+    readAloud = !!on;
+    if (!readAloud) {
+      readAloudGeneration++;
+      stopReadAloudAudio();
+    }
+    try {
+      if (readAloud) localStorage.setItem("keimling.read_aloud", "1");
+      else localStorage.removeItem("keimling.read_aloud");
+    } catch (e) {}
+    if (readAloudBtn) {
+      readAloudBtn.setAttribute("aria-checked", readAloud ? "true" : "false");
+      readAloudBtn.title = readAloud
+        ? "On. New assistant messages are read aloud as they arrive."
+        : "Off. New assistant messages are not spoken. Turn on to read them aloud.";
+    }
+    var state = document.getElementById("read-aloud-state");
+    if (state) state.textContent = readAloud ? "On" : "Off";
+    paintComposerMore();
+  }
+  function playReadAloudBlob(blob, gen) {
+    return new Promise(function (resolve) {
+      if (!readAloud || gen !== readAloudGeneration) {
+        resolve();
+        return;
+      }
+      var url = URL.createObjectURL(blob);
+      var audio = new Audio(url);
+      readAloudAudio = audio;
+      readAloudURL = url;
+      readAloudResolve = resolve;
+      var finished = false;
+      function done() {
+        if (finished) return;
+        finished = true;
+        if (readAloudAudio === audio) readAloudAudio = null;
+        if (readAloudURL === url) readAloudURL = "";
+        if (readAloudResolve === resolve) readAloudResolve = null;
+        try { URL.revokeObjectURL(url); } catch (e) {}
+        resolve();
+      }
+      audio.onended = done;
+      audio.onerror = function () {
+        done();
+        appendLive("Read aloud: audio playback failed");
+      };
+      var play = audio.play();
+      if (play && play.catch) {
+        play.catch(function (err) {
+          done();
+          appendLive("Read aloud: " + String((err && err.message) || err));
+        });
+      }
+    });
+  }
+  function speakAssistantText(text) {
+    if (!readAloud) return;
+    var spoken = String(text || "").trim();
+    if (!spoken) return;
+    var gen = readAloudGeneration;
+    readAloudChain = readAloudChain.then(function () {
+      if (!readAloud || gen !== readAloudGeneration) return;
+      return fetch(apiURL("/api/speech"), {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ text: spoken }),
+      })
+        .then(function (r) {
+          if (!r.ok) return r.text().then(function (t) { throw new Error(String(t || ("HTTP " + r.status)).trim()); });
+          return r.blob();
+        })
+        .then(function (blob) {
+          if (!readAloud || gen !== readAloudGeneration) return;
+          return playReadAloudBlob(blob, gen);
+        })
+        .catch(function (err) {
+          appendLive("Read aloud: " + String((err && err.message) || err));
+        });
+    });
+  }
+  applyReadAloud(readAloud);
+  if (readAloudBtn) {
+    readAloudBtn.addEventListener("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      applyReadAloud(!readAloud);
     });
   }
   if (thread) {

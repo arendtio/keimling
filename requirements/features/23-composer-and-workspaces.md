@@ -111,3 +111,13 @@ The records below are the stakeholder ask for a less crowded surface. Which cont
 - **Fit criterion:** Typing in an agent chat and then opening a workspace thread shows an empty field, and returning to the agent chat shows the typed text. The same holds from a thread to an agent chat. Two chats whose ids match keep separate drafts. Sending clears the draft for that chat. Reloading the page starts with an empty field.
 - **Priority:** shall
 - **Status:** confirmed
+
+## REQ-CW-12 Read aloud new assistant messages
+
+- **Bin:** explicit requirement
+- **Statement:** The chat plus menu shall offer Read aloud with Off or On. While it is on, each new assistant message intended for the user shall be synthesized by the dedicated Text-to-Speech purpose model as soon as that message arrives and played back, not only at the end of the turn. Tool calls and tool results shall not be read aloud. Turning it off shall stop playback and drop pending speech. The choice shall persist in the client.
+- **Origin:** User, 2026-12-25 (paraphrase: add a text-to-speech option to the plus menu so new messages that are meant for the user are automatically converted to audio and read aloud as they arrive, not only at the end of the turn; tool calls should not be read; use a dedicated Text-to-Speech purpose separate from audio generation).
+- **Rationale:** A user who is away from the screen or listening quietly should hear each answer when it is written. Tool output is diagnostic noise, and music generation is not the same job as speaking a message.
+- **Fit criterion:** Opening More shows Read aloud with Off or On. Turning it on speaks the next assistant message without waiting for the run to end, and keeps working for later messages. Tool cards and tool results stay silent. Turning it off stops the current audio and prevents later messages from being spoken. The choice survives a reload.
+- **Priority:** shall
+- **Status:** confirmed

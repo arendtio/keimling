@@ -57,8 +57,9 @@ purpose model choices. Video input for models remains step 2.
   - Audio: native audio input exists for models with `hears_audio`; audio
     upload limit is 8 MB (`chat_files.go:36-38`).
   - Video: no video input capability or model path exists yet.
-  - Speech synthesis purpose exists (`SpeechModel`) but playback is noted as
-    not built yet (`main.go` comment).
+  - Text to speech: `SpeechModel` gives the dedicated purpose for Read aloud;
+    assistant messages are synthesized through `/api/speech` and played as they
+    arrive. Tool events are not read aloud.
 - Files produced by tools are plain paths in the workspace; share/artifact
   mechanisms exist (`share_file`, `show_artifact`, `artifact.go`) and chat
   attachments carry paths.
