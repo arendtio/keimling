@@ -342,6 +342,7 @@
   var setImageInput = document.getElementById("set-image-input");
   var setSpeechModel = document.getElementById("set-speech-model");
   var setSpeechVoice = document.getElementById("set-speech-voice");
+  var setSpeechRewrite = document.getElementById("set-speech-rewrite");
   var setImageGenerationModel = document.getElementById("set-image-generation-model");
   var setVideoGenerationModel = document.getElementById("set-video-generation-model");
   var setAudioGenerationModel = document.getElementById("set-audio-generation-model");
@@ -541,6 +542,7 @@
   var readAloudAudio = null;
   var readAloudURL = "";
   var readAloudResolve = null;
+  var readAloudAbort = null;
   var voiceStatus = document.getElementById("voice-status");
 
   var es = null;
@@ -2766,6 +2768,7 @@
     var speech = (j.speech_provider_id && j.speech_model) ? j.speech_provider_id + "\n" + j.speech_model : "";
     fillCapabilitySelect(setSpeechModel, speech, function (m) { return !!m.speaks; });
     fillSpeechVoices(j.speech_voice || "");
+    if (setSpeechRewrite) setSpeechRewrite.checked = j.speech_rewrite !== false;
     var imageGen = (j.image_generation_provider_id && j.image_generation_model) ? j.image_generation_provider_id + "\n" + j.image_generation_model : "";
     fillCapabilitySelect(setImageGenerationModel, imageGen, function (m) { return !!m.generates_images; });
     var videoGen = (j.video_generation_provider_id && j.video_generation_model) ? j.video_generation_provider_id + "\n" + j.video_generation_model : "";
@@ -3026,6 +3029,7 @@
       speech_model: speech.model,
       speech_provider_id: speech.provider,
       speech_voice: setSpeechVoice ? setSpeechVoice.value : "",
+      speech_rewrite: !!(setSpeechRewrite && setSpeechRewrite.checked),
       image_generation_model: imageGen.model,
       image_generation_provider_id: imageGen.provider,
       video_generation_model: videoGen.model,
@@ -13458,6 +13462,11 @@
     });
   }
   function stopReadAloudAudio() {
+    if (readAloudAbort) {
+      var pending = readAloudAbort;
+      readAloudAbort = null;
+      try { pending.abort(); } catch (e) {}
+    }
     if (readAloudAudio) {
       var audio = readAloudAudio;
       readAloudAudio = null;
@@ -13529,27 +13538,134 @@
       }
     });
   }
+  function speechChunks(text) {
+    var raw = String(text || "").replace(/\r\n?/g, "\n").trim();
+    if (!raw) return [];
+    var chunks = [];
+    var maxLen = 240;
+    function pushLong(part) {
+      part = String(part || "").trim();
+      if (!part) return;
+      if (part.length <= maxLen) {
+        chunks.push(part);
+        return;
+      }
+      var words = part.split(/\s+/);
+      var line = "";
+      words.forEach(function (word) {
+        if (line && (line + " " + word).length > maxLen - 40) {
+          chunks.push(line);
+          line = word;
+        } else {
+          line = line ? line + " " + word : word;
+        }
+      });
+      if (line) chunks.push(line);
+    }
+    function splitSentences(line) {
+      var parts = [];
+      var start = 0;
+      var i = 0;
+      while (i < line.length) {
+        if (".!?…".indexOf(line[i]) >= 0) {
+          var end = i + 1;
+          while (end < line.length && ".!?…".indexOf(line[end]) >= 0) end++;
+          if (end >= line.length || /\s/.test(line[end])) {
+            var piece = line.slice(start, end).trim();
+            if (piece) parts.push(piece);
+            start = end;
+          }
+          i = end;
+        } else {
+          i++;
+        }
+      }
+      var tail = line.slice(start).trim();
+      if (tail) parts.push(tail);
+      return parts.length ? parts : [line];
+    }
+    raw.split(/\n{2,}/).forEach(function (paragraph) {
+      var buf = "";
+      function flushBuf() {
+        if (buf.trim()) pushLong(buf);
+        buf = "";
+      }
+      paragraph.split(/\n/).forEach(function (line) {
+        line = line.trim();
+        if (!line) {
+          flushBuf();
+          return;
+        }
+        splitSentences(line).forEach(function (part) {
+          part = part.trim();
+          if (!part) return;
+          if (part.length > maxLen) {
+            flushBuf();
+            pushLong(part);
+            return;
+          }
+          if (buf && (buf + " " + part).length > maxLen) flushBuf();
+          buf = buf ? buf + " " + part : part;
+        });
+      });
+      flushBuf();
+    });
+    return chunks;
+  }
+  function fetchReadAloudChunk(text, gen) {
+    var controller = typeof AbortController === "function" ? new AbortController() : null;
+    if (controller) readAloudAbort = controller;
+    var opts = {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ text: text }),
+    };
+    if (controller) opts.signal = controller.signal;
+    return fetch(apiURL("/api/speech"), opts)
+      .then(function (r) {
+        if (!r.ok) return r.text().then(function (t) { throw new Error(String(t || ("HTTP " + r.status)).trim()); });
+        return r.blob();
+      })
+      .then(function (blob) {
+        if (controller && readAloudAbort === controller) readAloudAbort = null;
+        return blob;
+      }, function (err) {
+        if (controller && readAloudAbort === controller) readAloudAbort = null;
+        throw err;
+      });
+  }
   function speakAssistantText(text) {
     if (!readAloud) return;
-    var spoken = String(text || "").trim();
-    if (!spoken) return;
+    var chunks = speechChunks(text);
+    if (!chunks.length) return;
     var gen = readAloudGeneration;
     readAloudChain = readAloudChain.then(function () {
       if (!readAloud || gen !== readAloudGeneration) return;
-      return fetch(apiURL("/api/speech"), {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({ text: spoken }),
-      })
-        .then(function (r) {
-          if (!r.ok) return r.text().then(function (t) { throw new Error(String(t || ("HTTP " + r.status)).trim()); });
-          return r.blob();
-        })
+      function active() { return readAloud && gen === readAloudGeneration; }
+      function playFrom(blob, index) {
+        if (!active()) return Promise.resolve();
+        var prefetch = index + 1 < chunks.length
+          ? fetchReadAloudChunk(chunks[index + 1], gen).then(
+              function (nextBlob) { return { blob: nextBlob }; },
+              function (err) { return { error: err }; }
+            )
+          : null;
+        return playReadAloudBlob(blob, gen).then(function () {
+          if (!prefetch || !active()) return;
+          return prefetch.then(function (next) {
+            if (!active()) return;
+            if (next.error) throw next.error;
+            return playFrom(next.blob, index + 1);
+          });
+        });
+      }
+      return fetchReadAloudChunk(chunks[0], gen)
         .then(function (blob) {
-          if (!readAloud || gen !== readAloudGeneration) return;
-          return playReadAloudBlob(blob, gen);
+          if (!active()) return;
+          return playFrom(blob, 0);
         })
         .catch(function (err) {
+          if (gen !== readAloudGeneration) return;
           appendLive("Read aloud: " + String((err && err.message) || err));
         });
     });

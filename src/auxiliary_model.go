@@ -35,10 +35,12 @@ const (
 	auxFilter
 	auxPilot
 	auxThreadTitle
+	auxSpeechScript
 )
 
 // auxiliarySetting maps a task to its own flag and saved model. Review, filter,
-// and autopilot share auxiliary_model; thread titles use only the legacy flag.
+// autopilot, and the speech script rewrite share auxiliary_model; thread titles
+// use only the legacy flag.
 func (c Config) auxiliarySetting(task auxiliaryTask) (flagValue, saved string) {
 	switch task {
 	case auxReview:
@@ -49,6 +51,8 @@ func (c Config) auxiliarySetting(task auxiliaryTask) (flagValue, saved string) {
 		return "", c.AuxiliaryModel
 	case auxThreadTitle:
 		return c.DelegateFast, ""
+	case auxSpeechScript:
+		return "", c.AuxiliaryModel
 	default:
 		return "", ""
 	}

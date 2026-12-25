@@ -313,7 +313,7 @@
             <select id="set-decision-model"><option value="">Use the auxiliary model</option></select>
           </div>
           <div class="purpose-row">
-            <div class="purpose-label"><label for="set-auxiliary-model">Side task</label><button type="button" class="purpose-info" title="Output filtering and autopilot share this model. Delegates use the selected delegate model or the main chat model." aria-label="Output filtering and autopilot share this model. Delegates use the selected delegate model or the main chat model.">i</button></div>
+            <div class="purpose-label"><label for="set-auxiliary-model">Side task</label><button type="button" class="purpose-info" title="Output filtering, autopilot, and the speech rewrite share this model. Delegates use the selected delegate model or the main chat model." aria-label="Output filtering, autopilot, and the speech rewrite share this model. Delegates use the selected delegate model or the main chat model.">i</button></div>
             <select id="set-auxiliary-model"><option value="">Use the chat model</option></select>
           </div>
           <div class="purpose-row">
@@ -345,6 +345,8 @@
             <select id="set-speech-voice"><option value="">Model default</option></select>
           </div>
         </div>
+        <label class="check"><input id="set-speech-rewrite" type="checkbox" checked> Rewrite text for speech</label>
+        <p class="hint">When on, the side-task model rewrites each spoken chunk into natural speech before synthesis, so technical names, paths and symbols are pronounced clearly. Off sends the text unchanged.</p>
 
         <p class="settings-section-title">Live call</p>
         <div class="purpose-grid">

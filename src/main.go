@@ -45,6 +45,8 @@ type Config struct {
 	SafetyPauseSeconds int
 	// SpeechModel is the text-to-speech purpose used to read assistant messages aloud.
 	SpeechModel, SpeechProviderID, SpeechVoice string
+	// SpeechRewrite rewrites assistant text for natural speech with the side-task model before synthesis.
+	SpeechRewrite bool
 	// Generation purposes select the saved model used by generate_image,
 	// generate_video, and generate_audio.
 	ImageGenerationModel, ImageGenerationProviderID string
@@ -176,6 +178,7 @@ type fileConfig struct {
 	SpeechModel             string                     `json:"speech_model,omitempty"`
 	SpeechProviderID        string                     `json:"speech_provider_id,omitempty"`
 	SpeechVoice             string                     `json:"speech_voice,omitempty"`
+	SpeechRewrite           *bool                      `json:"speech_rewrite,omitempty"`
 	ImageGenerationModel    string                     `json:"image_generation_model,omitempty"`
 	ImageGenerationProvider string                     `json:"image_generation_provider_id,omitempty"`
 	VideoGenerationModel    string                     `json:"video_generation_model,omitempty"`
@@ -719,6 +722,7 @@ func main() {
 	a.Cfg.SpeechModel = strings.TrimSpace(fc.SpeechModel)
 	a.Cfg.SpeechProviderID = strings.TrimSpace(fc.SpeechProviderID)
 	a.Cfg.SpeechVoice = strings.TrimSpace(fc.SpeechVoice)
+	a.Cfg.SpeechRewrite = fc.SpeechRewrite == nil || *fc.SpeechRewrite
 	a.Cfg.ImageGenerationModel = strings.TrimSpace(fc.ImageGenerationModel)
 	a.Cfg.ImageGenerationProviderID = strings.TrimSpace(fc.ImageGenerationProvider)
 	a.Cfg.VideoGenerationModel = strings.TrimSpace(fc.VideoGenerationModel)

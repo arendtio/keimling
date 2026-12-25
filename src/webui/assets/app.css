@@ -2241,9 +2241,11 @@ body.media-overlay-open { overflow: hidden; }
 }
 #composer-more.low-on { color: var(--accent); }
 #low-context,
-#follow-thinking { justify-content: space-between; }
+#follow-thinking,
+#read-aloud { justify-content: space-between; }
 #low-context .menu-state,
-#follow-thinking .menu-state {
+#follow-thinking .menu-state,
+#read-aloud .menu-state {
   margin-left: auto;
   color: var(--fg);
   font-size: 0.78rem;

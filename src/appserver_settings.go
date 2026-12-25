@@ -71,6 +71,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"speech_model":                  s.agent.Cfg.SpeechModel,
 		"speech_provider_id":            s.agent.Cfg.SpeechProviderID,
 		"speech_voice":                  s.agent.Cfg.SpeechVoice,
+		"speech_rewrite":                s.agent.Cfg.SpeechRewrite,
 		"image_generation_model":        s.agent.Cfg.ImageGenerationModel,
 		"image_generation_provider_id":  s.agent.Cfg.ImageGenerationProviderID,
 		"video_generation_model":        s.agent.Cfg.VideoGenerationModel,
@@ -350,6 +351,9 @@ func (s *appServer) applySettings(body agentSettings) error {
 		if body.SpeechVoice != nil {
 			cfg.SpeechVoice = strings.TrimSpace(*body.SpeechVoice)
 		}
+	}
+	if body.SpeechRewrite != nil {
+		cfg.SpeechRewrite = *body.SpeechRewrite
 	}
 	setGenerationPurpose := func(model *string, providerID *string, modelField, providerField *string) {
 		if providerID == nil {
@@ -902,6 +906,8 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.SpeechModel = cfg.SpeechModel
 		fc.SpeechProviderID = cfg.SpeechProviderID
 		fc.SpeechVoice = cfg.SpeechVoice
+		speechRewrite := cfg.SpeechRewrite
+		fc.SpeechRewrite = &speechRewrite
 		fc.ImageGenerationModel = cfg.ImageGenerationModel
 		fc.ImageGenerationProvider = cfg.ImageGenerationProviderID
 		fc.VideoGenerationModel = cfg.VideoGenerationModel

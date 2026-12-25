@@ -135,7 +135,15 @@ func (s *appServer) handleSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
-	data, ct, err := client.Speak(ctx, model, voice, text)
+	script := text
+	if s.agent.Cfg.SpeechRewrite {
+		script, err = s.agent.speechScript(ctx, text)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+	}
+	data, ct, err := client.Speak(ctx, model, voice, script)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -144,7 +152,7 @@ func (s *appServer) handleSpeech(w http.ResponseWriter, r *http.Request) {
 	// in InputTokens so the shared pricing engine records the estimated cost.
 	if client.Spend != nil {
 		client.accountUsage("speech", model, usageInfo{
-			Requests: 1, InputTokens: int64(utf8.RuneCountInString(text)),
+			Requests: 1, InputTokens: int64(utf8.RuneCountInString(script)),
 		})
 	}
 	w.Header().Set("Content-Type", ct)

@@ -121,3 +121,13 @@ The records below are the stakeholder ask for a less crowded surface. Which cont
 - **Fit criterion:** Opening More shows Read aloud with Off or On. Turning it on speaks the next assistant message without waiting for the run to end, and keeps working for later messages. Tool cards and tool results stay silent. Turning it off stops the current audio and prevents later messages from being spoken. The choice survives a reload.
 - **Priority:** shall
 - **Status:** confirmed
+
+## REQ-CW-13 Read aloud plays while later speech is generated
+
+- **Bin:** explicit requirement
+- **Statement:** Read aloud shall split a new assistant message into short sentence or paragraph chunks, synthesize and play the first chunk as soon as it is ready, and prepare the next chunk while the current one plays, instead of waiting for one audio file of the whole message. Turning Read aloud off shall abort pending synthesis and stop playback. When speech rewrite is on, each chunk shall be rewritten for speech before synthesis.
+- **Origin:** User, 2026-12-25 (paraphrase: when a message appears in the UI it takes too long before playback starts; check whether the whole audio file is generated first and stream or play it while later parts are still being generated).
+- **Rationale:** A long answer should be heard while the rest is still being generated and prepared; waiting for the whole message delays all listening.
+- **Fit criterion:** With Read aloud on, a long multi-sentence message starts playing after a short first chunk is synthesized, and later chunks are requested while the current chunk plays. Turning Read aloud off during generation or playback stops the audio and drops the remaining chunks.
+- **Priority:** shall
+- **Status:** confirmed

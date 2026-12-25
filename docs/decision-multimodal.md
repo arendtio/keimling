@@ -225,9 +225,16 @@ to it.
   models; Settings shows the Text-to-speech voice choice and sends `speech_voice`.
   `/api/speech` resolves configured voice -> model default -> first catalog voice
   -> fallback, and records one `speech` ledger record under the calling chat's
-  thread using spoken characters and prompt price. Delegate/subagent, approval
-  review, and media generation calls share the calling chat's client and ledger
-  thread (`generation_spend_test.go`), so their costs appear in that chat's spend.
+  thread using spoken characters and prompt price. When `speech_rewrite` is on
+  (default), the side-task model first rewrites each chunk into natural spoken
+  language (naming model versions, slash alternatives, paths, code, and symbols)
+  and records a `speech_rewrite` ledger call; with rewrite off the raw text goes
+  to synthesis. The client splits an assistant message into short sentence or
+  paragraph chunks and plays each chunk as it arrives, prefetching the next
+  chunk while the current one plays; turning Read aloud off aborts pending
+  synthesis. Delegate/subagent, approval review, and media generation calls share
+  the calling chat's client and ledger thread (`generation_spend_test.go`), so
+  their costs appear in that chat's spend.
 - Chaining: generated images work as delegate image input; generated audio
   works as delegate audio input for models with `hears_audio` (converted for
   Responses, Chat Completions, and Gemini; Anthropic Messages skips audio).

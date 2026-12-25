@@ -112,7 +112,8 @@ subscription.
   under the calling thread as well, and approval review calls report usage/cost
   through the same client. Text-to-speech calls record one `speech` ledger
   record under the calling thread; the spoken character count is priced as
-  input so the chat cost includes read aloud.
+  input so the chat cost includes read aloud. Speech script rewrites record a
+  `speech_rewrite` call under the same thread.
 - **Provider remaining:** optional capability by `kind`:
   - OpenRouter: `GET {base}/key` with the chat key → `limit_remaining`
     (that key's cap). `GET {base}/credits` with the provider's management
@@ -227,7 +228,7 @@ The typed voice field is the transcription choice until REQ-PM-12. From 2026-11-
 
 ## REQ-PM-10 One auxiliary model for the side tasks
 
-- **Statement:** Settings shall offer one "Auxiliary model" choice, saved as `auxiliary_model` in `config.json` and settable with `--auxiliary-model`. The approval review, the output filter, autopilot supervision, the fast delegate, and the external web search shall use it. An empty value shall make each of those tasks use the chat model of the run (the model the thread chatted with when the run started, else the Settings model). A set value shall apply to the next side task without a restart and to later runs. An explicit flag (`--review-model`, `--autopilot-model`, `--delegate-fast-model`) shall win over it, and the balanced and deep delegates shall keep their own flags. The empty choice shall be labelled "Use the chat model".
+- **Statement:** Settings shall offer one "Auxiliary model" choice, saved as `auxiliary_model` in `config.json` and settable with `--auxiliary-model`. The approval review, the output filter, autopilot supervision, the fast delegate, the external web search, and the speech script rewrite before text-to-speech synthesis shall use it. An empty value shall make each of those tasks use the chat model of the run (the model the thread chatted with when the run started, else the Settings model). A set value shall apply to the next side task without a restart and to later runs. An explicit flag (`--review-model`, `--autopilot-model`, `--delegate-fast-model`) shall win over it, and the balanced and deep delegates shall keep their own flags. The empty choice shall be labelled "Use the chat model".
 - **Origin:** User, 2026-11-22 (quote: "In den Model-Settings soll man ein Modell auswählen können, das für die Nebenaufgaben benutzt wird. Ist keins ausgewählt (leer), nimmt jede dieser Aufgaben das normale Modell des Chats").
 - **Rationale:** A chat on a cheap or local model sent its reviews, filters, supervision, and searches to a different provider, so the cost and the data path of a run did not follow its own model.
 - **Fit criterion:** With an empty value, the filter, review, autopilot, fast delegate, and web search request the chat model. After saving a model in Settings, the next side task names it in its request and the value survives a restart. `--review-model` still overrides it. A saved model that no provider offers falls back to the chat model, says so once, and never stops startup.
@@ -307,5 +308,16 @@ Text to speech is the dedicated purpose for reading assistant messages aloud. It
 - **Origin:** User, 2026-12-25 (paraphrase: speech voices and default voice should come from the catalog, the TTS purpose should offer a voice choice, and read-aloud calls should be attributed to the chat's spend).
 - **Rationale:** A TTS model offers many voices, and a fixed fallback is wrong for models that do not accept it. Read aloud spends real provider money and belongs to the chat that triggered it.
 - **Fit criterion:** An OpenRouter speech catalog with `voice.values` fills `voices` and `default_voice` on the model; Settings shows the voice field with those suggestions and `speech_voice` for the TTS purpose; the speech request sends the chosen voice and falls back to the model default when empty; clearing the speech provider clears model and voice; the chat's spend includes the `speech` ledger record priced from spoken characters and the model's prompt price.
+- **Priority:** shall
+- **Status:** confirmed
+
+
+## REQ-PM-16 Speech text is rewritten for listening
+
+- **Bin:** explicit requirement
+- **Statement:** Settings shall offer "Rewrite text for speech" (`speech_rewrite`), on when unset and off when unchecked. When on, text sent to the Text-to-speech purpose shall first be rewritten by the side-task model into natural spoken language in the original language, preserving every fact and instruction while making model names, version suffixes, slash alternatives, file paths, code identifiers, symbols, and markdown speak naturally (for example "DeepSeek V4.1 Flash 1214:floor" as "DeepSeek Version 4.1 Flash 1214 Floor", and "Workspace/Worktree" as "Workspace oder Worktree" or "Workspace or Worktree"). A failed rewrite shall be reported as an error and shall not silently synthesize the raw text.
+- **Origin:** User, 2026-12-25 (paraphrase: the spoken output is exhausting when it reads technical details, model names, file references, or code-like text; rewrite the text for speech synthesis so special characters are named clearly and the language flows better).
+- **Rationale:** TTS voices are understandable when technical text is converted into natural spoken phrases; a raw symbol-heavy message is hard to follow by ear.
+- **Fit criterion:** With rewrite on, an assistant message containing "Workspace/Worktree" and a model name is rewritten by the auxiliary model before the speech request, which receives the rewritten text; the rewrite is recorded as a `speech_rewrite` ledger call under the chat thread. With rewrite off, the original text is sent to the speech request. A failing rewrite returns an error from `/api/speech` instead of speaking the original text.
 - **Priority:** shall
 - **Status:** confirmed
