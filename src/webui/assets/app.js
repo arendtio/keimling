@@ -9688,6 +9688,9 @@
     for (var i = 0; i < catalogCache.length; i++) {
       if (catalogCache[i].id === id || modelVariantBase(catalogCache[i].id) === base) {
         applyCatalogPrefill(catalogCache[i]);
+        // A routing suffix such as ":floor" is not a catalog id. Keep the id
+        // the user typed after the prefill fills the other fields.
+        if (provModelID) provModelID.value = id;
         return;
       }
     }

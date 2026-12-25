@@ -81,3 +81,20 @@ test("model form exposes the full pricing controls", () => {
     assert.ok(html.includes('id="' + id + '"'), id + " missing from index.html");
   }
 });
+
+test("typing an OpenRouter routing variant keeps the suffix during catalog prefill", () => {
+  const context = {
+    provModelID: { value: "openai/gpt-4.1:floor" },
+    catalogCache: [{ id: "openai/gpt-4.1", name: "GPT-4.1" }],
+    prefilled: null,
+  };
+  context.applyCatalogPrefill = function (entry) {
+    context.prefilled = entry;
+    context.provModelID.value = entry.id || "";
+  };
+  vm.createContext(context);
+  vm.runInContext(codeOf("modelVariantBase") + "\n" + codeOf("prefillFromCatalog"), context);
+  context.prefillFromCatalog();
+  assert.equal(context.prefilled && context.prefilled.id, "openai/gpt-4.1");
+  assert.equal(context.provModelID.value, "openai/gpt-4.1:floor");
+});
