@@ -3069,6 +3069,7 @@ func (s *appServer) handleGuiPrefs(w http.ResponseWriter, r *http.Request) {
 			"sidebar_open":         p.SidebarOpen,
 			"sidebar_tab":          p.SidebarTab,
 			"sidebar_width":        p.SidebarWidth,
+			"nav_width":            p.NavWidth,
 			"growth_logo":          p.GrowthLogo == nil || *p.GrowthLogo,
 		})
 	case http.MethodPut, http.MethodPatch:
@@ -3086,6 +3087,7 @@ func (s *appServer) handleGuiPrefs(w http.ResponseWriter, r *http.Request) {
 			SidebarOpen        *bool                `json:"sidebar_open"`
 			SidebarTab         *string              `json:"sidebar_tab"`
 			SidebarWidth       *int                 `json:"sidebar_width"`
+			NavWidth           *int                 `json:"nav_width"`
 			GrowthLogo         *bool                `json:"growth_logo"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
@@ -3166,6 +3168,9 @@ func (s *appServer) handleGuiPrefs(w http.ResponseWriter, r *http.Request) {
 			}
 			if body.SidebarWidth != nil && *body.SidebarWidth >= 280 && *body.SidebarWidth <= 4000 {
 				p.SidebarWidth = *body.SidebarWidth
+			}
+			if body.NavWidth != nil && *body.NavWidth >= 120 && *body.NavWidth <= 4000 {
+				p.NavWidth = *body.NavWidth
 			}
 			if body.GrowthLogo != nil {
 				p.GrowthLogo = body.GrowthLogo
