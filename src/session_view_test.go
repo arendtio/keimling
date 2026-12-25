@@ -226,3 +226,22 @@ func TestSessionMessagesPairsParallelCalls(t *testing.T) {
 		t.Fatalf("results %#v", msgs)
 	}
 }
+
+func TestWakeSessionMessageRoles(t *testing.T) {
+	watch := wakeSessionMessage(formatWatchWake("exit_code=0\nERREICHBAR\n\nOnly report when it is up."))
+	if watch.Role != "watch" || watch.Name != "Watch" || watch.Text != "exit_code=0\nERREICHBAR" {
+		t.Fatalf("watch: %#v", watch)
+	}
+	restart := wakeSessionMessage(interruptedRunText)
+	if restart.Role != "system" || !restart.Collapsed {
+		t.Fatalf("restart: %#v", restart)
+	}
+	peer := wakeSessionMessage(formatPeerUserText("peer-1", "hello"))
+	if peer.Role != "peer" || peer.Name != "From peer-1" || peer.Text != "hello" {
+		t.Fatalf("peer: %#v", peer)
+	}
+	plain := wakeSessionMessage("hello")
+	if plain.Role != "user" || plain.Text != "hello" {
+		t.Fatalf("plain: %#v", plain)
+	}
+}

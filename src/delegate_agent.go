@@ -54,6 +54,19 @@ func delegateToolGrant(web, filterOutput bool, extra []map[string]any, grant []s
 	return out
 }
 
+// delegateEmit forwards only control-plane events from a subagent. Its tool
+// cards and messages belong to a temporary journal and would vanish on reload.
+func delegateEmit(parent func(kind, text string)) func(kind, text string) {
+	if parent == nil {
+		return nil
+	}
+	return func(kind, text string) {
+		if kind == "approval" || kind == "status" {
+			parent(kind, text)
+		}
+	}
+}
+
 // runDelegateAgent runs a nested agent loop with the caller's tools. Only the
 // final answer returns to the parent; the subagent keeps a temporary journal so
 // its tool results do not flood the parent transcript.
@@ -95,7 +108,6 @@ func (a *Agent) runDelegateAgent(ctx context.Context, args DelegateArgs, effort,
 		Skills:           a.Skills,
 		MCP:              a.MCP,
 		SessionCtx:       a.SessionCtx,
-		Emit:             a.Emit,
 		ApprovalCh:       a.ApprovalCh,
 		Shares:           a.Shares,
 		Artifacts:        a.Artifacts,
@@ -103,6 +115,9 @@ func (a *Agent) runDelegateAgent(ctx context.Context, args DelegateArgs, effort,
 		dirs:             a.dirTable(),
 		toolData:         newDataStore(),
 		skipToolFindings: true,
+	}
+	if a.Emit != nil {
+		sub.Emit = delegateEmit(a.Emit)
 	}
 	sub.Cfg.SessionPath = path
 	// MCP calls share the caller's cap and stdio locks.

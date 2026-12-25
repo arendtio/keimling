@@ -32,6 +32,21 @@ func systemNoteText(s string) bool {
 	return strings.HasPrefix(s, "[AUTOPILOT") || strings.HasPrefix(s, "[RECALL") || strings.HasPrefix(s, "Continue the current plan") || s == interruptedRunText
 }
 
+// wakeSessionMessage classifies a wake or queued message for the transcript:
+// a watch result, a peer message, a collapsed system note, or else user text.
+func wakeSessionMessage(text string) sessionMessage {
+	if notice, ok := watchDisplayText(text); ok {
+		return sessionMessage{Role: "watch", Name: "Watch", Text: notice}
+	}
+	if name, body, ok := parsePeerUserText(text); ok {
+		return sessionMessage{Role: "peer", Name: "From " + name, Text: body}
+	}
+	if systemNoteText(text) {
+		return sessionMessage{Role: "system", Text: text, Collapsed: noticeCollapsed(text)}
+	}
+	return sessionMessage{Role: "user", Text: text}
+}
+
 func sessionGrowth(msgs []sessionMessage, usedPct float64) map[string]any {
 	empty := true
 	for _, m := range msgs {

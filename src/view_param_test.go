@@ -169,3 +169,31 @@ func TestApprovalDecisionReachesTheNamedChat(t *testing.T) {
 	default:
 	}
 }
+
+// A queued watch wake must keep its role in the session view while it waits,
+// not show up as a message from the user.
+func TestQueuedWatchWakeShowsAsWatchNotUser(t *testing.T) {
+	srv, _, wsID, _, otherID := viewFixture(t)
+	if err := enqueueThreadWake(wsID, otherID, "exit_code=0\nERREICHBAR\n\nOnly report when it is up.", "watch-q", 0); err != nil {
+		t.Fatal(err)
+	}
+	code, body, raw := getJSON(t, srv, "/api/session?thread="+otherID)
+	if code != http.StatusOK {
+		t.Fatalf("session: %d %s", code, raw)
+	}
+	msgs, _ := body["messages"].([]any)
+	found := false
+	for _, item := range msgs {
+		m, _ := item.(map[string]any)
+		text, _ := m["text"].(string)
+		if strings.Contains(text, "ERREICHBAR") {
+			if m["role"] != "watch" {
+				t.Fatalf("queued watch role = %v: %s", m["role"], raw)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("queued watch missing: %s", raw)
+	}
+}

@@ -103,7 +103,7 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 	if !instance {
 		if queued, err := peekThreadMessages(s.agent.Cfg.WorkspaceID, threadID); err == nil {
 			for _, q := range queued {
-				msgs = append(msgs, sessionMessage{Role: "user", Text: q.Text})
+				msgs = append(msgs, wakeSessionMessage(threadWakeText(q)))
 			}
 		}
 	}
