@@ -43,7 +43,8 @@
   --font-brand: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --radius: 10px;
-  --sidebar: 336px; /* ~40% wider than 240px */
+  --sidebar-default: 336px; /* ~40% wider than 240px */
+  --sidebar: var(--sidebar-default);
   --col: 48rem;
 }
 
@@ -124,20 +125,31 @@ body {
 }
 .brand-sidebar .brand-mark {
   width: 100%;
+  max-width: calc(var(--sidebar-default) - 2.2rem);
   height: auto;
   aspect-ratio: 1;
   max-height: none;
 }
-.brand-logo-btn {
+button.brand-logo-btn {
   display: block;
   width: 100%;
   padding: 0;
   border: 0;
   border-radius: 12px;
   background: transparent;
+  color: inherit;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
   cursor: pointer;
 }
-.brand-logo-btn:focus-visible {
+button.brand-logo-btn:hover,
+button.brand-logo-btn:focus,
+button.brand-logo-btn:active {
+  background: transparent;
+}
+button.brand-logo-btn:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--accent) 55%, var(--line));
   outline-offset: 2px;
 }
@@ -1370,6 +1382,10 @@ button.wide { width: 100%; max-width: 100%; }
 }
 .thread-delete:hover {
   background: color-mix(in srgb, var(--danger) 12%, var(--panel-2));
+}
+.threads-block .thread-list {
+  /* 12.5 thread rows, so the 13th is cut off instead of growing the sidebar */
+  max-height: calc(12.5 * 2.272rem + 12 * 0.2rem);
 }
 .thread-list-hint {
   margin: 0.15rem 0 0;

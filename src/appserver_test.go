@@ -242,6 +242,9 @@ func TestAppServerServesAnsiJS(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "ansiToHtml") {
 		t.Fatal("missing ansiToHtml")
 	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("asset cache: %q", cc)
+	}
 }
 
 func TestAppServerServesHighlightJS(t *testing.T) {
