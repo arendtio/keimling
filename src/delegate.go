@@ -141,17 +141,25 @@ func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, err
 	switch strings.TrimSpace(args.Tools) {
 	case "", "none":
 	case "all":
-		if modelArg != "" {
-			return "", errors.New("delegate with tools=all uses the active chat model, not model")
-		}
 		if strings.TrimSpace(args.Source) != "" || strings.TrimSpace(args.Image) != "" || strings.TrimSpace(args.Audio) != "" {
 			return "", errors.New("delegate with tools=all takes a task and context, not a source or media")
 		}
-		_, effort, err := a.delegateProfile(args.Profile)
+		effort, err := delegateEffort(args.Profile)
 		if err != nil {
 			return "", err
 		}
-		return a.runDelegateAgent(ctx, args, effort)
+		if modelArg == "" {
+			return a.runDelegateAgent(ctx, args, effort, "", "")
+		}
+		p, m, err := a.delegateModel(modelArg)
+		if err != nil {
+			return "", err
+		}
+		actualModel := strings.TrimSpace(m.ID)
+		if actualModel == "" {
+			actualModel = modelArg
+		}
+		return a.runDelegateAgent(ctx, args, effort, actualModel, p.ID)
 	default:
 		return "", fmt.Errorf("delegate tools must be none or all, not %q", args.Tools)
 	}

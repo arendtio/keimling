@@ -461,6 +461,62 @@ func TestDelegateAgentUsesToolsAndReturnsOnlyTheAnswer(t *testing.T) {
 	}
 }
 
+func TestDelegateAgentUsesSelectedModel(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(cwd)
+	calls := 0
+	var lastBody string
+	var lastAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		raw, _ := io.ReadAll(r.Body)
+		lastBody = string(raw)
+		lastAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		if calls == 1 {
+			fmt.Fprint(w, `{"status":"completed","output":[{"type":"function_call","name":"read_file","call_id":"c1","arguments":"{\"path\":\"note.txt\",\"start_line\":0,\"end_line\":0}"}],"usage":{"input_tokens":10,"output_tokens":3}}`)
+			return
+		}
+		fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ANSWER: hello"}]}],"usage":{"input_tokens":12,"output_tokens":4}}`)
+	}))
+	defer srv.Close()
+	providers := []modelProvider{
+		{ID: "p-main", Name: "main", BaseURL: "http://127.0.0.1:1/v1", APIKey: "main-key", ActiveModelID: "chat-model",
+			Models: []providerModel{{ID: "chat-model"}}},
+		{ID: "p-other", Name: "other", BaseURL: srv.URL + "/v1", APIKey: "other-key", ActiveModelID: "other-model",
+			Models: []providerModel{{ID: "other-model", Delegate: boolPtr(true)}}},
+	}
+	a := delegateAgentForTest(t, srv, providers)
+	a.Cfg.Mode = "yolo"
+	a.Cfg.WorkspaceRoot = dir
+	a.Client.BaseURL = "http://127.0.0.1:1/v1"
+	a.Client.APIKey = "settings-key"
+	a.runChat = &chatTarget{ProviderID: "p-main", Model: "chat-model", BaseURL: "http://127.0.0.1:1/v1", APIKey: "main-key"}
+	answer, err := a.runDelegate(context.Background(), DelegateArgs{Task: "read note.txt", Profile: "fast", Tools: "all", Model: "other-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer != "ANSWER: hello" || calls != 2 {
+		t.Fatalf("answer=%q calls=%d", answer, calls)
+	}
+	if !strings.Contains(lastBody, `"model":"other-model"`) || lastAuth != "Bearer other-key" {
+		t.Fatalf("auth %s body %s", lastAuth, lastBody)
+	}
+	if a.Client.APIKey != "settings-key" || a.Client.BaseURL != "http://127.0.0.1:1/v1" {
+		t.Fatalf("client endpoint not restored: %s %s", a.Client.BaseURL, a.Client.APIKey)
+	}
+}
+
 func TestDelegateUsesConfiguredStepLimit(t *testing.T) {
 	if delegateStepLimit(0) != 200 || delegateStepLimit(7) != 7 {
 		t.Fatalf("limit 0=%d 7=%d", delegateStepLimit(0), delegateStepLimit(7))
