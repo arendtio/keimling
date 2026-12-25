@@ -61,6 +61,6 @@ test("thread list caps at twelve and a half rows and scrolls inline", () => {
 });
 
 test("watch messages collapse to their first line by default", () => {
-  assert.match(app, /if \(role === "watch"\)[\s\S]*?watchText\.indexOf\("\\n"\) >= 0[\s\S]*?<details class="notice"><summary>' \+ esc\(watchFirst\)/);
+  assert.match(app, /if \(role === "watch"\)[\s\S]*?watchText\.indexOf\("\\n"\) >= 0[\s\S]*?<details class="notice"><summary>' \+ linkChatFileText\(watchFirst, true\)/);
   assert.match(css, /\.msg\.watch details\.notice > summary/);
 });

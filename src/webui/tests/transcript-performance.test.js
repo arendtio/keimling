@@ -15,7 +15,7 @@ function section(start, end) {
 }
 
 test("settled markdown is rendered once and reused, streaming stays fresh", () => {
-  const code = section("  function highlightFences(", "  function ensureDomKey(");
+  const code = section("  function chatFileRef(", "  function ensureDomKey(");
   let parses = 0;
   const context = {
     marked: {
@@ -38,7 +38,7 @@ test("settled markdown is rendered once and reused, streaming stays fresh", () =
 });
 
 test("streaming renders skip syntax highlighting until the message settles", () => {
-  const code = section("  function highlightFences(", "  function ensureDomKey(");
+  const code = section("  function chatFileRef(", "  function ensureDomKey(");
   let highlights = 0;
   const document = {
     createElement() {

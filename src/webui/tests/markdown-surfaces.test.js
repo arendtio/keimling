@@ -23,7 +23,7 @@ function section(start, end) {
 // highlightFences both return the string untouched.
 const code = [
   section("  function esc(s) {", "  function inChapter("),
-  section("  function highlightFences(", "  function ensureDomKey("),
+  section("  function chatFileRef(", "  function ensureDomKey("),
 ].join("\n");
 
 function render(markup) {

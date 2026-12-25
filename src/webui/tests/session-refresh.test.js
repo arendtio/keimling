@@ -150,6 +150,7 @@ function makeSession({ position = 9400, matching = false, rowHeight = 4700, snap
     },
     esc(value) { return String(value); },
     applyProviderGate() {},
+    resetFilePreview() {},
     applyModelChrome() {},
     renderSideChatRef() {},
     renderBudgetLine() {},
