@@ -71,6 +71,9 @@
   var artifactEmpty = document.getElementById("artifact-empty");
   var artifactClose = document.getElementById("artifact-close");
   var artifactResize = document.getElementById("artifact-resize");
+  var navResize = document.getElementById("nav-resize");
+  var sidebarEl = document.getElementById("app-sidebar");
+  var chatSwitchSpinner = document.getElementById("chat-switch-spinner");
   var artifactModeDock = document.getElementById("artifact-mode-dock");
   var artifactModeOverlay = document.getElementById("artifact-mode-overlay");
   var mediaOverlay = document.getElementById("media-overlay");
@@ -83,6 +86,7 @@
   var currentArtifact = null;
   var artifactViewMode = "dock";
   var STORAGE_ARTIFACT_WIDTH = "keimling.artifact_width";
+  var STORAGE_NAV_WIDTH = "keimling.nav_width";
   var STORAGE_ARTIFACT_MODE = "keimling.artifact_mode";
   var STORAGE_SIDEBAR_TAB = "keimling.sidebar_tab";
   var STORAGE_SIDEBAR_OPEN = "keimling.sidebar_open";
@@ -108,6 +112,8 @@
   var ARTIFACT_WIDTH_MIN = 280;
   var ARTIFACT_WIDTH_MAX_RATIO = 0.72;
   var CHAT_MIN_PX = 600;
+  var NAV_WIDTH_MIN = 220;
+  var NAV_WIDTH_MAX_RATIO = 0.42;
   var bgLightEl = document.getElementById("bg-light");
   var bgDarkEl = document.getElementById("bg-dark");
   var bgResetBtn = document.getElementById("bg-reset");
@@ -4425,6 +4431,7 @@
       setWorkspaceMenuOpen(false);
       return Promise.resolve();
     }
+    var switchSeq = beginChatSwitch();
     return fetch(apiURL("/api/workspaces/switch"), {
       method: "POST",
       headers: headers(),
@@ -4437,6 +4444,9 @@
       })
       .catch(function (err) {
         appendLive("\n[workspace] " + err + "\n");
+      })
+      .finally(function () {
+        endChatSwitch(switchSeq);
       });
   }
 
@@ -4464,6 +4474,7 @@
     path = String(path || "").trim();
     name = String(name || "").trim();
     if (!path) return;
+    var switchSeq = beginChatSwitch();
     fetch(apiURL("/api/workspaces/open"), {
       method: "POST",
       headers: headers(),
@@ -4478,6 +4489,9 @@
       })
       .catch(function (err) {
         appendLive("\n[workspace] " + err + "\n");
+      })
+      .finally(function () {
+        endChatSwitch(switchSeq);
       });
   }
 
@@ -4769,11 +4783,37 @@
     if (draftChatKey) delete chatDrafts[draftChatKey];
   }
 
+  var chatSwitchSpinnerSeq = 0;
+  var chatSwitchSpinnerTimer = 0;
+  function beginChatSwitch() {
+    var seq = ++chatSwitchSpinnerSeq;
+    if (chatSwitchSpinnerTimer && typeof clearTimeout === "function") clearTimeout(chatSwitchSpinnerTimer);
+    chatSwitchSpinnerTimer = 0;
+    if (typeof window !== "undefined" && window.setTimeout) {
+      chatSwitchSpinnerTimer = window.setTimeout(function () {
+        chatSwitchSpinnerTimer = 0;
+        if (seq !== chatSwitchSpinnerSeq) return;
+        if (typeof chatSwitchSpinner === "undefined" || !chatSwitchSpinner) return;
+        chatSwitchSpinner.hidden = false;
+      }, 100);
+    }
+    return seq;
+  }
+  function endChatSwitch(seq) {
+    if (seq !== chatSwitchSpinnerSeq) return;
+    if (chatSwitchSpinnerTimer && typeof clearTimeout === "function") {
+      clearTimeout(chatSwitchSpinnerTimer);
+      chatSwitchSpinnerTimer = 0;
+    }
+    if (typeof chatSwitchSpinner !== "undefined" && chatSwitchSpinner) chatSwitchSpinner.hidden = true;
+  }
+
   function switchThread(id) {
     if (!id) return;
     if (!currentAgentInstanceID && id === currentThreadID) return;
     saveChatDraft();
     if (stateEl) stateEl.textContent = "opening";
+    var switchSeq = beginChatSwitch();
     fetch(apiURL("/api/threads/switch"), {
       method: "POST",
       headers: headers(),
@@ -4803,6 +4843,9 @@
       })
       .catch(function (err) {
         appendLive("\n[threads] " + String((err && err.message) || err || "") + "\n");
+      })
+      .finally(function () {
+        endChatSwitch(switchSeq);
       });
   }
 
@@ -4974,6 +5017,7 @@
 
   function attachAgent(id) {
     if (!id || id === currentAgentInstanceID) return;
+    var switchSeq = beginChatSwitch();
     fetch(apiURL("/api/agents/instances/attach"), {
       method: "POST",
       headers: headers(),
@@ -4986,6 +5030,9 @@
       })
       .catch(function (err) {
         appendLive("\n[agents] " + err + "\n");
+      })
+      .finally(function () {
+        endChatSwitch(switchSeq);
       });
   }
 
@@ -11260,9 +11307,49 @@
     shellEl.style.setProperty("--artifact-width", w + "px");
     return w;
   }
+  function navMaxPx() {
+    var art = 0;
+    if (artifactPane && !artifactPane.hidden && artifactViewMode !== "overlay") {
+      art = artifactPane.getBoundingClientRect().width;
+    }
+    var room = Math.floor(window.innerWidth - art - CHAT_MIN_PX);
+    var ratio = Math.floor(window.innerWidth * NAV_WIDTH_MAX_RATIO);
+    var max = Math.min(ratio, room);
+    return max < 0 ? 0 : max;
+  }
+  function clampNavWidth(px) {
+    var max = navMaxPx();
+    if (max < NAV_WIDTH_MIN) {
+      if (px < 0) return 0;
+      if (px > max) return max;
+      return Math.round(px);
+    }
+    if (px < NAV_WIDTH_MIN) return NAV_WIDTH_MIN;
+    if (px > max) return max;
+    return Math.round(px);
+  }
+  function applyNavWidth(px) {
+    if (!shellEl) return;
+    var w = clampNavWidth(px);
+    shellEl.style.setProperty("--sidebar", w + "px");
+    if (artifactPane && !artifactPane.hidden && artifactViewMode !== "overlay") {
+      var artW = artifactPane.getBoundingClientRect().width;
+      if (artW > 0) applyArtifactWidth(artW);
+    }
+    return w;
+  }
+  function saveNavWidth(px) {
+    try { localStorage.setItem(STORAGE_NAV_WIDTH, String(px)); } catch (e) {}
+  }
+  function persistNavWidth(px) {
+    saveNavWidth(px);
+    saveGuiPrefs({ nav_width: px }).catch(function () {});
+  }
   function loadArtifactPrefs() {
     var savedOpen = false;
     try {
+      var savedNav = parseInt(localStorage.getItem(STORAGE_NAV_WIDTH) || "", 10);
+      if (savedNav > 0) applyNavWidth(savedNav);
       var savedW = parseInt(localStorage.getItem(STORAGE_ARTIFACT_WIDTH) || "", 10);
       if (savedW > 0) applyArtifactWidth(savedW);
       var savedMode = localStorage.getItem(STORAGE_ARTIFACT_MODE);
@@ -11292,6 +11379,9 @@
   }
   function applySidebarFromGuiPrefs(p) {
     if (!p) return;
+    if (typeof p.nav_width === "number" && p.nav_width > 0) {
+      saveNavWidth(applyNavWidth(p.nav_width));
+    }
     if (typeof p.sidebar_width === "number" && p.sidebar_width > 0) {
       saveArtifactWidth(applyArtifactWidth(p.sidebar_width));
     }
@@ -11649,6 +11739,40 @@
       Promise.resolve(req.call(el)).then(markPanelFullscreen, function (err) {
         appendLive("\n[sidebar] Fullscreen: " + (err && err.message ? err.message : err) + "\n");
       });
+    });
+  }
+  if (navResize && shellEl) {
+    navResize.addEventListener("pointerdown", function (e) {
+      if (composerNarrow.matches || !sidebarEl) return;
+      e.preventDefault();
+      var startX = e.clientX;
+      var startW = sidebarEl.getBoundingClientRect().width;
+      shellEl.classList.add("nav-resizing");
+      function onMove(ev) {
+        var next = applyNavWidth(startW + (ev.clientX - startX));
+        saveNavWidth(next);
+      }
+      function onUp() {
+        shellEl.classList.remove("nav-resizing");
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        var w = parseInt(shellEl.style.getPropertyValue("--sidebar"), 10);
+        if (w > 0) persistNavWidth(w);
+      }
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+    navResize.addEventListener("keydown", function (e) {
+      if (composerNarrow.matches || !sidebarEl) return;
+      var cur = sidebarEl.getBoundingClientRect().width;
+      var step = e.shiftKey ? 48 : 16;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        persistNavWidth(applyNavWidth(cur - step));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        persistNavWidth(applyNavWidth(cur + step));
+      }
     });
   }
   if (artifactResize && shellEl) {
@@ -13892,6 +14016,7 @@
   newChatBtn.addEventListener("click", function () {
     if (!connected || callLive) return;
     newChatBtn.disabled = true;
+    var switchSeq = beginChatSwitch();
     fetch(apiURL("/api/threads"), { method: "POST", headers: headers() })
       .then(function (r) {
         return r.json().then(function (j) {
@@ -13925,6 +14050,7 @@
       })
       .finally(function () {
         newChatBtn.disabled = !connected || callLive;
+        endChatSwitch(switchSeq);
       });
   });
 
@@ -17382,7 +17508,11 @@
     syncMobileBar();
     if (composerMobile) paintComposerTrack(0);
     else fitComposer();
-    if (!shellEl || !artifactPane || artifactPane.hidden || artifactViewMode === "overlay") return;
+    if (!shellEl) return;
+    var savedNav = 0;
+    try { savedNav = parseInt(localStorage.getItem(STORAGE_NAV_WIDTH) || "", 10); } catch (e) {}
+    if (savedNav > 0) applyNavWidth(savedNav);
+    if (!artifactPane || artifactPane.hidden || artifactViewMode === "overlay") return;
     var saved = 0;
     try { saved = parseInt(localStorage.getItem(STORAGE_ARTIFACT_WIDTH) || "", 10); } catch (e) {}
     if (!(saved > 0)) saved = artifactPane.getBoundingClientRect().width;
