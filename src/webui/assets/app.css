@@ -43,7 +43,8 @@
   --font-brand: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --radius: 10px;
-  --sidebar: 336px; /* ~40% wider than 240px */
+  --sidebar-default: 336px; /* ~40% wider than 240px */
+  --sidebar: var(--sidebar-default);
   --col: 48rem;
 }
 
@@ -124,6 +125,7 @@ body {
 }
 .brand-sidebar .brand-mark {
   width: 100%;
+  max-width: calc(var(--sidebar-default) - 2.2rem);
   height: auto;
   aspect-ratio: 1;
   max-height: none;
@@ -1313,6 +1315,10 @@ button.wide { width: 100%; max-width: 100%; }
 }
 .thread-delete:hover {
   background: color-mix(in srgb, var(--danger) 12%, var(--panel-2));
+}
+.threads-block .thread-list {
+  /* 12.5 thread rows, so the 13th is cut off instead of growing the sidebar */
+  max-height: calc(12.5 * 2.272rem + 12 * 0.2rem);
 }
 .thread-list-hint {
   margin: 0.15rem 0 0;
