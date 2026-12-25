@@ -130,16 +130,26 @@ body {
   aspect-ratio: 1;
   max-height: none;
 }
-.brand-logo-btn {
+button.brand-logo-btn {
   display: block;
   width: 100%;
   padding: 0;
   border: 0;
   border-radius: 12px;
   background: transparent;
+  color: inherit;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
   cursor: pointer;
 }
-.brand-logo-btn:focus-visible {
+button.brand-logo-btn:hover,
+button.brand-logo-btn:focus,
+button.brand-logo-btn:active {
+  background: transparent;
+}
+button.brand-logo-btn:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--accent) 55%, var(--line));
   outline-offset: 2px;
 }

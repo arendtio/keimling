@@ -210,6 +210,8 @@ func newAppServer(opts appServerOpts) *appServer {
 			http.NotFound(w, r)
 			return
 		}
+		// Without this, mobile browsers keep an old app.css/app.js across deploys.
+		w.Header().Set("Cache-Control", "no-cache")
 		fileServer.ServeHTTP(w, r)
 	})
 	s.mux.Handle("/ui", s.requireSecret(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -50,6 +50,11 @@ test("sidebar logo stops growing at its default size", () => {
   assert.match(css, /\.brand-sidebar \.brand-mark\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*calc\(var\(--sidebar-default\) - 2\.2rem\);[^}]*height:\s*auto;/s);
 });
 
+test("the overview logo button has no button background", () => {
+  assert.match(css, /button\.brand-logo-btn\s*\{[^}]*background:\s*transparent;[^}]*-webkit-appearance:\s*none;[^}]*appearance:\s*none;/s);
+  assert.match(css, /button\.brand-logo-btn:hover,[\s\S]*?button\.brand-logo-btn:active\s*\{[^}]*background:\s*transparent;/);
+});
+
 test("thread list caps at twelve and a half rows and scrolls inline", () => {
   assert.match(css, /\.threads-block \.thread-list\s*\{[^}]*max-height:\s*calc\(12\.5 \* 2\.272rem \+ 12 \* 0\.2rem\)/s);
   assert.match(css, /\.thread-list\s*\{[^}]*overflow-y:\s*auto/s);
