@@ -62,10 +62,26 @@ type sessionChapter struct {
 }
 
 func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
+	_, out := sessionMessagesWithTotal(history, limit)
+	return out
+}
+
+func sessionMessagesWithTotal(history []json.RawMessage, limit int) (int, []sessionMessage) {
 	if limit <= 0 {
 		limit = 120
 	}
 	var out []sessionMessage
+	ringPos := 0
+	total := 0
+	add := func(m sessionMessage) {
+		if len(out) < limit {
+			out = append(out, m)
+		} else {
+			out[ringPos] = m
+			ringPos = (ringPos + 1) % limit
+		}
+		total++
+	}
 	consumed := map[int]bool{}
 	lastThinking := ""
 	lastThinkingFromKeimling := false
@@ -96,7 +112,7 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 		case item.Role == "user":
 			if s, ok := item.Content.(string); ok {
 				if shown, watch := watchDisplayText(s); watch {
-					out = append(out, sessionMessage{Role: "watch", Name: "Watch", Text: shown, Event: ev})
+					add(sessionMessage{Role: "watch", Name: "Watch", Text: shown, Event: ev})
 					continue
 				}
 				body, files := splitChatFiles(s)
@@ -107,7 +123,7 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 				}
 				if len(names) > 0 && !strings.HasPrefix(s, "[AUTOPILOT") && !strings.HasPrefix(s, "Continue the current plan") && !strings.HasPrefix(s, "<compacted_conversation_memory>") {
 					if _, _, peer := parsePeerUserText(s); !peer {
-						out = append(out, sessionMessage{Role: "user", Text: s, Files: names, Event: ev})
+						add(sessionMessage{Role: "user", Text: s, Files: names, Event: ev})
 						continue
 					}
 				}
@@ -115,22 +131,22 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 					continue
 				}
 				if systemNoteText(s) {
-					out = append(out, sessionMessage{Role: "system", Text: s, Collapsed: true, Event: ev})
+					add(sessionMessage{Role: "system", Text: s, Collapsed: true, Event: ev})
 					continue
 				}
 				if strings.HasPrefix(s, "<compacted_conversation_memory>") {
-					out = append(out, sessionMessage{Role: "system", Text: "Context compacted — earlier work is in chapters / history tools.", Event: ev})
+					add(sessionMessage{Role: "system", Text: "Context compacted — earlier work is in chapters / history tools.", Event: ev})
 					continue
 				}
 				if name, body, ok := parsePeerUserText(s); ok {
-					out = append(out, sessionMessage{Role: "peer", Name: "From " + name, Text: body, Event: ev})
+					add(sessionMessage{Role: "peer", Name: "From " + name, Text: body, Event: ev})
 					continue
 				}
-				out = append(out, sessionMessage{Role: "user", Text: s, Event: ev})
+				add(sessionMessage{Role: "user", Text: s, Event: ev})
 			}
 		case item.Type == "message":
 			if text := strings.TrimSpace(messageText(item.Content)); text != "" {
-				out = append(out, sessionMessage{Role: "assistant", Text: text, Event: ev})
+				add(sessionMessage{Role: "assistant", Text: text, Event: ev})
 			}
 		case item.Type == "keimling_peer":
 			body, fileRefs := splitChatFiles(item.Text)
@@ -144,14 +160,14 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 			if item.Direction == "received" {
 				name = "From " + peer
 			}
-			out = append(out, sessionMessage{Role: "peer", Name: name, Text: text, Files: names, Event: ev})
+			add(sessionMessage{Role: "peer", Name: name, Text: text, Files: names, Event: ev})
 		case item.Type == "keimling_thinking":
 			text := strings.TrimSpace(item.Text)
 			if text == "" {
 				continue
 			}
 			lastThinking, lastThinkingFromKeimling = text, true
-			out = append(out, sessionMessage{Role: "thinking", Text: text, Collapsed: true, Event: ev})
+			add(sessionMessage{Role: "thinking", Text: text, Collapsed: true, Event: ev})
 		case item.Type == "reasoning":
 			var raw map[string]json.RawMessage
 			if json.Unmarshal(history[i], &raw) != nil {
@@ -162,13 +178,13 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 				continue
 			}
 			lastThinking, lastThinkingFromKeimling = text, false
-			out = append(out, sessionMessage{Role: "thinking", Text: text, Collapsed: true, Event: ev})
+			add(sessionMessage{Role: "thinking", Text: text, Collapsed: true, Event: ev})
 		case item.Type == "keimling_notice":
 			text := strings.TrimSpace(item.Text)
 			if text == "" {
 				continue
 			}
-			out = append(out, sessionMessage{Role: "system", Text: text, Collapsed: noticeCollapsed(text), Event: ev})
+			add(sessionMessage{Role: "system", Text: text, Collapsed: noticeCollapsed(text), Event: ev})
 		case item.Type == "function_call":
 			cmd := toolCommandLabel(item.Name, item.Arguments)
 			result := ""
@@ -192,7 +208,7 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 			if !filtered {
 				raw = ""
 			}
-			out = append(out, sessionMessage{
+			add(sessionMessage{
 				Role:     "tool_group",
 				Name:     item.Name,
 				Command:  cmd,
@@ -205,7 +221,7 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 			})
 			if item.Name == "finish_task" {
 				if summary := finishTaskSummaryMessage(item.Arguments, endEv); summary != nil {
-					out = append(out, *summary)
+					add(*summary)
 				}
 			}
 		case item.Type == "function_call_output":
@@ -214,13 +230,16 @@ func sessionMessages(history []json.RawMessage, limit int) []sessionMessage {
 			if t == "" {
 				continue
 			}
-			out = append(out, sessionMessage{Role: "tool_group", Name: "unpaired output", Command: "unpaired output", Result: t, Event: ev})
+			add(sessionMessage{Role: "tool_group", Name: "unpaired output", Command: "unpaired output", Result: t, Event: ev})
 		}
 	}
-	if len(out) > limit {
-		out = out[len(out)-limit:]
+	if len(out) >= limit {
+		ordered := make([]sessionMessage, 0, limit)
+		ordered = append(ordered, out[ringPos:]...)
+		ordered = append(ordered, out[:ringPos]...)
+		out = ordered
 	}
-	return out
+	return total, out
 }
 
 // callOutputWindow bounds the look-ahead: a run of parallel calls is answered

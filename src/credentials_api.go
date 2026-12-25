@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 )
@@ -25,8 +23,7 @@ func (s *appServer) handleCredentials(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"vault":       b.Status(),
 			"credentials": b.ListPublic(),
 		})
@@ -42,8 +39,7 @@ func (s *appServer) handleCredentials(w http.ResponseWriter, r *http.Request) {
 			InjectEnv    string   `json:"inject_env"`
 			Secret       string   `json:"secret"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+		if !decodeJSONBody(w, r, &body, 1<<20) {
 			return
 		}
 		if !b.Unlocked() {
@@ -58,8 +54,7 @@ func (s *appServer) handleCredentials(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(out.public())
+		writeJSON(w, out.public())
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -89,8 +84,7 @@ func (s *appServer) handleCredentialsItem(w http.ResponseWriter, r *http.Request
 			InjectEnv    string   `json:"inject_env"`
 			Secret       *string  `json:"secret"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
+		if !decodeJSONBody(w, r, &body, 1<<20) {
 			return
 		}
 		if !b.Unlocked() {
@@ -110,8 +104,7 @@ func (s *appServer) handleCredentialsItem(w http.ResponseWriter, r *http.Request
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(out.public())
+		writeJSON(w, out.public())
 	case http.MethodDelete:
 		if !b.Unlocked() {
 			http.Error(w, "vault locked", http.StatusConflict)
@@ -121,16 +114,14 @@ func (s *appServer) handleCredentialsItem(w http.ResponseWriter, r *http.Request
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		writeJSON(w, map[string]any{"ok": true})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
 func (s *appServer) handleCredentialsUnlock(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	b := s.credentialsBroker()
@@ -142,8 +133,7 @@ func (s *appServer) handleCredentialsUnlock(w http.ResponseWriter, r *http.Reque
 		Password string `json:"password"`
 		Create   bool   `json:"create"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<20) {
 		return
 	}
 	var err error
@@ -156,8 +146,7 @@ func (s *appServer) handleCredentialsUnlock(w http.ResponseWriter, r *http.Reque
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"ok":          true,
 		"vault":       b.Status(),
 		"credentials": b.ListPublic(),

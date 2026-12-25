@@ -51,8 +51,7 @@ func (c *Client) SearchWeb(ctx context.Context, model, query string) (string, er
 	if err := json.Unmarshal(data, &result); err != nil {
 		return "", err
 	}
-	c.InputTokens += result.Usage.InputTokens
-	c.OutputTokens += result.Usage.OutputTokens
+	c.accountUsage("search", model, responseUsageToUsage(result.Usage))
 	var parts []string
 	for _, raw := range result.Output {
 		var item Item

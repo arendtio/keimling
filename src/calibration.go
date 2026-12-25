@@ -153,8 +153,7 @@ func (s *appServer) handleCalibration(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *appServer) handleCalibrationClick(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -172,8 +171,7 @@ func (s *appServer) handleCalibrationClick(w http.ResponseWriter, r *http.Reques
 		TS         float64  `json:"ts"`
 		Source     string   `json:"source"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 4096) {
 		return
 	}
 	if math.IsNaN(body.XPct) || math.IsNaN(body.YPct) || body.XPct < 0 || body.XPct > 100 || body.YPct < 0 || body.YPct > 100 {
@@ -193,8 +191,7 @@ func (s *appServer) handleCalibrationClick(w http.ResponseWriter, r *http.Reques
 	s.calibLast = payload
 	s.calibMu.Unlock()
 	s.hub.Broadcast("calibration_click", payload)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 func (s *appServer) handleCalibrationState(w http.ResponseWriter, r *http.Request) {

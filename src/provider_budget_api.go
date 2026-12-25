@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 )
 
 func (s *appServer) handleModelCatalog(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	if s.agent == nil {
@@ -24,8 +21,7 @@ func (s *appServer) handleModelCatalog(w http.ResponseWriter, r *http.Request) {
 		ProviderID string `json:"provider_id"`
 		Kind       string `json:"kind"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	if !decodeJSONBody(w, r, &body, 1<<16) {
 		return
 	}
 	baseURL := strings.TrimSpace(body.BaseURL)
@@ -57,8 +53,7 @@ func (s *appServer) handleModelCatalog(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"provider_id": providerID,
 		"kind":        detectProviderKind(resolved, kind),
 		"models":      models,
@@ -78,21 +73,20 @@ func (s *appServer) handleProviderBudget(w http.ResponseWriter, r *http.Request)
 	refresh := strings.EqualFold(r.URL.Query().Get("refresh"), "1") ||
 		strings.EqualFold(r.URL.Query().Get("refresh"), "true")
 	snap := s.budgetSnapshot(r.Context(), refresh)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(snap)
+	writeJSON(w, snap)
 }
 
 func (s *appServer) budgetSnapshot(ctx context.Context, refresh bool) map[string]any {
 	providers, activeID := s.loadModelProvidersForSettings()
-	p, active := s.budgetChatModel(providers, activeID)
-	spend := sessionSpendInfo{}
-	if s.agent != nil && s.agent.Client != nil {
-		spend.InputTokens = s.agent.Client.InputTokens
-		spend.OutputTokens = s.agent.Client.OutputTokens
+	p, _ := s.budgetChatModel(providers, activeID)
+	threadID := ""
+	if s.agent != nil {
+		threadID = s.agent.Cfg.ThreadID
 	}
-	if usd, ok := estimateSessionUSD(spend.InputTokens, spend.OutputTokens, active); ok {
-		spend.EstimateUSD = usd
-		spend.Priced = true
+	input, output, usd, priced := threadSpend(spendDir(), threadID)
+	spend := sessionSpendInfo{InputTokens: input, OutputTokens: output, Priced: priced}
+	if priced {
+		spend.EstimateUSD = &usd
 	}
 	out := map[string]any{
 		"session": spend,

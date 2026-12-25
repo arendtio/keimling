@@ -368,102 +368,106 @@ func runScreenTool(ctx context.Context, name, args string) string {
 		}
 		return "Typed. " + screenVerifyHint
 	case "screen_actions":
-		var a struct {
-			Actions []screenActionStep `json:"actions"`
-		}
-		if err := decodeArgs(args, &a); err != nil {
-			return err.Error()
-		}
-		if len(a.Actions) == 0 {
-			return "actions required"
-		}
-		if len(a.Actions) > 20 {
-			return "too many actions (max 20)"
-		}
-		normalized := make([]screenActionStep, len(a.Actions))
-		labels := make([]string, 0, len(a.Actions))
-		totalText := 0
-		for i, step := range a.Actions {
-			step.Type = strings.ToLower(strings.TrimSpace(step.Type))
-			switch step.Type {
-			case "click":
-				button := strings.ToLower(strings.TrimSpace(step.Button))
-				if button == "" {
-					button = "left"
-				}
-				if button != "left" && button != "right" && button != "middle" {
-					return fmt.Sprintf("action %d: button must be left, right, or middle", i+1)
-				}
-				if ctrl.click == nil {
-					return "Keyboard and mouse are not shared."
-				}
-				step.Button = button
-			case "scroll":
-				if step.Dy > 10 {
-					step.Dy = 10
-				}
-				if step.Dy < -10 {
-					step.Dy = -10
-				}
-				if ctrl.scroll == nil {
-					return "Keyboard and mouse are not shared."
-				}
-			case "key":
-				key := canonicalScreenKey(step.Key)
-				if key == "" {
-					return fmt.Sprintf("action %d: unknown key", i+1)
-				}
-				if ctrl.key == nil {
-					return "Keyboard and mouse are not shared."
-				}
-				step.Key = key
-			case "type":
-				if strings.TrimSpace(step.Text) == "" {
-					return fmt.Sprintf("action %d: empty text", i+1)
-				}
-				n := len([]rune(step.Text))
-				if n > 2000 {
-					return fmt.Sprintf("action %d: text is too long", i+1)
-				}
-				totalText += n
-				if totalText > 4000 {
-					return "text is too long"
-				}
-				if ctrl.text == nil {
-					return "Keyboard and mouse are not shared."
-				}
-			default:
-				return fmt.Sprintf("action %d: unknown type %q", i+1, step.Type)
-			}
-			normalized[i] = step
-			labels = append(labels, step.Type)
-		}
-		for i, step := range normalized {
-			if err := screenOpProceed(); err != nil {
-				return "Screen action cancelled."
-			}
-			var err error
-			switch step.Type {
-			case "click":
-				err = ctrl.click(clampFrac(step.X), clampFrac(step.Y), step.Button)
-			case "scroll":
-				err = ctrl.scroll(clampFrac(step.X), clampFrac(step.Y), step.Dy)
-			case "key":
-				err = ctrl.key(step.Key)
-			case "type":
-				err = ctrl.text(step.Text)
-			}
-			if err != nil {
-				if errors.Is(err, context.Canceled) || screenOpAborted() {
-					return "Screen action cancelled."
-				}
-				return fmt.Sprintf("screen actions step %d (%s): %v", i+1, step.Type, err)
-			}
-		}
-		return fmt.Sprintf("Ran %d screen actions (%s). %s", len(normalized), strings.Join(labels, ", "), screenVerifyHint)
+		return runScreenActions(ctrl, args)
 	default:
 		return "unknown tool"
 	}
+}
+
+func runScreenActions(ctrl *screenControl, args string) string {
+	var a struct {
+		Actions []screenActionStep `json:"actions"`
+	}
+	if err := decodeArgs(args, &a); err != nil {
+		return err.Error()
+	}
+	if len(a.Actions) == 0 {
+		return "actions required"
+	}
+	if len(a.Actions) > 20 {
+		return "too many actions (max 20)"
+	}
+	normalized := make([]screenActionStep, len(a.Actions))
+	labels := make([]string, 0, len(a.Actions))
+	totalText := 0
+	for i, step := range a.Actions {
+		step.Type = strings.ToLower(strings.TrimSpace(step.Type))
+		switch step.Type {
+		case "click":
+			button := strings.ToLower(strings.TrimSpace(step.Button))
+			if button == "" {
+				button = "left"
+			}
+			if button != "left" && button != "right" && button != "middle" {
+				return fmt.Sprintf("action %d: button must be left, right, or middle", i+1)
+			}
+			if ctrl.click == nil {
+				return "Keyboard and mouse are not shared."
+			}
+			step.Button = button
+		case "scroll":
+			if step.Dy > 10 {
+				step.Dy = 10
+			}
+			if step.Dy < -10 {
+				step.Dy = -10
+			}
+			if ctrl.scroll == nil {
+				return "Keyboard and mouse are not shared."
+			}
+		case "key":
+			key := canonicalScreenKey(step.Key)
+			if key == "" {
+				return fmt.Sprintf("action %d: unknown key", i+1)
+			}
+			if ctrl.key == nil {
+				return "Keyboard and mouse are not shared."
+			}
+			step.Key = key
+		case "type":
+			if strings.TrimSpace(step.Text) == "" {
+				return fmt.Sprintf("action %d: empty text", i+1)
+			}
+			n := len([]rune(step.Text))
+			if n > 2000 {
+				return fmt.Sprintf("action %d: text is too long", i+1)
+			}
+			totalText += n
+			if totalText > 4000 {
+				return "text is too long"
+			}
+			if ctrl.text == nil {
+				return "Keyboard and mouse are not shared."
+			}
+		default:
+			return fmt.Sprintf("action %d: unknown type %q", i+1, step.Type)
+		}
+		normalized[i] = step
+		labels = append(labels, step.Type)
+	}
+	for i, step := range normalized {
+		if err := screenOpProceed(); err != nil {
+			return "Screen action cancelled."
+		}
+		var err error
+		switch step.Type {
+		case "click":
+			err = ctrl.click(clampFrac(step.X), clampFrac(step.Y), step.Button)
+		case "scroll":
+			err = ctrl.scroll(clampFrac(step.X), clampFrac(step.Y), step.Dy)
+		case "key":
+			err = ctrl.key(step.Key)
+		case "type":
+			err = ctrl.text(step.Text)
+		}
+		if err != nil {
+			if errors.Is(err, context.Canceled) || screenOpAborted() {
+				return "Screen action cancelled."
+			}
+			return fmt.Sprintf("screen actions step %d (%s): %v", i+1, step.Type, err)
+		}
+	}
+	return fmt.Sprintf("Ran %d screen actions (%s). %s", len(normalized), strings.Join(labels, ", "), screenVerifyHint)
 }
 
 func clampFrac(v float64) float64 {

@@ -76,6 +76,10 @@
   var chatSwitchSpinner = document.getElementById("chat-switch-spinner");
   var artifactModeDock = document.getElementById("artifact-mode-dock");
   var artifactModeOverlay = document.getElementById("artifact-mode-overlay");
+  var mediaOverlay = document.getElementById("media-overlay");
+  var mediaOverlayImage = document.getElementById("media-overlay-image");
+  var mediaOverlayDownload = document.getElementById("media-overlay-download");
+  var mediaOverlayClose = document.getElementById("media-overlay-close");
   var contextCompactBtn = document.getElementById("context-compact-btn");
   var contextCompactStatus = document.getElementById("context-compact-status");
   var shellEl = document.querySelector(".shell");
@@ -182,6 +186,25 @@
   var threadsSearchTimer = null;
   var threadsSearchActive = false;
   var agentsCache = [];
+  var overviewDialog = document.getElementById("overview-dialog");
+  var overviewBody = document.getElementById("overview-body");
+  var overviewToggle = document.getElementById("overview-toggle");
+  var overviewClose = document.getElementById("overview-close");
+  var overviewRange = document.getElementById("overview-range");
+  var overviewRangeValueEl = document.getElementById("overview-range-label");
+  var brandLogoBtn = document.getElementById("brand-logo-btn");
+  var overviewMinutes = 48 * 60;
+  var overviewRequestSeq = 0;
+  var overviewLoadTimer = 0;
+  var overviewDrawnSig = "";
+  var overviewOrder = { groups: [], items: [] };
+  var overviewSearchForm = document.getElementById("overview-search-form");
+  var overviewSearchInput = document.getElementById("overview-search-input");
+  var overviewSearchClear = document.getElementById("overview-search-clear");
+  var overviewSearchQuestion = "";
+  var overviewSearchJobId = "";
+  var overviewSearchSeq = 0;
+  var overviewSearchPollTimer = 0;
   var definitionsCache = [];
   var teamsCache = [];
   var teamSelectIDs = {};
@@ -313,11 +336,14 @@
   var setContextLimit = document.getElementById("set-context-limit");
   var setVoiceModel = document.getElementById("set-voice-model");
   var setAuxiliaryModel = document.getElementById("set-auxiliary-model");
+  var setDecisionModel = document.getElementById("set-decision-model");
   var setMainModel = document.getElementById("set-main-model");
   var setVisionModel = document.getElementById("set-vision-model");
-  var setDecisionModel = document.getElementById("set-decision-model");
   var setImageInput = document.getElementById("set-image-input");
   var setSpeechModel = document.getElementById("set-speech-model");
+  var setImageGenerationModel = document.getElementById("set-image-generation-model");
+  var setVideoGenerationModel = document.getElementById("set-video-generation-model");
+  var setAudioGenerationModel = document.getElementById("set-audio-generation-model");
   var setIdleSound = document.getElementById("set-idle-sound");
   var setIdleNotify = document.getElementById("set-idle-notify");
   var setIdleTone = document.getElementById("set-idle-tone");
@@ -403,12 +429,34 @@
   var provModelReasoning = document.getElementById("prov-model-reasoning");
   var provModelPromptPrice = document.getElementById("prov-model-prompt-price");
   var provModelCompletionPrice = document.getElementById("prov-model-completion-price");
+  var provModelRequestPrice = document.getElementById("prov-model-request-price");
+  var provModelCacheReadPrice = document.getElementById("prov-model-cache-read-price");
+  var provModelCacheWritePrice = document.getElementById("prov-model-cache-write-price");
+  var provModelCacheWrite1hPrice = document.getElementById("prov-model-cache-write-1h-price");
+  var provModelAudioCachePrice = document.getElementById("prov-model-audio-cache-price");
+  var provModelImagePrice = document.getElementById("prov-model-image-price");
+  var provModelImageTokenPrice = document.getElementById("prov-model-image-token-price");
+  var provModelImageOutputPrice = document.getElementById("prov-model-image-output-price");
+  var provModelImageRequestPrice = document.getElementById("prov-model-image-request-price");
+  var provModelAudioPrice = document.getElementById("prov-model-audio-price");
+  var provModelAudioOutputPrice = document.getElementById("prov-model-audio-output-price");
+  var provModelReasoningPrice = document.getElementById("prov-model-reasoning-price");
+  var provModelWebSearchPrice = document.getElementById("prov-model-web-search-price");
+  var provModelPricingTiers = document.getElementById("prov-model-pricing-tiers");
+  var provModelPricingWarning = document.getElementById("prov-model-pricing-warning");
   var provModelInstructions = document.getElementById("prov-model-instructions");
   var provModelTranscribes = document.getElementById("prov-model-transcribes");
   var provModelSpeaks = document.getElementById("prov-model-speaks");
   var provModelRealtime = document.getElementById("prov-model-realtime");
   var provModelImages = document.getElementById("prov-model-images");
   var provModelAudio = document.getElementById("prov-model-audio");
+  var provModelGenImages = document.getElementById("prov-model-gen-images");
+  var provModelGenVideo = document.getElementById("prov-model-gen-video");
+  var provModelGenAudio = document.getElementById("prov-model-gen-audio");
+  var provModelDelegate = document.getElementById("prov-model-delegate");
+  var provModelFlagsWarning = document.getElementById("prov-model-flags-warning");
+  var provModelEndpointsWarning = document.getElementById("prov-model-endpoints-warning");
+  var provModelEndpoints = [];
   var attachRow = document.getElementById("attach-row");
   var attachFileBtn = document.getElementById("attach-file");
   var attachInput = document.getElementById("attach-input");
@@ -1875,8 +1923,26 @@
     if (provModelReasoning) provModelReasoning.value = "";
     if (provModelPromptPrice) provModelPromptPrice.value = "";
     if (provModelCompletionPrice) provModelCompletionPrice.value = "";
+    if (provModelRequestPrice) provModelRequestPrice.value = "";
+    if (provModelCacheReadPrice) provModelCacheReadPrice.value = "";
+    if (provModelCacheWritePrice) provModelCacheWritePrice.value = "";
+    if (provModelCacheWrite1hPrice) provModelCacheWrite1hPrice.value = "";
+    if (provModelAudioCachePrice) provModelAudioCachePrice.value = "";
+    if (provModelImagePrice) provModelImagePrice.value = "";
+    if (provModelImageTokenPrice) provModelImageTokenPrice.value = "";
+    if (provModelImageOutputPrice) provModelImageOutputPrice.value = "";
+    if (provModelImageRequestPrice) provModelImageRequestPrice.value = "";
+    if (provModelAudioPrice) provModelAudioPrice.value = "";
+    if (provModelAudioOutputPrice) provModelAudioOutputPrice.value = "";
+    if (provModelReasoningPrice) provModelReasoningPrice.value = "";
+    if (provModelWebSearchPrice) provModelWebSearchPrice.value = "";
+    if (provModelPricingTiers) provModelPricingTiers.value = "";
+    if (provModelPricingWarning) provModelPricingWarning.hidden = true;
     if (provModelInstructions) provModelInstructions.value = "";
     setModelCapabilities(null);
+    if (provModelFlagsWarning) provModelFlagsWarning.hidden = true;
+    provModelEndpoints = [];
+    if (provModelEndpointsWarning) provModelEndpointsWarning.hidden = true;
   }
 
   function fillModelForm(m) {
@@ -1888,8 +1954,37 @@
     if (provModelReasoning) provModelReasoning.value = m.reasoning || "";
     if (provModelPromptPrice) provModelPromptPrice.value = usdPerMillionFromToken(m.prompt_price);
     if (provModelCompletionPrice) provModelCompletionPrice.value = usdPerMillionFromToken(m.completion_price);
+    if (provModelRequestPrice) provModelRequestPrice.value = m.request_price || "";
+    if (provModelCacheReadPrice) provModelCacheReadPrice.value = usdPerMillionFromToken(m.input_cache_read_price);
+    if (provModelCacheWritePrice) provModelCacheWritePrice.value = usdPerMillionFromToken(m.input_cache_write_price);
+    if (provModelCacheWrite1hPrice) provModelCacheWrite1hPrice.value = usdPerMillionFromToken(m.input_cache_write_1h_price);
+    if (provModelAudioCachePrice) provModelAudioCachePrice.value = usdPerMillionFromToken(m.input_audio_cache_price);
+    if (provModelImagePrice) provModelImagePrice.value = usdPerMillionFromToken(m.image_price);
+    if (provModelImageTokenPrice) provModelImageTokenPrice.value = usdPerMillionFromToken(m.image_token_price);
+    if (provModelImageOutputPrice) provModelImageOutputPrice.value = usdPerMillionFromToken(m.image_output_price);
+    if (provModelImageRequestPrice) provModelImageRequestPrice.value = m.image_request_price || "";
+    if (provModelAudioPrice) provModelAudioPrice.value = usdPerMillionFromToken(m.audio_price);
+    if (provModelAudioOutputPrice) provModelAudioOutputPrice.value = usdPerMillionFromToken(m.audio_output_price);
+    if (provModelReasoningPrice) provModelReasoningPrice.value = usdPerMillionFromToken(m.internal_reasoning_price);
+    if (provModelWebSearchPrice) provModelWebSearchPrice.value = m.web_search_price || "";
+    if (provModelPricingTiers) provModelPricingTiers.value = Array.isArray(m.pricing_tiers) && m.pricing_tiers.length ? JSON.stringify(m.pricing_tiers) : "";
+    if (provModelPricingWarning) provModelPricingWarning.hidden = modelHasPricing(m);
     if (provModelInstructions) provModelInstructions.value = m.instructions || "";
     setModelCapabilities(m);
+    if (provModelFlagsWarning) provModelFlagsWarning.hidden = m.flags_set !== false;
+    provModelEndpoints = Array.isArray(m.endpoints) ? m.endpoints.slice() : [];
+    updateModelEndpointsWarning();
+  }
+
+  function providerIsOpenRouter() {
+    var p = providerByID(provModelProvider ? provModelProvider.value : "");
+    if (!p) return false;
+    return (p.resolved_kind || p.kind || "") === "openrouter" || /openrouter\.ai/i.test(p.base_url || "");
+  }
+
+  function updateModelEndpointsWarning() {
+    if (!provModelEndpointsWarning) return;
+    provModelEndpointsWarning.hidden = !(providerIsOpenRouter() && !provModelEndpoints.length);
   }
 
   function providerByID(id) {
@@ -1911,6 +2006,7 @@
     if (selected) provModelProvider.value = selected;
     if (!provModelProvider.value && providersCache[0]) provModelProvider.value = providersCache[0].id;
     showProviderCatalog(provModelProvider.value);
+    updateModelEndpointsWarning();
   }
 
   function closeModelForm() {
@@ -1933,6 +2029,7 @@
     modelFormOriginalID = "";
     modelFormOriginalProvider = "";
     clearModelForm();
+    if (provModelDelegate) provModelDelegate.checked = true;
     fillModelProviderSelect(activeProviderID);
     if (provModelEditorTitle) provModelEditorTitle.textContent = "Add model";
     if (provModelEditor) provModelEditor.hidden = false;
@@ -1986,8 +2083,14 @@
             /google|generativelanguage/.test(m.base_url) ? "gemini" : "responses";
           meta.push(viaGo ? fam + " go" : fam);
         }
+        if (m.speaks) meta.push("speech");
+        if (m.generates_images) meta.push("image gen");
+        if (m.generates_video) meta.push("video gen");
+        if (m.generates_audio) meta.push("audio gen");
+        if (!m.flags_set) meta.push("flags missing");
+        if (!modelHasPricing(m)) meta.push("pricing missing");
+        if ((!m.endpoints || !m.endpoints.length) && ((p.resolved_kind || p.kind || "") === "openrouter" || /openrouter\.ai/i.test(p.base_url || ""))) meta.push("endpoints missing");
         if (m.transcribes) meta.push("transcribes");
-        if (m.speaks) meta.push("speaks");
         if (m.realtime) meta.push("realtime");
         label.innerHTML = esc(m.name || m.id) +
           '<span class="profile-meta">' + esc(meta.join(" · ")) + "</span>";
@@ -2040,10 +2143,67 @@
     }
     var promptPrice = usdPerTokenFromMillion(provModelPromptPrice ? provModelPromptPrice.value : "");
     var completionPrice = usdPerTokenFromMillion(provModelCompletionPrice ? provModelCompletionPrice.value : "");
+    var tokenPriceFields = [
+      ["Cache read", provModelCacheReadPrice], ["Cache write", provModelCacheWritePrice],
+      ["Cache write 1h", provModelCacheWrite1hPrice], ["Audio cache", provModelAudioCachePrice],
+      ["Image input", provModelImagePrice], ["Image token", provModelImageTokenPrice],
+      ["Image output", provModelImageOutputPrice], ["Audio input", provModelAudioPrice],
+      ["Audio output", provModelAudioOutputPrice], ["Internal reasoning", provModelReasoningPrice],
+    ];
+    var tokenPrices = {
+      input_cache_read_price: usdPerTokenFromMillion(provModelCacheReadPrice ? provModelCacheReadPrice.value : ""),
+      input_cache_write_price: usdPerTokenFromMillion(provModelCacheWritePrice ? provModelCacheWritePrice.value : ""),
+      input_cache_write_1h_price: usdPerTokenFromMillion(provModelCacheWrite1hPrice ? provModelCacheWrite1hPrice.value : ""),
+      input_audio_cache_price: usdPerTokenFromMillion(provModelAudioCachePrice ? provModelAudioCachePrice.value : ""),
+      image_price: usdPerTokenFromMillion(provModelImagePrice ? provModelImagePrice.value : ""),
+      image_token_price: usdPerTokenFromMillion(provModelImageTokenPrice ? provModelImageTokenPrice.value : ""),
+      image_output_price: usdPerTokenFromMillion(provModelImageOutputPrice ? provModelImageOutputPrice.value : ""),
+      audio_price: usdPerTokenFromMillion(provModelAudioPrice ? provModelAudioPrice.value : ""),
+      audio_output_price: usdPerTokenFromMillion(provModelAudioOutputPrice ? provModelAudioOutputPrice.value : ""),
+      internal_reasoning_price: usdPerTokenFromMillion(provModelReasoningPrice ? provModelReasoningPrice.value : ""),
+    };
     if (promptPrice == null || completionPrice == null) {
       gateErr.hidden = false;
       gateErr.textContent = "Enter the price in USD per million tokens";
       return;
+    }
+    for (var tp = 0; tp < tokenPriceFields.length; tp++) {
+      if (tokenPrices[Object.keys(tokenPrices)[tp]] == null) {
+        gateErr.hidden = false;
+        gateErr.textContent = "Enter a non-negative number for " + tokenPriceFields[tp][0];
+        return;
+      }
+    }
+    var unitPriceFields = [
+      ["Request price", provModelRequestPrice, "request_price"],
+      ["Image request price", provModelImageRequestPrice, "image_request_price"],
+      ["Web search price", provModelWebSearchPrice, "web_search_price"],
+    ];
+    var unitPrices = {};
+    for (var up = 0; up < unitPriceFields.length; up++) {
+      var uv = unitPriceFromInput(unitPriceFields[up][1] ? unitPriceFields[up][1].value : "");
+      if (uv == null) {
+        gateErr.hidden = false;
+        gateErr.textContent = "Enter a non-negative number for " + unitPriceFields[up][0];
+        return;
+      }
+      unitPrices[unitPriceFields[up][2]] = uv;
+    }
+    var pricingTiers = [];
+    var tiersRaw = provModelPricingTiers ? provModelPricingTiers.value.trim() : "";
+    if (tiersRaw) {
+      try {
+        pricingTiers = JSON.parse(tiersRaw);
+      } catch (e) {
+        gateErr.hidden = false;
+        gateErr.textContent = "Pricing overrides must be valid JSON";
+        return;
+      }
+      if (!Array.isArray(pricingTiers)) {
+        gateErr.hidden = false;
+        gateErr.textContent = "Pricing overrides must be a JSON array";
+        return;
+      }
     }
     var row = {
       id: id,
@@ -2053,12 +2213,32 @@
       reasoning: provModelReasoning ? provModelReasoning.value : "",
       prompt_price: promptPrice,
       completion_price: completionPrice,
+      request_price: unitPrices.request_price,
+      input_cache_read_price: tokenPrices.input_cache_read_price,
+      input_cache_write_price: tokenPrices.input_cache_write_price,
+      input_cache_write_1h_price: tokenPrices.input_cache_write_1h_price,
+      input_audio_cache_price: tokenPrices.input_audio_cache_price,
+      image_price: tokenPrices.image_price,
+      image_token_price: tokenPrices.image_token_price,
+      image_output_price: tokenPrices.image_output_price,
+      image_request_price: unitPrices.image_request_price,
+      audio_price: tokenPrices.audio_price,
+      audio_output_price: tokenPrices.audio_output_price,
+      internal_reasoning_price: tokenPrices.internal_reasoning_price,
+      web_search_price: unitPrices.web_search_price,
+      pricing_tiers: pricingTiers,
       instructions: provModelInstructions ? provModelInstructions.value.trim() : "",
       transcribes: !!(provModelTranscribes && provModelTranscribes.checked),
       speaks: !!(provModelSpeaks && provModelSpeaks.checked),
       realtime: !!(provModelRealtime && provModelRealtime.checked),
       sees_images: !!(provModelImages && provModelImages.checked),
       hears_audio: !!(provModelAudio && provModelAudio.checked),
+      generates_images: !!(provModelGenImages && provModelGenImages.checked),
+      generates_video: !!(provModelGenVideo && provModelGenVideo.checked),
+      generates_audio: !!(provModelGenAudio && provModelGenAudio.checked),
+      delegate: !!(provModelDelegate && provModelDelegate.checked),
+      flags_set: true,
+      endpoints: provModelEndpoints.slice(),
     };
     if (row.sees_images) row.use_images = true;
     if (row.hears_audio) row.use_audio = true;
@@ -2123,6 +2303,23 @@
     if (provModelBaseURL) provModelBaseURL.value = entry.base_url || "";
     if (provModelPromptPrice && entry.prompt_price) provModelPromptPrice.value = usdPerMillionFromToken(entry.prompt_price);
     if (provModelCompletionPrice && entry.completion_price) provModelCompletionPrice.value = usdPerMillionFromToken(entry.completion_price);
+    if (provModelRequestPrice) provModelRequestPrice.value = entry.request_price || "";
+    if (provModelCacheReadPrice) provModelCacheReadPrice.value = entry.input_cache_read_price ? usdPerMillionFromToken(entry.input_cache_read_price) : "";
+    if (provModelCacheWritePrice) provModelCacheWritePrice.value = entry.input_cache_write_price ? usdPerMillionFromToken(entry.input_cache_write_price) : "";
+    if (provModelCacheWrite1hPrice) provModelCacheWrite1hPrice.value = entry.input_cache_write_1h_price ? usdPerMillionFromToken(entry.input_cache_write_1h_price) : "";
+    if (provModelAudioCachePrice) provModelAudioCachePrice.value = entry.input_audio_cache_price ? usdPerMillionFromToken(entry.input_audio_cache_price) : "";
+    if (provModelImagePrice) provModelImagePrice.value = entry.image_price ? usdPerMillionFromToken(entry.image_price) : "";
+    if (provModelImageTokenPrice) provModelImageTokenPrice.value = entry.image_token_price ? usdPerMillionFromToken(entry.image_token_price) : "";
+    if (provModelImageOutputPrice) provModelImageOutputPrice.value = entry.image_output_price ? usdPerMillionFromToken(entry.image_output_price) : "";
+    if (provModelImageRequestPrice) provModelImageRequestPrice.value = entry.image_request_price || "";
+    if (provModelAudioPrice) provModelAudioPrice.value = entry.audio_price ? usdPerMillionFromToken(entry.audio_price) : "";
+    if (provModelAudioOutputPrice) provModelAudioOutputPrice.value = entry.audio_output_price ? usdPerMillionFromToken(entry.audio_output_price) : "";
+    if (provModelReasoningPrice) provModelReasoningPrice.value = entry.internal_reasoning_price ? usdPerMillionFromToken(entry.internal_reasoning_price) : "";
+    if (provModelWebSearchPrice) provModelWebSearchPrice.value = entry.web_search_price || "";
+    if (provModelPricingTiers) provModelPricingTiers.value = Array.isArray(entry.pricing_tiers) && entry.pricing_tiers.length ? JSON.stringify(entry.pricing_tiers) : "";
+    if (provModelPricingWarning) provModelPricingWarning.hidden = modelHasPricing(entry);
+    if (Array.isArray(entry.endpoints)) provModelEndpoints = entry.endpoints.slice();
+    updateModelEndpointsWarning();
     if (entry.capabilities_known) setModelCapabilities(entry);
     if (provCatalogStatus && entry.go) {
       provCatalogStatus.hidden = false;
@@ -2135,6 +2332,9 @@
   function setModelCapabilities(m) {
     if (provModelImages) provModelImages.checked = !!(m && m.sees_images && m.use_images !== false);
     if (provModelAudio) provModelAudio.checked = !!(m && m.hears_audio && m.use_audio !== false);
+    if (provModelGenImages) provModelGenImages.checked = !!(m && m.generates_images);
+    if (provModelGenVideo) provModelGenVideo.checked = !!(m && m.generates_video);
+    if (provModelGenAudio) provModelGenAudio.checked = !!(m && m.generates_audio);
     if (provModelTranscribes) provModelTranscribes.checked = !!(m && m.transcribes);
     if (provModelSpeaks) provModelSpeaks.checked = !!(m && m.speaks);
     if (provModelRealtime) provModelRealtime.checked = !!(m && m.realtime);
@@ -2407,9 +2607,30 @@
     if (setAuxiliaryModel.value !== wanted) setAuxiliaryModel.value = "";
   }
 
+  // fillDecisionModel accepts any configured model, including normal text models.
+  function fillDecisionModel(j) {
+    if (!setDecisionModel) return;
+    var wanted = (j && j.decision_model) || "";
+    setDecisionModel.innerHTML = '<option value="">Use the auxiliary model</option>';
+    providersCache.forEach(function (p) {
+      (p.models || []).forEach(function (m) {
+        var opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = (p.name || p.id) + " · " + (m.name || m.id);
+        setDecisionModel.appendChild(opt);
+      });
+    });
+    setDecisionModel.value = wanted;
+    if (setDecisionModel.value !== wanted) setDecisionModel.value = "";
+  }
+
   // auxiliaryModelPayload is the saved value. Empty means the chat model.
   function auxiliaryModelPayload() {
     return setAuxiliaryModel ? String(setAuxiliaryModel.value || "").trim() : "";
+  }
+
+  function decisionModelPayload() {
+    return setDecisionModel ? String(setDecisionModel.value || "").trim() : "";
   }
 
   function fillVoiceModels(selected) {
@@ -2477,11 +2698,15 @@
     }
     var vision = (j.vision_provider_id && j.vision_model) ? j.vision_provider_id + "\n" + j.vision_model : "";
     fillCapabilitySelect(setVisionModel, vision, function (m) { return !!m.sees_images && m.use_images !== false; });
-    var decision = (j.decision_provider_id && j.decision_model) ? j.decision_provider_id + "\n" + j.decision_model : "";
-    fillCapabilitySelect(setDecisionModel, decision, function (m) { return !!m.decision; });
     if (setImageInput) setImageInput.value = j.image_input === "delegate" ? "delegate" : "direct";
     var speech = (j.speech_provider_id && j.speech_model) ? j.speech_provider_id + "\n" + j.speech_model : "";
     fillCapabilitySelect(setSpeechModel, speech, function (m) { return !!m.speaks; });
+    var imageGen = (j.image_generation_provider_id && j.image_generation_model) ? j.image_generation_provider_id + "\n" + j.image_generation_model : "";
+    fillCapabilitySelect(setImageGenerationModel, imageGen, function (m) { return !!m.generates_images; });
+    var videoGen = (j.video_generation_provider_id && j.video_generation_model) ? j.video_generation_provider_id + "\n" + j.video_generation_model : "";
+    fillCapabilitySelect(setVideoGenerationModel, videoGen, function (m) { return !!m.generates_video; });
+    var audioGen = (j.audio_generation_provider_id && j.audio_generation_model) ? j.audio_generation_provider_id + "\n" + j.audio_generation_model : "";
+    fillCapabilitySelect(setAudioGenerationModel, audioGen, function (m) { return !!m.generates_audio; });
     var voice = (j.voice_provider_id && j.voice_model) ? j.voice_provider_id + "\n" + j.voice_model : "";
     fillCapabilitySelect(setVoiceModel, voice, function (m) { return !!m.transcribes; });
     var live = (j.realtime_provider_id && j.realtime_model) ? j.realtime_provider_id + "\n" + j.realtime_model : "";
@@ -2553,6 +2778,7 @@
     fillVoiceAndSearch(j);
     fillRealtime(j);
     fillAuxiliaryModel(j);
+    fillDecisionModel(j);
     fillPurposeChoices(j);
     setWeb.checked = !!j.web;
     setAutopilot.checked = !!j.autopilot;
@@ -2623,11 +2849,31 @@
       reasoning: m.reasoning || "",
       prompt_price: m.prompt_price || "",
       completion_price: m.completion_price || "",
+      request_price: m.request_price || "",
+      input_cache_read_price: m.input_cache_read_price || "",
+      input_cache_write_price: m.input_cache_write_price || "",
+      input_cache_write_1h_price: m.input_cache_write_1h_price || "",
+      input_audio_cache_price: m.input_audio_cache_price || "",
+      image_price: m.image_price || "",
+      image_token_price: m.image_token_price || "",
+      image_output_price: m.image_output_price || "",
+      image_request_price: m.image_request_price || "",
+      audio_price: m.audio_price || "",
+      audio_output_price: m.audio_output_price || "",
+      internal_reasoning_price: m.internal_reasoning_price || "",
+      web_search_price: m.web_search_price || "",
+      pricing_tiers: Array.isArray(m.pricing_tiers) ? m.pricing_tiers : [],
       instructions: m.instructions || "",
       base_url: m.base_url || "",
       transcribes: !!m.transcribes,
       speaks: !!m.speaks,
       realtime: !!m.realtime,
+      generates_images: !!m.generates_images,
+      generates_video: !!m.generates_video,
+      generates_audio: !!m.generates_audio,
+      delegate: m.delegate !== false,
+      flags_set: !!m.flags_set,
+      endpoints: Array.isArray(m.endpoints) ? m.endpoints.slice() : [],
     };
     if (m.sees_images) {
       model.sees_images = true;
@@ -2695,22 +2941,29 @@
       });
     }
     var vision = purposePair(setVisionModel && setVisionModel.value);
-    var decision = purposePair(setDecisionModel && setDecisionModel.value);
     var speech = purposePair(setSpeechModel && setSpeechModel.value);
     var voice = purposePair(setVoiceModel && setVoiceModel.value);
     var live = purposePair(setRealtimeModel && setRealtimeModel.value);
+    var imageGen = purposePair(setImageGenerationModel && setImageGenerationModel.value);
+    var videoGen = purposePair(setVideoGenerationModel && setVideoGenerationModel.value);
+    var audioGen = purposePair(setAudioGenerationModel && setAudioGenerationModel.value);
     if (status) status.textContent = "Saving purposes…";
     putSettings({
       auxiliary_model: auxiliaryModelPayload(),
+      decision_model: decisionModelPayload(),
       voice_model: voice.model,
       voice_provider_id: voice.provider,
       vision_model: vision.model,
       vision_provider_id: vision.provider,
-      decision_model: decision.model,
-      decision_provider_id: decision.provider,
       image_input: setImageInput ? setImageInput.value : "",
       speech_model: speech.model,
       speech_provider_id: speech.provider,
+      image_generation_model: imageGen.model,
+      image_generation_provider_id: imageGen.provider,
+      video_generation_model: videoGen.model,
+      video_generation_provider_id: videoGen.provider,
+      audio_generation_model: audioGen.model,
+      audio_generation_provider_id: audioGen.provider,
       realtime_model: live.model,
       realtime_provider_id: live.provider,
       realtime_voice: setRealtimeVoice ? setRealtimeVoice.value : "marin",
@@ -4176,10 +4429,10 @@
   function switchWorkspace(id, force) {
     if (!id || (!force && id === currentWorkspaceID && !currentAgentInstanceID)) {
       setWorkspaceMenuOpen(false);
-      return;
+      return Promise.resolve();
     }
     var switchSeq = beginChatSwitch();
-    fetch(apiURL("/api/workspaces/switch"), {
+    return fetch(apiURL("/api/workspaces/switch"), {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({ id: id }),
@@ -4764,6 +5017,7 @@
       if (sideTab === "agents" || sideTab === "now") loadAgentBoard();
       if (sideTab === "now") loadNowWatches();
       loadApprovals();
+      if (overviewIsOpen() && !overviewSearchActive()) loadOverview();
       if (artifactPane && !artifactPane.hidden) {
         if (sideTab === "gateways") loadGateways();
         if (sideTab === "escalations") loadEscalations();
@@ -6823,6 +7077,98 @@
     return Math.round(s) + "s";
   }
 
+  function generatedMediaFiles(m) {
+    if (!m || m.role !== "tool_group" || !m.result) return [];
+    var out = [];
+    var re = /(?:^|\n)Generated (image|audio|video) saved to ([^\n]+)/g;
+    var match;
+    while ((match = re.exec(String(m.result)))) {
+      var path = String(match[2] || "").trim();
+      if (path) out.push({ kind: match[1], path: path });
+    }
+    return out;
+  }
+
+  function mediaBaseName(path) {
+    var parts = String(path || "").split(/[\\/]/);
+    return parts[parts.length - 1] || "file";
+  }
+
+  function mediaFileURL(path, download) {
+    var u = new URL(apiURL("/api/workspace-file"), window.location.href);
+    u.searchParams.set("path", String(path || ""));
+    var sec = pageAccessSecret();
+    if (sec) u.searchParams.set("access_secret", sec);
+    if (download) u.searchParams.set("download", "1");
+    return u.toString();
+  }
+
+  function openMediaOverlay(path) {
+    if (!mediaOverlay || !mediaOverlayImage) return;
+    var src = mediaFileURL(path, false);
+    var name = mediaBaseName(path);
+    mediaOverlayImage.src = src;
+    mediaOverlayImage.alt = name;
+    if (mediaOverlayDownload) {
+      mediaOverlayDownload.href = mediaFileURL(path, true);
+      mediaOverlayDownload.setAttribute("download", name);
+    }
+    mediaOverlay.hidden = false;
+    document.body.classList.add("media-overlay-open");
+    if (mediaOverlayClose) mediaOverlayClose.focus();
+  }
+
+  function closeMediaOverlay() {
+    if (!mediaOverlay || mediaOverlay.hidden) return;
+    mediaOverlay.hidden = true;
+    if (mediaOverlayImage) {
+      mediaOverlayImage.removeAttribute("src");
+      mediaOverlayImage.alt = "";
+    }
+    document.body.classList.remove("media-overlay-open");
+  }
+
+  function appendGeneratedMedia(parent, m) {
+    var files = generatedMediaFiles(m);
+    files.forEach(function (f) {
+      var src = mediaFileURL(f.path, false);
+      var dl = mediaFileURL(f.path, true);
+      var name = mediaBaseName(f.path);
+      if (f.kind === "image") {
+        var fig = document.createElement("figure");
+        fig.className = "msg-media msg-image";
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "msg-image-open";
+        btn.setAttribute("aria-label", "Open image preview");
+        var img = document.createElement("img");
+        img.src = src;
+        img.alt = "Generated image";
+        img.loading = "lazy";
+        btn.appendChild(img);
+        btn.addEventListener("click", function () { openMediaOverlay(f.path); });
+        fig.appendChild(btn);
+        parent.appendChild(fig);
+        return;
+      }
+      var box = document.createElement("div");
+      box.className = "msg-media msg-" + f.kind;
+      var player = document.createElement(f.kind === "video" ? "video" : "audio");
+      player.controls = true;
+      player.preload = "metadata";
+      player.src = src;
+      if (f.kind === "video") player.playsInline = true;
+      box.appendChild(player);
+      var link = document.createElement("a");
+      link.className = "msg-media-download";
+      link.href = dl;
+      link.setAttribute("download", name);
+      link.textContent = "Download";
+      box.appendChild(link);
+      parent.appendChild(box);
+    });
+  }
+
   function toolCard(m) {
     var name = m.name || "tool";
     var cmd = m.command || m.text || name;
@@ -7048,6 +7394,7 @@
       var card = toolCard(m);
       stampMessageEl(card, m, m.role);
       parent.appendChild(card);
+      appendGeneratedMedia(parent, m);
       return m.role;
     }
     if ((m.role || "") === "thinking") {
@@ -8039,6 +8386,27 @@
     paintTranscript();
   }
 
+  function unitPriceFromInput(s) {
+    s = String(s || "").trim();
+    if (!s) return "";
+    var n = Number(s);
+    if (!isFinite(n) || n < 0) return null;
+    return s;
+  }
+  function modelHasPricing(m) {
+    if (!m) return false;
+    var keys = [
+      "prompt_price", "completion_price", "request_price",
+      "input_cache_read_price", "input_cache_write_price", "input_cache_write_1h_price",
+      "input_audio_cache_price", "image_price", "image_token_price", "image_output_price",
+      "image_request_price", "audio_price", "audio_output_price", "internal_reasoning_price",
+      "web_search_price",
+    ];
+    for (var i = 0; i < keys.length; i++) {
+      if (String(m[keys[i]] || "").trim() !== "") return true;
+    }
+    return Array.isArray(m.pricing_tiers) && m.pricing_tiers.length > 0;
+  }
   function usdPerMillionFromToken(s) {
     s = String(s || "").trim();
     if (!s) return "";
@@ -8069,9 +8437,9 @@
     var parts = [];
     var sess = budget.session || {};
     if (sess.priced && sess.estimate_usd != null) {
-      parts.push("session " + formatUSD(sess.estimate_usd));
+      parts.push("chat " + formatUSD(sess.estimate_usd));
     } else if ((sess.input_tokens || 0) + (sess.output_tokens || 0) > 0) {
-      parts.push("session " + ((sess.input_tokens || 0) + (sess.output_tokens || 0)) + " tok");
+      parts.push("chat " + ((sess.input_tokens || 0) + (sess.output_tokens || 0)) + " tok");
     }
     var prov = budget.provider || {};
     if (prov.supported) {
@@ -8091,7 +8459,7 @@
     }
     budgetLineEl.textContent = parts.length ? parts.join(" · ") : "—";
     var tip = [];
-    if (sess.priced && sess.estimate_usd != null) tip.push("Session estimate from token usage × model prices");
+    if (sess.priced && sess.estimate_usd != null) tip.push("Chat cost from recorded model calls");
     if (prov.supported && prov.error) tip.push(prov.error);
     if (prov.account_remaining_usd != null) tip.push("OpenRouter account credits minus usage");
     if (prov.account_error) tip.push(prov.account_error);
@@ -9254,11 +9622,15 @@
   if (provEditBaseURL) provEditBaseURL.addEventListener("input", syncManagementKeyField);
   if (provModelNew) provModelNew.addEventListener("click", openModelFormAdd);
   if (provModelSave) provModelSave.addEventListener("click", saveEditorModel);
+  function modelVariantBase(id) {
+    return String(id || "").trim().replace(/:(floor|nitro|free|online|exacto|extended|thinking)$/i, "");
+  }
   function prefillFromCatalog() {
     if (!provModelID || !catalogCache.length) return;
     var id = provModelID.value.trim();
+    var base = modelVariantBase(id);
     for (var i = 0; i < catalogCache.length; i++) {
-      if (catalogCache[i].id === id) {
+      if (catalogCache[i].id === id || modelVariantBase(catalogCache[i].id) === base) {
         applyCatalogPrefill(catalogCache[i]);
         return;
       }
@@ -11287,8 +11659,67 @@
     if (!artifactPane || artifactPane.hidden || sideTab !== "now") return;
     renderSidePerf();
   }, 1000);
+  if (mediaOverlay) {
+    mediaOverlay.addEventListener("click", function (e) {
+      if (e.target === mediaOverlay || (e.target && e.target.classList && e.target.classList.contains("media-overlay-stage"))) closeMediaOverlay();
+    });
+  }
+  if (mediaOverlayClose) mediaOverlayClose.addEventListener("click", closeMediaOverlay);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && mediaOverlay && !mediaOverlay.hidden) {
+      e.preventDefault();
+      closeMediaOverlay();
+    }
+  });
   if (artifactClose) {
     artifactClose.addEventListener("click", closeArtifactPane);
+  }
+  if (overviewToggle) {
+    overviewToggle.addEventListener("click", openOverview);
+  }
+  if (brandLogoBtn) {
+    brandLogoBtn.addEventListener("click", openOverview);
+  }
+  if (overviewClose) {
+    overviewClose.addEventListener("click", closeOverview);
+  }
+  if (overviewRange) {
+    syncOverviewRange();
+    overviewRange.addEventListener("input", function () {
+      if (overviewSearchActive()) return;
+      readOverviewRange();
+      scheduleOverviewLoad();
+    });
+    overviewRange.addEventListener("change", function () {
+      if (overviewSearchActive()) return;
+      readOverviewRange();
+      flushOverviewLoad();
+    });
+  }
+  if (overviewSearchForm) {
+    overviewSearchForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      startOverviewSearch();
+    });
+  }
+  if (overviewSearchInput) {
+    overviewSearchInput.addEventListener("input", function () {
+      if (!String(overviewSearchInput.value || "").trim() && overviewSearchActive()) resetOverviewSearch(true);
+    });
+  }
+  if (overviewSearchClear) {
+    overviewSearchClear.addEventListener("click", function () {
+      resetOverviewSearch(true);
+      if (overviewSearchInput) overviewSearchInput.focus();
+    });
+  }
+  if (overviewDialog) {
+    overviewDialog.addEventListener("click", function (e) {
+      if (e.target === overviewDialog) closeOverview();
+    });
+    overviewDialog.addEventListener("close", function () {
+      resetOverviewSearch(false);
+    });
   }
   if (artifactBackdrop) {
     artifactBackdrop.addEventListener("click", closeArtifactPane);
@@ -11944,6 +12375,520 @@
         else hideApproval();
       })
       .catch(function () { renderApprovals([]); });
+  }
+
+  // Overview overlay: recent threads and agents across workspaces.
+  var OVERVIEW_MIN_MINUTES = 1;
+  var OVERVIEW_MAX_MINUTES = 7 * 24 * 60;
+  var OVERVIEW_SLIDER_STEPS = 1000;
+
+  // The slider is logarithmic: 1 minute sits at the left end, a week at the
+  // right, so small ranges are easy to hit and 48 hours lands near the middle.
+  function overviewMinutesFromSlider(pos) {
+    var t = Math.min(Math.max(Number(pos) || 0, 0), OVERVIEW_SLIDER_STEPS) / OVERVIEW_SLIDER_STEPS;
+    var m = OVERVIEW_MIN_MINUTES * Math.pow(OVERVIEW_MAX_MINUTES / OVERVIEW_MIN_MINUTES, t);
+    return Math.max(OVERVIEW_MIN_MINUTES, Math.round(m));
+  }
+
+  function overviewSliderFromMinutes(minutes) {
+    var m = Math.min(Math.max(Number(minutes) || 48 * 60, OVERVIEW_MIN_MINUTES), OVERVIEW_MAX_MINUTES);
+    return Math.round(Math.log(m / OVERVIEW_MIN_MINUTES) / Math.log(OVERVIEW_MAX_MINUTES / OVERVIEW_MIN_MINUTES) * OVERVIEW_SLIDER_STEPS);
+  }
+
+  function overviewRangeLabel(minutes) {
+    minutes = Math.max(1, Math.round(Number(minutes) || 0));
+    if (minutes < 60) return minutes + " min";
+    var hrs = minutes / 60;
+    if (hrs < 72) return (hrs >= 10 ? Math.round(hrs) : Math.round(hrs * 10) / 10) + " h";
+    var days = hrs / 24;
+    return (days >= 10 ? Math.round(days) : Math.round(days * 10) / 10) + " d";
+  }
+
+  function overviewAgo(iso) {
+    var t = Date.parse(iso);
+    if (isNaN(t)) return "";
+    var sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (sec < 60) return "just now";
+    var min = Math.round(sec / 60);
+    if (min < 60) return min + "m ago";
+    var hrs = Math.round(min / 60);
+    if (hrs < 48) return hrs + "h ago";
+    return Math.round(hrs / 24) + "d ago";
+  }
+
+  function overviewStatus(item) {
+    if (item.needs_you) {
+      return { label: item.approval_tool ? "Needs you · " + item.approval_tool : "Needs you", cls: "awaiting_approval" };
+    }
+    if (item.kind === "agent") {
+      if (item.call) return { label: "On a call", cls: "running" };
+      return { label: agentPhaseLabel(item), cls: item.phase === "running" ? "running" : (item.phase === "waiting" ? "waiting" : "") };
+    }
+    if (item.running) return { label: "Running", cls: "running" };
+    return { label: "Idle", cls: "" };
+  }
+
+  // One group per workspace, items newest first. Threads and agents mix in the
+  // same list so the workspace heading is the only grouping. A stable order
+  // keeps rows from jumping while the overlay is open; only a range change
+  // clears it.
+  function overviewGroups(data, stable) {
+    var groups = {};
+    var order = [];
+    function add(wsID, wsName, item) {
+      var key = wsID || "";
+      if (!groups[key]) {
+        groups[key] = { workspace_id: key, workspace_name: wsName || key || "Workspace", items: [] };
+        order.push(key);
+      }
+      groups[key].items.push(item);
+    }
+    ((data && data.threads) || []).forEach(function (th) {
+      add(th.workspace_id, th.workspace_name, {
+        key: "t:" + (th.workspace_id || "") + ":" + th.id,
+        kind: "thread", id: th.id, title: th.title || th.id,
+        workspace_id: th.workspace_id, updated_at: th.updated_at,
+        running: th.running, needs_you: th.needs_you, approval_tool: th.approval_tool,
+      });
+    });
+    ((data && data.agents) || []).forEach(function (ag) {
+      add(ag.workspace_id, ag.workspace_name, {
+        key: "a:" + (ag.workspace_id || "") + ":" + ag.id,
+        kind: "agent", id: ag.id, title: ag.name || ag.id, recipe_name: ag.recipe_name || "",
+        workspace_id: ag.workspace_id, updated_at: ag.updated_at,
+        phase: ag.phase, waiting: ag.waiting, call: ag.call,
+        needs_you: ag.needs_you, approval_tool: ag.approval_tool, attached: ag.attached,
+      });
+    });
+    var useOrder = !!(stable && stable.groups && stable.items);
+    if (useOrder) {
+      order.sort(function (a, b) {
+        var ia = stable.groups.indexOf(a);
+        var ib = stable.groups.indexOf(b);
+        if (ia >= 0 && ib >= 0) return ia - ib;
+        if (ia >= 0) return -1;
+        if (ib >= 0) return 1;
+        return 0;
+      });
+    }
+    var result = order.map(function (key) {
+      var g = groups[key];
+      g.items.sort(function (a, b) {
+        if (useOrder) {
+          var ia = stable.items.indexOf(a.key);
+          var ib = stable.items.indexOf(b.key);
+          if (ia >= 0 && ib >= 0) return ia - ib;
+          if (ia >= 0) return -1;
+          if (ib >= 0) return 1;
+        }
+        return (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0);
+      });
+      return g;
+    });
+    if (useOrder) {
+      result.forEach(function (g) {
+        if (stable.groups.indexOf(g.workspace_id) < 0) stable.groups.push(g.workspace_id);
+        g.items.forEach(function (item) {
+          if (stable.items.indexOf(item.key) < 0) stable.items.push(item.key);
+        });
+      });
+    }
+    return result;
+  }
+
+  function overviewScorePct(score) {
+    var n = Number(score);
+    if (!isFinite(n)) return 0;
+    n = Math.round(n * 100);
+    if (n < 0) return 0;
+    if (n > 100) return 100;
+    return n;
+  }
+
+  function renderOverview(data) {
+    if (!overviewBody) return;
+    var sig = JSON.stringify([
+      data && data.minutes,
+      (data && data.threads) || [],
+      (data && data.agents) || [],
+    ]);
+    if (sig === overviewDrawnSig && overviewBody.childElementCount) return;
+    overviewDrawnSig = sig;
+    var groups = overviewGroups(data, overviewOrder);
+    var frag = document.createDocumentFragment();
+    if (!groups.length) {
+      var empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "No chats or agents active in this range.";
+      frag.appendChild(empty);
+    }
+    groups.forEach(function (g) {
+      var section = document.createElement("section");
+      section.className = "overview-group";
+      var head = document.createElement("h3");
+      head.textContent = g.workspace_name || g.workspace_id || "Workspace";
+      section.appendChild(head);
+      g.items.forEach(function (item) {
+        var st = overviewStatus(item);
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "overview-row" + (item.needs_you ? " needs-you" : "");
+        btn.title = (item.workspace_id || "") + " / " + item.id;
+        var dot = document.createElement("span");
+        dot.className = "thread-status" + (st.cls ? " " + st.cls : "");
+        dot.title = st.label;
+        var main = document.createElement("span");
+        main.className = "overview-main";
+        var title = document.createElement("span");
+        title.className = "overview-title";
+        title.textContent = item.title;
+        var meta = document.createElement("span");
+        meta.className = "overview-meta";
+        var bits = [item.kind === "agent" ? "Agent" : "Chat"];
+        if (item.kind === "agent" && item.recipe_name) bits.push(item.recipe_name);
+        bits.push(st.label);
+        var ago = overviewAgo(item.updated_at);
+        if (ago) bits.push(ago);
+        meta.textContent = bits.join(" · ");
+        main.appendChild(title);
+        main.appendChild(meta);
+        btn.appendChild(dot);
+        btn.appendChild(main);
+        btn.addEventListener("click", function () { openOverviewItem(item); });
+        section.appendChild(btn);
+      });
+      frag.appendChild(section);
+    });
+    var scrollTop = overviewBody.scrollTop;
+    overviewBody.textContent = "";
+    overviewBody.appendChild(frag);
+    overviewBody.scrollTop = scrollTop;
+  }
+
+  function overviewIsOpen() {
+    return !!(overviewDialog && overviewDialog.open);
+  }
+
+  function syncOverviewRange() {
+    if (overviewRange) overviewRange.value = String(overviewSliderFromMinutes(overviewMinutes));
+    if (overviewRangeValueEl) overviewRangeValueEl.textContent = overviewRangeLabel(overviewMinutes);
+  }
+
+  function readOverviewRange() {
+    if (!overviewRange) return;
+    var next = overviewMinutesFromSlider(overviewRange.value);
+    if (next !== overviewMinutes) {
+      overviewMinutes = next;
+      overviewOrder = { groups: [], items: [] };
+      overviewDrawnSig = "";
+    }
+    if (overviewRangeValueEl) overviewRangeValueEl.textContent = overviewRangeLabel(overviewMinutes);
+  }
+
+  function scheduleOverviewLoad() {
+    if (overviewLoadTimer) clearTimeout(overviewLoadTimer);
+    overviewLoadTimer = setTimeout(function () {
+      overviewLoadTimer = 0;
+      loadOverview();
+    }, 160);
+  }
+
+  function flushOverviewLoad() {
+    if (overviewLoadTimer) {
+      clearTimeout(overviewLoadTimer);
+      overviewLoadTimer = 0;
+    }
+    loadOverview();
+  }
+
+  function loadOverview() {
+    if (!connected || overviewSearchActive()) return Promise.resolve();
+    var seq = ++overviewRequestSeq;
+    return fetch(apiURL("/api/overview?minutes=" + encodeURIComponent(overviewMinutes)), { headers: headers() })
+      .then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error((j && j.error) || r.status);
+          return j;
+        });
+      })
+      .then(function (j) {
+        if (seq !== overviewRequestSeq) return;
+        renderOverview(j);
+      })
+      .catch(function (err) {
+        if (seq !== overviewRequestSeq) return;
+        appendLive("\n[overview] " + err + "\n");
+      });
+  }
+
+  function openOverview() {
+    if (!overviewDialog) return;
+    syncOverviewRange();
+    if (!overviewDialog.open) {
+      overviewOrder = { groups: [], items: [] };
+      overviewDrawnSig = "";
+      if (overviewDialog.showModal) overviewDialog.showModal();
+      else overviewDialog.setAttribute("open", "");
+    }
+    loadOverview();
+  }
+
+  function closeOverview() {
+    if (overviewLoadTimer) {
+      clearTimeout(overviewLoadTimer);
+      overviewLoadTimer = 0;
+    }
+    overviewRequestSeq++;
+    resetOverviewSearch(false);
+    if (!overviewDialog) return;
+    if (overviewDialog.open && overviewDialog.close) overviewDialog.close();
+    else overviewDialog.removeAttribute("open");
+  }
+
+  function openOverviewItem(item) {
+    if (!item) return;
+    closeOverview();
+    if (item.kind === "agent") {
+      attachAgent(item.id);
+      return;
+    }
+    var goThread = function () {
+      if (item.id && (currentAgentInstanceID || item.id !== currentThreadID)) switchThread(item.id);
+    };
+    if (item.workspace_id && (item.workspace_id !== currentWorkspaceID || currentAgentInstanceID)) {
+      switchWorkspace(item.workspace_id, true).then(goThread);
+      return;
+    }
+    goThread();
+  }
+
+  // Agentic overview search: the server runs a short ephemeral tool loop and
+  // this UI only shows progress and ranked results. Nothing becomes a chat.
+  function overviewSearchActive() {
+    return overviewSearchQuestion !== "";
+  }
+
+  function cancelOverviewSearchJob() {
+    if (overviewSearchPollTimer) {
+      clearTimeout(overviewSearchPollTimer);
+      overviewSearchPollTimer = 0;
+    }
+    overviewSearchSeq++;
+    overviewSearchJobId = "";
+  }
+
+  function setOverviewSearchMode(on) {
+    if (overviewDialog) overviewDialog.classList.toggle("searching", !!on);
+    if (overviewRange) overviewRange.disabled = !!on;
+    if (overviewSearchClear) overviewSearchClear.hidden = !on;
+  }
+
+  function resetOverviewSearch(refresh) {
+    cancelOverviewSearchJob();
+    overviewSearchQuestion = "";
+    if (overviewSearchInput) overviewSearchInput.value = "";
+    setOverviewSearchMode(false);
+    if (!refresh) return;
+    overviewOrder = { groups: [], items: [] };
+    overviewDrawnSig = "";
+    if (overviewDialog && overviewDialog.open) loadOverview();
+  }
+
+  function overviewSearchError(message) {
+    if (!overviewBody) return;
+    overviewDrawnSig = "";
+    overviewBody.scrollTop = 0;
+    overviewBody.textContent = "";
+    var p = document.createElement("p");
+    p.className = "overview-search-error";
+    p.textContent = message || "Search failed.";
+    overviewBody.appendChild(p);
+    var hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent = "Try rephrasing the question or run the search again.";
+    overviewBody.appendChild(hint);
+  }
+
+  function showOverviewSearchProgress(job) {
+    if (!overviewBody) return;
+    var wrap = document.getElementById("overview-progress");
+    if (!wrap) {
+      overviewDrawnSig = "";
+      overviewBody.scrollTop = 0;
+      overviewBody.textContent = "";
+      wrap = document.createElement("div");
+      wrap.id = "overview-progress";
+      wrap.className = "overview-search-progress";
+      var stage = document.createElement("p");
+      stage.id = "overview-progress-stage";
+      stage.className = "overview-progress-stage";
+      stage.setAttribute("role", "status");
+      stage.setAttribute("aria-live", "polite");
+      wrap.appendChild(stage);
+      var bar = document.createElement("div");
+      bar.className = "overview-progress-bar";
+      bar.setAttribute("aria-hidden", "true");
+      wrap.appendChild(bar);
+      var steps = document.createElement("ol");
+      steps.id = "overview-progress-steps";
+      steps.className = "overview-progress-steps";
+      wrap.appendChild(steps);
+      overviewBody.appendChild(wrap);
+    }
+    var stageEl = document.getElementById("overview-progress-stage");
+    if (stageEl) stageEl.textContent = (job && job.stage) || "Searching…";
+    var stepsEl = document.getElementById("overview-progress-steps");
+    var steps = (job && job.steps) || [];
+    var sig = steps.join("\n");
+    if (stepsEl && stepsEl.getAttribute("data-sig") !== sig) {
+      stepsEl.setAttribute("data-sig", sig);
+      stepsEl.textContent = "";
+      steps.forEach(function (s) {
+        var li = document.createElement("li");
+        li.textContent = s;
+        stepsEl.appendChild(li);
+      });
+    }
+  }
+
+  function renderOverviewSearchResults(job) {
+    if (!overviewBody) return;
+    var results = ((job && job.results) || []).slice().sort(function (a, b) {
+      return (Number(b.score) || 0) - (Number(a.score) || 0);
+    });
+    var question = (job && job.question) || overviewSearchQuestion;
+    var sig = JSON.stringify(["search", question, results]);
+    if (sig === overviewDrawnSig && overviewBody.childElementCount) return;
+    overviewDrawnSig = sig;
+    var frag = document.createDocumentFragment();
+    var section = document.createElement("section");
+    section.className = "overview-group overview-results";
+    var head = document.createElement("h3");
+    head.textContent = results.length ? "Results for “" + question + "”" : "No results for “" + question + "”";
+    section.appendChild(head);
+    if (!results.length) {
+      var empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "No chat matched that question. Try a different wording or more specific terms.";
+      section.appendChild(empty);
+    }
+    results.forEach(function (r) {
+      var pct = overviewScorePct(r.score);
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "overview-row overview-result";
+      btn.title = (r.workspace_id || "") + " / " + (r.thread_id || "");
+      var score = document.createElement("span");
+      score.className = "overview-score";
+      score.title = "Estimated match " + pct + "%";
+      var scoreText = document.createElement("span");
+      scoreText.textContent = pct + "%";
+      var scoreBar = document.createElement("span");
+      scoreBar.className = "overview-score-bar";
+      var fill = document.createElement("span");
+      fill.style.width = pct + "%";
+      scoreBar.appendChild(fill);
+      score.appendChild(scoreText);
+      score.appendChild(scoreBar);
+      var main = document.createElement("span");
+      main.className = "overview-main";
+      var title = document.createElement("span");
+      title.className = "overview-title";
+      title.textContent = r.title || r.thread_id || "Chat";
+      var meta = document.createElement("span");
+      meta.className = "overview-meta";
+      var bits = [r.workspace_name || r.workspace_id || "Workspace", "Chat"];
+      if (r.reason) bits.push(r.reason);
+      meta.textContent = bits.join(" · ");
+      main.appendChild(title);
+      main.appendChild(meta);
+      if (r.excerpt) {
+        var excerpt = document.createElement("span");
+        excerpt.className = "overview-excerpt";
+        excerpt.textContent = r.excerpt;
+        main.appendChild(excerpt);
+      }
+      btn.appendChild(score);
+      btn.appendChild(main);
+      btn.addEventListener("click", function () {
+        openOverviewItem({ kind: "thread", id: r.thread_id, workspace_id: r.workspace_id });
+      });
+      section.appendChild(btn);
+    });
+    frag.appendChild(section);
+    overviewBody.textContent = "";
+    overviewBody.appendChild(frag);
+  }
+
+  function pollOverviewSearch(seq, id) {
+    if (seq !== overviewSearchSeq || !overviewDialog || !overviewDialog.open) return;
+    fetch(apiURL("/api/overview/search?id=" + encodeURIComponent(id)), { headers: headers() })
+      .then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error((j && j.error) || r.status);
+          return j;
+        });
+      })
+      .then(function (job) {
+        if (seq !== overviewSearchSeq) return;
+        if (job.status === "running") {
+          showOverviewSearchProgress(job);
+          overviewSearchPollTimer = setTimeout(function () { pollOverviewSearch(seq, id); }, 300);
+          return;
+        }
+        if (job.status === "error") {
+          overviewSearchError(job.error || "Search failed.");
+          return;
+        }
+        renderOverviewSearchResults(job);
+      })
+      .catch(function (err) {
+        if (seq !== overviewSearchSeq) return;
+        overviewSearchError(String((err && err.message) || err || "Search failed."));
+      });
+  }
+
+  function startOverviewSearch() {
+    if (!overviewSearchInput) return;
+    var question = String(overviewSearchInput.value || "").trim();
+    if (!question) {
+      resetOverviewSearch(true);
+      return;
+    }
+    cancelOverviewSearchJob();
+    var seq = ++overviewSearchSeq;
+    overviewSearchQuestion = question;
+    overviewSearchJobId = "";
+    setOverviewSearchMode(true);
+    overviewDrawnSig = "";
+    overviewOrder = { groups: [], items: [] };
+    if (overviewBody) overviewBody.scrollTop = 0;
+    showOverviewSearchProgress({ stage: "Starting search…" });
+    fetch(apiURL("/api/overview/search"), {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ question: question }),
+    })
+      .then(readAPIResult)
+      .then(function (job) {
+        if (seq !== overviewSearchSeq) return;
+        if (!job || !job.id) throw new Error("search did not start");
+        overviewSearchJobId = job.id;
+        if (job.status === "done") {
+          renderOverviewSearchResults(job);
+          return;
+        }
+        if (job.status === "error") {
+          overviewSearchError(job.error || "Search failed.");
+          return;
+        }
+        showOverviewSearchProgress(job);
+        overviewSearchPollTimer = setTimeout(function () { pollOverviewSearch(seq, job.id); }, 250);
+      })
+      .catch(function (err) {
+        if (seq !== overviewSearchSeq) return;
+        overviewSearchError(String((err && err.message) || err || "Search failed."));
+      });
   }
 
   function renderGateways(j) {

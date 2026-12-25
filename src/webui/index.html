@@ -210,11 +210,63 @@
             <label>Completion price (USD / million tokens)
               <input id="prov-model-completion-price" type="text" autocomplete="off" placeholder="8" inputmode="decimal">
             </label>
+            <label>Request price (USD / call)
+              <input id="prov-model-request-price" type="text" autocomplete="off" placeholder="0.1" inputmode="decimal">
+            </label>
+            <details id="prov-model-advanced-pricing">
+              <summary>Advanced pricing</summary>
+              <label>Cache read (USD / million tokens)
+                <input id="prov-model-cache-read-price" type="text" autocomplete="off" placeholder="0.3" inputmode="decimal">
+              </label>
+              <label>Cache write, 5m/default (USD / million tokens)
+                <input id="prov-model-cache-write-price" type="text" autocomplete="off" placeholder="3.75" inputmode="decimal">
+              </label>
+              <label>Cache write, 1h TTL (USD / million tokens)
+                <input id="prov-model-cache-write-1h-price" type="text" autocomplete="off" placeholder="6" inputmode="decimal">
+              </label>
+              <label>Audio cache (USD / million tokens)
+                <input id="prov-model-audio-cache-price" type="text" autocomplete="off" placeholder="0.075" inputmode="decimal">
+              </label>
+              <label>Image input (USD / million tokens)
+                <input id="prov-model-image-price" type="text" autocomplete="off" placeholder="1.5" inputmode="decimal">
+              </label>
+              <label>Image token (USD / million tokens)
+                <input id="prov-model-image-token-price" type="text" autocomplete="off" placeholder="1.5" inputmode="decimal">
+              </label>
+              <label>Image output (USD / million tokens)
+                <input id="prov-model-image-output-price" type="text" autocomplete="off" placeholder="30" inputmode="decimal">
+              </label>
+              <label>Image request (USD / call)
+                <input id="prov-model-image-request-price" type="text" autocomplete="off" placeholder="0" inputmode="decimal">
+              </label>
+              <label>Audio input (USD / million tokens)
+                <input id="prov-model-audio-price" type="text" autocomplete="off" placeholder="1.5" inputmode="decimal">
+              </label>
+              <label>Audio output (USD / million tokens)
+                <input id="prov-model-audio-output-price" type="text" autocomplete="off" placeholder="64" inputmode="decimal">
+              </label>
+              <label>Internal reasoning (USD / million tokens)
+                <input id="prov-model-reasoning-price" type="text" autocomplete="off" placeholder="7.5" inputmode="decimal">
+              </label>
+              <label>Web search (USD / search)
+                <input id="prov-model-web-search-price" type="text" autocomplete="off" placeholder="0.014" inputmode="decimal">
+              </label>
+              <label>Pricing overrides (JSON, prices USD per token)
+                <textarea id="prov-model-pricing-tiers" rows="2" placeholder="[]"></textarea>
+              </label>
+            </details>
+            <p id="prov-model-pricing-warning" class="hint" hidden><strong>Warning:</strong> No pricing is saved for this model. Spend estimates stay unpriced until you add prices.</p>
             <label class="check"><input id="prov-model-images" type="checkbox"> Looks at images</label>
             <label class="check"><input id="prov-model-audio" type="checkbox"> Hears audio</label>
             <label class="check"><input id="prov-model-transcribes" type="checkbox"> Transcribes speech</label>
-            <label class="check"><input id="prov-model-speaks" type="checkbox"> Speaks</label>
+            <label class="check"><input id="prov-model-speaks" type="checkbox"> Speaks (TTS)</label>
             <label class="check"><input id="prov-model-realtime" type="checkbox"> Realtime voice</label>
+            <label class="check"><input id="prov-model-gen-images" type="checkbox"> Generates images</label>
+            <label class="check"><input id="prov-model-gen-video" type="checkbox"> Generates video</label>
+            <label class="check"><input id="prov-model-gen-audio" type="checkbox"> Generates audio / music</label>
+            <label class="check"><input id="prov-model-delegate" type="checkbox"> Available to delegate</label>
+            <p id="prov-model-flags-warning" class="hint" hidden><strong>Warning:</strong> No capability flags are saved for this model yet. Set the checkboxes and click Save model so delegate knows what it can do.</p>
+            <p id="prov-model-endpoints-warning" class="hint" hidden><strong>Warning:</strong> No endpoint metadata is saved for this model. Fetch the provider catalog and click Save model so generation uses the documented endpoint.</p>
             <p class="hint">Prefill checks what that provider’s catalog reports. A catalog with no capability fields, such as OpenAI’s model list, leaves the boxes as they are.</p>
             <label>Instructions
               <textarea id="prov-model-instructions" rows="3" placeholder="Optional. Added when this model answers."></textarea>
@@ -239,74 +291,75 @@
         </select>
 
         <p class="settings-section-title">Purposes</p>
-        <p class="hint">Each purpose uses one saved model. Saving here stores only these choices.</p>
-        <label>Main chat
-          <select id="set-main-model">
-            <option value="">No saved model</option>
-          </select>
-        </label>
-        <label>Image analysis
-          <select id="set-vision-model">
-            <option value="">Use the chat model</option>
-          </select>
-        </label>
-        <p class="hint">Only models that can see images. Empty uses the chat model.</p>
-        <label>Picture attachments
-          <select id="set-image-input">
-            <option value="direct">Into the chat</option>
-            <option value="delegate">Through delegate</option>
-          </select>
-        </label>
-        <p class="hint">Into the chat sends the newest picture with the message when the chat model can see. Through delegate always sends it to the image analysis model, and the chat keeps the path.</p>
-        <label>Decision (approval gate)
-          <select id="set-decision-model">
-            <option value="">Use the side task model</option>
-          </select>
-        </label>
-        <p class="hint">Only saved models whose base URL ends in <code>/decisions</code> or <code>/systemone</code>, such as a LiteLLM decision model.</p>
-        <label>Side task
-          <select id="set-auxiliary-model">
-            <option value="">Use the chat model</option>
-          </select>
-        </label>
-        <p class="hint">Approval review (unless a Decision model is chosen), output filtering, and autopilot share this model. Delegates use the main chat model.</p>
+        <div class="purpose-grid">
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-main-model">Main chat</label><button type="button" class="purpose-info" title="Each purpose uses one saved model. Saving stores only these choices." aria-label="Each purpose uses one saved model. Saving stores only these choices.">i</button></div>
+            <select id="set-main-model"><option value="">No saved model</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-vision-model">Image analysis</label><button type="button" class="purpose-info" title="Only models that can see images. Empty uses the chat model." aria-label="Only models that can see images. Empty uses the chat model.">i</button></div>
+            <select id="set-vision-model"><option value="">Use the chat model</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-image-input">Picture attachments</label><button type="button" class="purpose-info" title="Into the chat sends the newest picture with the message when the chat model can see. Through delegate always sends it to the image analysis model, and the chat keeps the path." aria-label="Into the chat sends the newest picture with the message when the chat model can see. Through delegate always sends it to the image analysis model, and the chat keeps the path.">i</button></div>
+            <select id="set-image-input"><option value="direct">Into the chat</option><option value="delegate">Through delegate</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-decision-model">Decision</label><button type="button" class="purpose-info" title="Any configured model, including a normal text model. Used for automatic approval decisions. Empty falls back to the auxiliary model, then the chat model." aria-label="Any configured model, including a normal text model. Used for automatic approval decisions. Empty falls back to the auxiliary model, then the chat model.">i</button></div>
+            <select id="set-decision-model"><option value="">Use the auxiliary model</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-auxiliary-model">Side task</label><button type="button" class="purpose-info" title="Output filtering and autopilot share this model. Delegates use the selected delegate model or the main chat model." aria-label="Output filtering and autopilot share this model. Delegates use the selected delegate model or the main chat model.">i</button></div>
+            <select id="set-auxiliary-model"><option value="">Use the chat model</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-image-generation-model">Image generation</label><button type="button" class="purpose-info" title="Model used by generate_image. Empty disables the tool until a model is chosen." aria-label="Model used by generate_image. Empty disables the tool until a model is chosen.">i</button></div>
+            <select id="set-image-generation-model"><option value="">Off</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-video-generation-model">Video generation</label><button type="button" class="purpose-info" title="Model used by generate_video. Empty disables the tool until a model is chosen." aria-label="Model used by generate_video. Empty disables the tool until a model is chosen.">i</button></div>
+            <select id="set-video-generation-model"><option value="">Off</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-audio-generation-model">Audio generation</label><button type="button" class="purpose-info" title="Model used by generate_audio. Empty disables the tool until a model is chosen." aria-label="Model used by generate_audio. Empty disables the tool until a model is chosen.">i</button></div>
+            <select id="set-audio-generation-model"><option value="">Off</option></select>
+          </div>
+        </div>
 
         <p class="settings-section-title">Voice</p>
-        <p class="hint">Transcription stays off until a saved transcription model is chosen.</p>
-        <label>Transcription
-          <select id="set-voice-model">
-            <option value="">Off</option>
-          </select>
-        </label>
-
-        <label>Speech synthesis
-          <select id="set-speech-model">
-            <option value="">Off</option>
-          </select>
-        </label>
-        <p class="hint">Stores which model can speak. Playback comes later.</p>
+        <div class="purpose-grid">
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-voice-model">Transcription</label><button type="button" class="purpose-info" title="Transcription stays off until a saved transcription model is chosen." aria-label="Transcription stays off until a saved transcription model is chosen.">i</button></div>
+            <select id="set-voice-model"><option value="">Off</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-speech-model">Speech synthesis</label><button type="button" class="purpose-info" title="Stores which model can speak. Playback comes later." aria-label="Stores which model can speak. Playback comes later.">i</button></div>
+            <select id="set-speech-model"><option value="">Off</option></select>
+          </div>
+        </div>
 
         <p class="settings-section-title">Live call</p>
-        <p class="hint">A voice conversation on a provider that speaks the Realtime API. OpenAI and a LiteLLM proxy do. Record still only saves a message.</p>
-        <label>Model
-          <select id="set-realtime-model">
-            <option value="">Off</option>
-          </select>
-        </label>
-        <label>Voice
-          <select id="set-realtime-voice">
-            <option value="marin">marin</option>
-            <option value="cedar">cedar</option>
-            <option value="alloy">alloy</option>
-            <option value="ash">ash</option>
-            <option value="ballad">ballad</option>
-            <option value="coral">coral</option>
-            <option value="echo">echo</option>
-            <option value="sage">sage</option>
-            <option value="shimmer">shimmer</option>
-            <option value="verse">verse</option>
-          </select>
-        </label>
+        <div class="purpose-grid">
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-realtime-model">Model</label><button type="button" class="purpose-info" title="A voice conversation on a provider that speaks the Realtime API. OpenAI and a LiteLLM proxy do. Record still only saves a message." aria-label="A voice conversation on a provider that speaks the Realtime API. OpenAI and a LiteLLM proxy do. Record still only saves a message.">i</button></div>
+            <select id="set-realtime-model"><option value="">Off</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-realtime-voice">Voice</label><button type="button" class="purpose-info" title="Voice used for the live call." aria-label="Voice used for the live call.">i</button></div>
+            <select id="set-realtime-voice">
+              <option value="marin">marin</option>
+              <option value="cedar">cedar</option>
+              <option value="alloy">alloy</option>
+              <option value="ash">ash</option>
+              <option value="ballad">ballad</option>
+              <option value="coral">coral</option>
+              <option value="echo">echo</option>
+              <option value="sage">sage</option>
+              <option value="shimmer">shimmer</option>
+              <option value="verse">verse</option>
+            </select>
+          </div>
+        </div>
         <div class="skills-row">
           <button type="button" id="set-purposes-save">Save purposes</button>
         </div>
@@ -382,8 +435,8 @@
         <p class="hint">When on, the Now tab shows live-call diagnostics, calibration controls and the event log. Off by default.</p>
         <label class="check"><input id="set-skills-sh" type="checkbox" checked> Skills from skills.sh</label>
         <p class="hint">When on, the agent may search the public skills.sh directory and install a skill you previewed. Off hides those tools entirely.</p>
-        <label class="check"><input id="set-output-filter" type="checkbox"> Filter long exec output</label>
-        <p class="hint">When on, a side model condenses long command output and every exec call must name what to keep. Off means raw output reaches the model.</p>
+        <label class="check"><input id="set-output-filter" type="checkbox"> Filter long exec output &amp; retain findings</label>
+        <p class="hint">When on, a side model condenses long command output, every exec call must name what to keep, and each tool result is folded into the charter with a side call (in parallel for parallel tool calls). Off keeps raw output and skips those side-model calls.</p>
         <label class="check"><input id="set-devcontainer" type="checkbox" checked> Run commands in the project's devcontainer</label>
         <p class="hint">When on and the workspace has <code>.devcontainer/devcontainer.json</code>, exec runs inside that container. Off keeps every command on the host.</p>
         <label>Picture quality <span id="set-picture-quality-value">90</span>%
@@ -637,7 +690,8 @@
       <aside class="sidebar" id="app-sidebar">
         <div id="nav-resize" class="nav-resize" role="separator" aria-orientation="vertical" aria-label="Resize navigation" tabindex="0"></div>
         <div class="sidebar-top">
-          <p class="brand brand-sidebar">
+          <div class="brand brand-sidebar">
+            <button type="button" id="brand-logo-btn" class="brand-logo-btn" aria-label="Open overview" title="Overview">
             <img id="brand-mark" class="brand-mark" src="/assets/keimling.svg" alt="Keimling">
             <svg id="growth-logo" class="brand-mark growth-logo" viewBox="0 0 512 512" role="img" aria-label="Keimling" hidden>
               <defs>
@@ -675,8 +729,12 @@
                 <rect x="226" y="385" width="15" height="26" rx="7.5" fill="url(#kg-eyes)"/><rect x="271" y="385" width="15" height="26" rx="7.5" fill="url(#kg-eyes)"/>
               </g>
             </svg>
-            <span class="brand-name">Keimling</span>
-          </p>
+            </button>
+            <div class="sidebar-brand-row">
+              <span class="brand-name">Keimling</span>
+              <button type="button" id="overview-toggle" class="ghost threads-new" aria-haspopup="dialog" aria-controls="overview-dialog" title="Recent chats and agents">Overview</button>
+            </div>
+          </div>
           <div class="workspace-switch" id="workspace-switch">
             <button type="button" id="workspace-toggle" class="workspace-toggle" aria-expanded="false" aria-controls="workspace-menu">
               <span id="workspace-label" class="workspace-label">Workspace</span>
@@ -1141,6 +1199,25 @@
         </form>
       </dialog>
 
+      <dialog id="overview-dialog" class="overview-dialog" aria-labelledby="overview-title">
+        <div class="overview-panel">
+          <header class="overview-head">
+            <h2 id="overview-title">Overview</h2>
+            <div class="overview-range-wrap">
+              <span id="overview-range-label" class="overview-range-label">48 h</span>
+              <input id="overview-range" class="overview-range" type="range" min="0" max="1000" step="1" aria-label="Time range">
+            </div>
+            <button type="button" id="overview-close" class="ghost" aria-label="Close overview">Close</button>
+          </header>
+          <form id="overview-search-form" class="overview-search-row" autocomplete="off">
+            <input id="overview-search-input" type="search" placeholder="Ask about your chats… e.g. Which chat had the most errors?" aria-label="Search chats">
+            <button type="submit" id="overview-search-btn">Search</button>
+            <button type="button" id="overview-search-clear" class="ghost" hidden>Back</button>
+          </form>
+          <div id="overview-body" class="overview-body"></div>
+        </div>
+      </dialog>
+
       <main class="main">
         <header class="paper-toolbar">
           <div class="paper-toolbar-left">
@@ -1515,6 +1592,16 @@
       </div>
     </form>
   </dialog>
+
+  <div id="media-overlay" class="media-overlay" hidden role="dialog" aria-modal="true" aria-label="Image preview">
+    <div class="media-overlay-stage">
+      <img id="media-overlay-image" alt="Generated image preview">
+    </div>
+    <div class="media-overlay-actions">
+      <a id="media-overlay-download" class="media-overlay-btn" download>Download</a>
+      <button type="button" id="media-overlay-close" class="media-overlay-btn" aria-label="Close preview">Close</button>
+    </div>
+  </div>
 
   <script src="/assets/ansi.js"></script>
   <script src="/assets/marked.min.js"></script>

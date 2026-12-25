@@ -6,8 +6,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 )
 
@@ -47,29 +45,9 @@ func runHostServer(listen, secret, configPath, initialWorkspace string) error {
 		Handler:           h.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	errCh := make(chan error, 1)
-	go func() {
+	return serveHTTP(srv, func() {
 		fmt.Fprintf(os.Stderr, "keimling host listening on http://%s/ (workspace %s)\n", listen, initialWorkspace)
-		err := srv.ListenAndServe()
-		if err == http.ErrServerClosed {
-			errCh <- nil
-			return
-		}
-		errCh <- err
-	}()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	select {
-	case err := <-errCh:
-		return err
-	case <-sigCh:
-		shutCtx, shutCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer shutCancel()
-		_ = srv.Shutdown(shutCtx)
-		h.StopAll()
-		return <-errCh
-	}
+	}, h.StopAll)
 }
 
 // runHostGUI starts an ephemeral host and opens the WebView against it.

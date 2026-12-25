@@ -145,7 +145,11 @@ func (a *Agent) bindChatFiles(text string) string {
 
 func withChatFileRefs(root, workspaceID, text string) string {
 	body, files := splitChatFiles(text)
-	found := findChatFileRefs(root, body, workspaceAgentNames(workspaceID))
+	var names []string
+	if strings.Contains(body, "@") {
+		names = workspaceAgentNames(workspaceID)
+	}
+	found := findChatFileRefs(root, body, names)
 	return joinChatFiles(body, mergeChatFiles(files, found))
 }
 

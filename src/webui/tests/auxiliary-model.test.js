@@ -62,11 +62,35 @@ function runFill(snapshot, providers, select) {
   return select;
 }
 
+function runDecisionFill(snapshot, providers, select) {
+  const context = {
+    setDecisionModel: select,
+    providersCache: providers,
+    document: {
+      createElement(tag) {
+        assert.equal(tag, "option");
+        return { value: "", textContent: "" };
+      },
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(codeOf("fillDecisionModel"), context);
+  context.fillDecisionModel(snapshot);
+  return select;
+}
+
 function runPayload(select) {
   const context = { setAuxiliaryModel: select };
   vm.createContext(context);
   vm.runInContext(codeOf("auxiliaryModelPayload"), context);
   return context.auxiliaryModelPayload();
+}
+
+function runDecisionPayload(select) {
+  const context = { setDecisionModel: select };
+  vm.createContext(context);
+  vm.runInContext(codeOf("decisionModelPayload"), context);
+  return context.decisionModelPayload();
 }
 
 const providers = [
@@ -101,4 +125,18 @@ test("a model that no provider offers falls back to the chat model", () => {
   const select = runFill({ auxiliary_model: "gone" }, providers, makeSelect());
   assert.equal(select.value, "");
   assert.equal(runPayload(select), "");
+});
+
+test("settings offer the decision model as a normal model selector", () => {
+  assert.match(html, /id="set-decision-model"/);
+  assert.match(html, /<option value="">Use the auxiliary model<\/option>/);
+  assert.match(app, /decision_model: decisionModelPayload\(\)/);
+  assert.match(app, /fillDecisionModel\(j\)/);
+  const select = runDecisionFill({ decision_model: "aux-2" }, providers, makeSelect());
+  assert.deepEqual(select.options.map(o => o.value), ["", "aux-1", "aux-2", "aux-3"]);
+  assert.equal(select.value, "aux-2");
+  assert.equal(runDecisionPayload(select), "aux-2");
+  const empty = runDecisionFill({}, providers, makeSelect());
+  assert.equal(empty.value, "");
+  assert.equal(runDecisionPayload(empty), "");
 });

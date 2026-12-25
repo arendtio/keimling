@@ -70,7 +70,7 @@ func TestDetectProviderKind(t *testing.T) {
 }
 
 func TestEstimateSessionUSD(t *testing.T) {
-	m := &providerModel{PromptPrice: "0.001", CompletionPrice: "0.002"}
+	m := &providerModel{modelPriceFields: modelPriceFields{PromptPrice: "0.001", CompletionPrice: "0.002"}}
 	usd, ok := estimateSessionUSD(1000, 500, m)
 	if !ok || usd == nil {
 		t.Fatal("expected estimate")
@@ -84,11 +84,29 @@ func TestEstimateSessionUSD(t *testing.T) {
 	}
 }
 
+func TestFindProviderModelMatchesVariantBase(t *testing.T) {
+	providers := []modelProvider{{
+		ID: "or", Name: "OpenRouter", BaseURL: "https://openrouter.ai/api/v1",
+		ActiveModelID: "google/gemini-nano-banana-3:floor",
+		Models:        []providerModel{{ID: "google/gemini-nano-banana-3:floor", GeneratesImages: true}},
+	}}
+	p, m := findProviderModel(providers, "google/gemini-nano-banana-3", "or")
+	if p == nil || m == nil || m.ID != "google/gemini-nano-banana-3:floor" {
+		t.Fatalf("p=%#v m=%#v", p, m)
+	}
+	if stripModelVariant("meta/llama-3:free") != "meta/llama-3" {
+		t.Fatal("free variant not stripped")
+	}
+	if stripModelVariant("llama3:8b") != "llama3:8b" {
+		t.Fatal("non-routing colon must stay")
+	}
+}
+
 func TestPublicModelProvidersIncludesModels(t *testing.T) {
 	out := publicModelProviders([]modelProvider{{
 		ID: "1", Name: "N", BaseURL: "https://openrouter.ai/api/v1", APIKey: "secret",
 		Kind: "auto", ActiveModelID: "m1",
-		Models: []providerModel{{ID: "m1", ContextLimit: 64000, PromptPrice: "0.1"}},
+		Models: []providerModel{{ID: "m1", ContextLimit: 64000, modelPriceFields: modelPriceFields{PromptPrice: "0.1"}, GeneratesImages: true, Delegate: boolPtr(true), Endpoints: []string{"/api/v1/chat/completions"}}},
 	}})
 	if len(out) != 1 {
 		t.Fatal(out)
@@ -99,6 +117,12 @@ func TestPublicModelProvidersIncludesModels(t *testing.T) {
 	models, ok := out[0]["models"].([]map[string]any)
 	if !ok || len(models) != 1 || models[0]["id"] != "m1" {
 		t.Fatalf("models=%#v", out[0]["models"])
+	}
+	if models[0]["generates_images"] != true || models[0]["delegate"] != true || models[0]["flags_set"] != true {
+		t.Fatalf("generation flags missing: %#v", models[0])
+	}
+	if eps, ok := models[0]["endpoints"].([]string); !ok || len(eps) != 1 || eps[0] != "/api/v1/chat/completions" {
+		t.Fatalf("endpoints missing: %#v", models[0])
 	}
 	if out[0]["resolved_kind"] != "openrouter" {
 		t.Fatalf("resolved_kind=%v", out[0]["resolved_kind"])

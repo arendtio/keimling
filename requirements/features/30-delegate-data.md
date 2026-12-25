@@ -39,3 +39,36 @@
 - **Fit criterion:** A caller with an `exec` grant can ask `tools: "all"` for a task that runs `exec`; a caller without that grant cannot. A call that would ask the user asks the same user. A `tools: "all"` request does not expose `delegate` or `finish_task` to the subagent, and the parent receives one answer rather than the subagent's tool transcript.
 - **Priority:** shall
 - **Status:** confirmed
+
+## Delegate model selection, generation, and media inputs
+
+- `delegate` accepts optional `model`, `modality`, `voice`, and `audio` fields.
+  `model` must name a configured model available to delegate; `modality` and
+  `voice` require `model`.
+- A generation model (`generates_images`, `generates_video`, or
+  `generates_audio`) writes its result to `<workspace>/generated/` and returns
+  the saved path plus metadata; binary data does not enter the chat context.
+  Missing capability or endpoint metadata is a clear error (and a Settings
+  warning), not a guessed fallback. Image, video, and audio generation are
+  supported in the first slice. Generated files appear inline in the chat
+  transcript: images as column-width previews with a focus overlay/download
+  button, audio and video with small players and download links.
+- Generated images and audio can be passed to later delegate calls via `image`
+  and `audio` on models with `sees_images` / `hears_audio`; generated video
+  model input remains a later step.
+- The `generate_image`, `generate_video`, and `generate_audio` tools use the
+  purpose model choices `image_generation_model`, `video_generation_model`, and
+  `audio_generation_model` in Settings (with their provider ids). Empty disables
+  the tool until a model is chosen. Optional `image` and `audio` paths are
+  reference inputs when the model declares `sees_images` / `hears_audio`.
+  Generation models called through `delegate` accept the same media inputs.
+  Local image references are sent as provider image inputs: OpenRouter video
+  uses `input_references`, OpenRouter image chat uses image content parts, and
+  OpenAI-compatible providers (OpenAI, LiteLLM, local) use multipart
+  `/images/edits` for image input and multipart `input_reference` on `/videos`
+  for video input. Unsupported media or providers give a clear error instead of
+  silently ignoring the input.
+- The Settings purposes section keeps each purpose compact, with explanations
+  behind info buttons rather than inline paragraphs.
+- **Priority:** shall
+- **Status:** confirmed

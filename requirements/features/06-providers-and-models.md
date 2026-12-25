@@ -19,9 +19,17 @@ remote catalogs.
 ## Models (per provider)
 
 - Manually curated favorites: `id` (API model string), `name`, `context_limit`,
-  `reasoning`, optional `prompt_price` / `completion_price` (USD per token),
-  optional `base_url` (model-only endpoint, which also selects the wire
-  format; see Wire formats).
+  `reasoning`, optional pricing, optional `base_url` (model-only endpoint, which
+  also selects the wire format; see Wire formats). Pricing stores USD per token
+  for `prompt_price` / `completion_price`, optional `request_price` (per call),
+  cache prices (`input_cache_read_price`, `input_cache_write_price`,
+  `input_cache_write_1h_price`, `input_audio_cache_price`), modality prices
+  (`image_price`, `image_token_price`, `image_output_price`, `audio_price`,
+  `audio_output_price`), `internal_reasoning_price`, `web_search_price`, and
+  conditional `pricing_tiers` (`min_prompt_tokens` and UTC time/day conditions).
+  The form shows token prices per million tokens and per-call/per-search prices
+  as USD per unit. Catalog prefill fills every pricing field the provider
+  reports, including OpenRouter `pricing` and `pricing.overrides`.
 - Prefill: Settings can request upstream `/models` (OpenRouter returns
   `context_length` + pricing; OpenAI-compatible often only ids) and fill the
   edit form — catalogs are not persisted wholesale. An OpenRouter request asks
@@ -93,9 +101,16 @@ subscription.
 
 ## Budget / spend
 
-- **Session spend:** accumulate billed tokens for the process/thread; estimate
-  USD from the model this chat is using. Settings is the fallback when the
-  chat has not chosen its own model.
+- **Session spend:** accumulate detailed billed usage for the process/thread;
+  estimate USD with the shared pricing engine from the model this chat is using
+  (provider-reported `usage.cost` wins when every session call reported it).
+  Settings is the fallback when the chat has not chosen its own model. The same
+  engine handles OpenAI, OpenRouter, LiteLLM and direct provider responses
+  (Responses, Chat Completions, Messages, Gemini). Delegate/subagent calls share
+  the caller's client and ledger thread, so they count in that chat's spend;
+  image, video, and audio generation calls record provider-reported usage/cost
+  under the calling thread as well, and approval review calls report usage/cost
+  through the same client.
 - **Provider remaining:** optional capability by `kind`:
   - OpenRouter: `GET {base}/key` with the chat key → `limit_remaining`
     (that key's cap). `GET {base}/credits` with the provider's management
@@ -260,3 +275,25 @@ Speech synthesis is only the purpose choice for now. How spoken output is produc
 - **Fit criterion:** A model saved with the sentence "Answer in one sentence" receives that sentence on its next reply, and a second model with empty instructions does not. The agent's own instructions are still sent. Clearing the field and saving leaves the next reply without that sentence.
 - **Priority:** shall
 - **Status:** confirmed
+
+## Generation capabilities and delegate allow-list
+
+- Saved provider models carry `generates_images`, `generates_video`, and
+  `generates_audio` capability flags plus `delegate` (available to delegate;
+  older saved models without the field stay available, unchecking removes one)
+  and `flags_set` (Settings warning when capability flags were never saved).
+  Catalog prefill recognises image/video/audio/speech output modalities, keeps
+  the provider's endpoint list (`endpoints`) on the saved model for generation
+  transport selection, and matches OpenRouter routing variants (`:floor`,
+  `:nitro`, …) to the base id; Settings lets the user correct or set the
+  flags manually and warns when capability or endpoint metadata is missing.
+- Only models available to delegate can be selected by the `delegate` tool's
+  `model` argument; errors list the currently enabled models.
+- Separate `generate_image`, `generate_video`, and `generate_audio` tools use
+  saved purpose choices (`image_generation_model`, `video_generation_model`,
+  `audio_generation_model` plus provider ids) instead of requiring a model id
+  on every call. Their selects offer only models with the matching generation
+  capability. `delegate` keeps its flexible model selection for generation.
+- `decision_model` is a normal purpose selector accepting any configured model
+  (text or dedicated decision model), with fallback to `auxiliary_model` and
+  then the chat model.

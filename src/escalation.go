@@ -132,8 +132,7 @@ func markEscalationDone(id string, done bool) error {
 
 // handleEscalationDone takes {"id": "esc-…", "done": true|false}.
 func (h *Host) handleEscalationDone(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -152,8 +151,7 @@ func (h *Host) handleEscalationDone(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": strings.TrimSpace(body.ID), "done": done, "open": openEscalations()})
+	writeJSON(w, map[string]any{"ok": true, "id": strings.TrimSpace(body.ID), "done": done, "open": openEscalations()})
 }
 
 // openEscalations counts the entries nobody has worked off yet.
@@ -173,8 +171,7 @@ func (h *Host) handleEscalations(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"escalations": listEscalations(50)})
+	writeJSON(w, map[string]any{"escalations": listEscalations(50)})
 }
 
 func escalationToolDefs() []map[string]any {

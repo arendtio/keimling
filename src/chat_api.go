@@ -201,10 +201,12 @@ func chatReadAnswer(res *http.Response, family string) ([]byte, error) {
 
 // chatPart is one content part, stripped to what the non-Responses formats need.
 type chatPart struct {
-	Text      string
-	ImageMIME string
-	ImageData string
-	ImageURL  string
+	Text        string
+	ImageMIME   string
+	ImageData   string
+	ImageURL    string
+	AudioFormat string
+	AudioData   string
 }
 
 type chatCall struct {
@@ -346,9 +348,13 @@ func chatParts(raw json.RawMessage) ([]chatPart, string, error) {
 		return nil, s, nil
 	}
 	var rows []struct {
-		Type     string `json:"type"`
-		Text     string `json:"text"`
-		ImageURL string `json:"image_url"`
+		Type       string `json:"type"`
+		Text       string `json:"text"`
+		ImageURL   string `json:"image_url"`
+		InputAudio *struct {
+			Data   string `json:"data"`
+			Format string `json:"format"`
+		} `json:"input_audio"`
 	}
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return nil, "", err
@@ -360,6 +366,10 @@ func chatParts(raw json.RawMessage) ([]chatPart, string, error) {
 		case "input_text", "output_text", "text":
 			if row.Text != "" {
 				texts = append(texts, row.Text)
+			}
+		case "input_audio":
+			if row.InputAudio != nil && row.InputAudio.Data != "" {
+				parts = append(parts, chatPart{AudioFormat: row.InputAudio.Format, AudioData: row.InputAudio.Data})
 			}
 		case "input_image":
 			p := chatPart{ImageURL: row.ImageURL}
@@ -416,9 +426,17 @@ func (c *Client) streamProgress(start time.Time, s, kind string) {
 	}
 }
 
-// finishChatResponse assembles the Response the agent commits. Status stays
-// "completed", so a foreign finish reason never looks like a truncated answer.
+// finishChatResponse assembles the Response the agent commits for transports
+// that only know input/output token counts.
 func (c *Client) finishChatResponse(model, text string, calls []chatCall, inTokens, outTokens int64, streamed bool) Response {
+	return c.finishChatResponseWithUsage(model, text, calls, usageInfo{
+		Requests: 1, InputTokens: inTokens, OutputTokens: outTokens,
+	}, streamed)
+}
+
+// finishChatResponseWithUsage assembles the Response and accounts the detailed
+// usage of one completed response.
+func (c *Client) finishChatResponseWithUsage(model, text string, calls []chatCall, u usageInfo, streamed bool) Response {
 	out := Response{Status: "completed", StreamedText: streamed}
 	if strings.TrimSpace(text) != "" {
 		b, _ := json.Marshal(chatMessageItem(text))
@@ -432,13 +450,26 @@ func (c *Client) finishChatResponse(model, text string, calls []chatCall, inToke
 		b, _ := json.Marshal(chatCallItem(id, call.Name, call.Arguments, call.Signature))
 		out.Output = append(out.Output, b)
 	}
-	out.Usage.InputTokens = inTokens
-	out.Usage.OutputTokens = outTokens
-	c.InputTokens += inTokens
-	c.OutputTokens += outTokens
-	c.spendUsage("chat", model, inTokens, outTokens)
-	if inTokens > 0 || outTokens > 0 {
-		c.LastMainUsage = MainUsage{Available: true, InputTokens: inTokens, OutputTokens: outTokens}
+	if u.Requests == 0 {
+		u.Requests = 1
+	}
+	out.Usage.InputTokens = u.InputTokens
+	out.Usage.OutputTokens = u.OutputTokens
+	out.Usage.InputDetails.CachedTokens = u.CachedReadTokens
+	out.Usage.InputDetails.CacheWriteTokens = u.CacheWriteTokens + u.CacheWrite1hTokens
+	out.Usage.InputDetails.AudioTokens = u.AudioInputTokens
+	out.Usage.InputDetails.ImageTokens = u.ImageInputTokens
+	out.Usage.OutputDetails.ReasoningTokens = u.ReasoningTokens
+	out.Usage.OutputDetails.AudioTokens = u.AudioOutputTokens
+	out.Usage.OutputDetails.ImageTokens = u.ImageOutputTokens
+	out.Usage.ServerToolUseDetails.WebSearchRequests = u.WebSearchRequests
+	if u.ProviderCostUSD != nil {
+		cost := *u.ProviderCostUSD
+		out.Usage.Cost = &cost
+	}
+	c.accountUsage("chat", model, u)
+	if u.InputTokens > 0 || u.OutputTokens > 0 {
+		c.LastMainUsage = MainUsage{Available: true, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedReadTokens, ReasoningTokens: u.ReasoningTokens}
 	}
 	return out
 }

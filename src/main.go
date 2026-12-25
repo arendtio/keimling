@@ -22,11 +22,12 @@ type Config struct {
 	// and autopilot supervision. Delegates use the chat model. Empty means
 	// those three tasks use the chat model of the run.
 	AuxiliaryModel string
+	// DecisionModel handles small verdict calls such as the automatic approval
+	// review. Any configured model can be selected; empty falls back to the
+	// auxiliary model and then the chat model.
+	DecisionModel, DecisionProviderID string
 	// VisionModel looks at images when a delegate carries one. Empty uses the chat model.
 	VisionModel, VisionProviderID string
-	// DecisionModel is the purpose-decision model for the approval gate. Empty
-	// keeps the approval gate on the review/auxiliary model.
-	DecisionModel, DecisionProviderID string
 	// ImageInput is "delegate" to send pictures through delegate even when the
 	// chat model can see them. Empty sends the newest picture straight into the
 	// chat request.
@@ -44,6 +45,11 @@ type Config struct {
 	SafetyPauseSeconds int
 	// SpeechModel is the speech-synthesis purpose. Playback is not built yet.
 	SpeechModel, SpeechProviderID string
+	// Generation purposes select the saved model used by generate_image,
+	// generate_video, and generate_audio.
+	ImageGenerationModel, ImageGenerationProviderID string
+	VideoGenerationModel, VideoGenerationProviderID string
+	AudioGenerationModel, AudioGenerationProviderID string
 	// IdleSound and IdleNotify fire when a run returns to idle and the window is not focused.
 	IdleSound, IdleNotify bool
 	// ConversationMode is the mode stored for workspace threads. Agent workers
@@ -82,7 +88,7 @@ type Config struct {
 	// DevcontainerOff keeps exec on the host even when the workspace has a
 	// devcontainer config. On by default.
 	DevcontainerOff bool
-	OutputFilter    bool // side model condenses long exec output
+	OutputFilter    bool // side model condenses long exec output and retains tool findings
 	CompactParallel bool // parallel leaf distill/summarize (API); off for local models
 	// OverrideAgentMode keeps the user mode instead of the definition mode.
 	OverrideAgentMode      bool
@@ -153,41 +159,47 @@ type fileConfig struct {
 		SkillsSh                *bool           `json:"skills_sh,omitempty"`
 		Devcontainer            *bool           `json:"devcontainer,omitempty"`
 	} `json:"features"`
-	Reasoning             string                     `json:"reasoning,omitempty"`
-	VoiceModel            string                     `json:"voice_model,omitempty"`
-	AuxiliaryModel        string                     `json:"auxiliary_model,omitempty"`
-	VoiceProviderID       string                     `json:"voice_provider_id,omitempty"`
-	VisionModel           string                     `json:"vision_model,omitempty"`
-	VisionProviderID      string                     `json:"vision_provider_id,omitempty"`
-	DecisionModel         string                     `json:"decision_model,omitempty"`
-	DecisionProviderID    string                     `json:"decision_provider_id,omitempty"`
-	ImageInput            string                     `json:"image_input,omitempty"`
-	PictureQuality        int                        `json:"picture_quality,omitempty"`
-	ScreenAutoFrame       *bool                      `json:"screen_auto_frame,omitempty"`
-	ScreenKeepFrames      bool                       `json:"screen_keep_frames,omitempty"`
-	RealtimeDebug         bool                       `json:"realtime_debug,omitempty"`
-	SafetyPauseSeconds    *int                       `json:"safety_pause_seconds,omitempty"`
-	SpeechModel           string                     `json:"speech_model,omitempty"`
-	SpeechProviderID      string                     `json:"speech_provider_id,omitempty"`
-	RealtimeModel         string                     `json:"realtime_model,omitempty"`
-	RealtimeProviderID    string                     `json:"realtime_provider_id,omitempty"`
-	RealtimeVoice         string                     `json:"realtime_voice,omitempty"`
-	ServicesChosen        bool                       `json:"services_chosen,omitempty"`
-	Search                searchConfig               `json:"search,omitempty"`
-	MaxSteps              int                        `json:"max_steps,omitempty"`
-	MCPParallel           int                        `json:"mcp_parallel,omitempty"`
-	ContextLimit          int                        `json:"context_limit,omitempty"`
-	Presentation          string                     `json:"presentation"`
-	Listen                string                     `json:"listen"`
-	Connect               string                     `json:"connect"`
-	AccessSecret          string                     `json:"access_secret"`
-	PublicURL             string                     `json:"public_url"`
-	MCPServers            map[string]MCPServerConfig `json:"mcpServers,omitempty"`
-	MCPStart              string                     `json:"mcp_start,omitempty"`
-	MCP                   mcpPrefsConfig             `json:"mcp,omitempty"`
-	ModelProviders        []modelProvider            `json:"model_providers,omitempty"`
-	ActiveModelProviderID string                     `json:"active_model_provider_id,omitempty"`
-	Skills                skillPrefsConfig           `json:"skills,omitempty"`
+	Reasoning               string                     `json:"reasoning,omitempty"`
+	VoiceModel              string                     `json:"voice_model,omitempty"`
+	AuxiliaryModel          string                     `json:"auxiliary_model,omitempty"`
+	DecisionModel           string                     `json:"decision_model,omitempty"`
+	DecisionProviderID      string                     `json:"decision_provider_id,omitempty"`
+	VoiceProviderID         string                     `json:"voice_provider_id,omitempty"`
+	VisionModel             string                     `json:"vision_model,omitempty"`
+	VisionProviderID        string                     `json:"vision_provider_id,omitempty"`
+	ImageInput              string                     `json:"image_input,omitempty"`
+	PictureQuality          int                        `json:"picture_quality,omitempty"`
+	ScreenAutoFrame         *bool                      `json:"screen_auto_frame,omitempty"`
+	ScreenKeepFrames        bool                       `json:"screen_keep_frames,omitempty"`
+	RealtimeDebug           bool                       `json:"realtime_debug,omitempty"`
+	SafetyPauseSeconds      *int                       `json:"safety_pause_seconds,omitempty"`
+	SpeechModel             string                     `json:"speech_model,omitempty"`
+	SpeechProviderID        string                     `json:"speech_provider_id,omitempty"`
+	ImageGenerationModel    string                     `json:"image_generation_model,omitempty"`
+	ImageGenerationProvider string                     `json:"image_generation_provider_id,omitempty"`
+	VideoGenerationModel    string                     `json:"video_generation_model,omitempty"`
+	VideoGenerationProvider string                     `json:"video_generation_provider_id,omitempty"`
+	AudioGenerationModel    string                     `json:"audio_generation_model,omitempty"`
+	AudioGenerationProvider string                     `json:"audio_generation_provider_id,omitempty"`
+	RealtimeModel           string                     `json:"realtime_model,omitempty"`
+	RealtimeProviderID      string                     `json:"realtime_provider_id,omitempty"`
+	RealtimeVoice           string                     `json:"realtime_voice,omitempty"`
+	ServicesChosen          bool                       `json:"services_chosen,omitempty"`
+	Search                  searchConfig               `json:"search,omitempty"`
+	MaxSteps                int                        `json:"max_steps,omitempty"`
+	MCPParallel             int                        `json:"mcp_parallel,omitempty"`
+	ContextLimit            int                        `json:"context_limit,omitempty"`
+	Presentation            string                     `json:"presentation"`
+	Listen                  string                     `json:"listen"`
+	Connect                 string                     `json:"connect"`
+	AccessSecret            string                     `json:"access_secret"`
+	PublicURL               string                     `json:"public_url"`
+	MCPServers              map[string]MCPServerConfig `json:"mcpServers,omitempty"`
+	MCPStart                string                     `json:"mcp_start,omitempty"`
+	MCP                     mcpPrefsConfig             `json:"mcp,omitempty"`
+	ModelProviders          []modelProvider            `json:"model_providers,omitempty"`
+	ActiveModelProviderID   string                     `json:"active_model_provider_id,omitempty"`
+	Skills                  skillPrefsConfig           `json:"skills,omitempty"`
 	// Trace records the exact model-request bodies. One global setting for
 	// every workspace and chat, off by default.
 	Trace traceConfig `json:"trace,omitempty"`
@@ -280,6 +292,7 @@ func main() {
 	model := flag.String("model", "gpt-6-luna", "OpenAI model (Responses API)")
 	compactionModel := flag.String("compaction-model", "", "Optional model for compaction (uses same API endpoint and credentials)")
 	auxiliaryModel := flag.String("auxiliary-model", "", "Model for approval review, output filter, and autopilot supervision (empty: the chat model)")
+	decisionModel := flag.String("decision-model", "", "Model for small decisions such as automatic approval review (empty: the auxiliary model, else the chat model)")
 	reviewModel := flag.String("review-model", "", "Model for automatic approval review (empty: the auxiliary model, else the chat model)")
 	approvalPolicy := flag.String("approval-policy", "", "Optional path to additional approval policy text")
 	reasoning := flag.String("reasoning", "high", "Reasoning effort: low, medium, high, xhigh, max")
@@ -476,6 +489,9 @@ func main() {
 	}
 	if !changed["auxiliary-model"] && strings.TrimSpace(fc.AuxiliaryModel) != "" {
 		*auxiliaryModel = strings.TrimSpace(fc.AuxiliaryModel)
+	}
+	if !changed["decision-model"] && strings.TrimSpace(fc.DecisionModel) != "" {
+		*decisionModel = strings.TrimSpace(fc.DecisionModel)
 	}
 	if !changed["max-steps"] && fc.MaxSteps > 0 {
 		*steps = fc.MaxSteps
@@ -677,6 +693,7 @@ func main() {
 	a.Client.Spend = agentSpendHook(a)
 	a.Cfg.ConversationMode = a.Cfg.Mode
 	a.Cfg.AuxiliaryModel = strings.TrimSpace(*auxiliaryModel)
+	a.Cfg.DecisionModel = strings.TrimSpace(*decisionModel)
 	a.Cfg.VisionModel = strings.TrimSpace(fc.VisionModel)
 	a.Cfg.DecisionModel = strings.TrimSpace(fc.DecisionModel)
 	a.Cfg.DecisionProviderID = strings.TrimSpace(fc.DecisionProviderID)
@@ -700,6 +717,12 @@ func main() {
 	setScreenFrameOptions(a.Cfg.ScreenAutoFrame, a.Cfg.ScreenKeepFrames)
 	a.Cfg.SpeechModel = strings.TrimSpace(fc.SpeechModel)
 	a.Cfg.SpeechProviderID = strings.TrimSpace(fc.SpeechProviderID)
+	a.Cfg.ImageGenerationModel = strings.TrimSpace(fc.ImageGenerationModel)
+	a.Cfg.ImageGenerationProviderID = strings.TrimSpace(fc.ImageGenerationProvider)
+	a.Cfg.VideoGenerationModel = strings.TrimSpace(fc.VideoGenerationModel)
+	a.Cfg.VideoGenerationProviderID = strings.TrimSpace(fc.VideoGenerationProvider)
+	a.Cfg.AudioGenerationModel = strings.TrimSpace(fc.AudioGenerationModel)
+	a.Cfg.AudioGenerationProviderID = strings.TrimSpace(fc.AudioGenerationProvider)
 	a.Cfg.IdleSound = fc.Features.IdleSound
 	a.Cfg.IdleNotify = fc.Features.IdleNotify
 	a.Cfg.OutputFilter = fc.Features.OutputFilter
@@ -774,13 +797,17 @@ func main() {
 		}
 		return
 	}
+	runInteractiveCLI(a)
+}
+
+func runInteractiveCLI(a *Agent) {
 	input := bufio.NewReader(os.Stdin)
 	_, _, voiceErr := a.voiceClient()
 	voiceHint := "F1/Space/Enter on empty prompt: record; F1/Space/Enter: stop; Enter: send draft"
 	if voiceErr != nil {
 		voiceHint = voiceErr.Error() + "; set a voice provider and model in Settings"
 	}
-	fmt.Printf("keimling | %s | mode=%s | web=%v\nWorkspace: %s (%s)\nThread: %s\nSession: %s\n%s; /newchat, /mode, /status, /help, /exit\n", c.Model, c.Mode, c.Web, c.WorkspaceID, c.WorkspaceRoot, c.ThreadID, c.SessionPath, voiceHint)
+	fmt.Printf("keimling | %s | mode=%s | web=%v\nWorkspace: %s (%s)\nThread: %s\nSession: %s\n%s; /newchat, /mode, /status, /help, /exit\n", a.Cfg.Model, a.Cfg.Mode, a.Cfg.Web, a.Cfg.WorkspaceID, a.Cfg.WorkspaceRoot, a.Cfg.ThreadID, a.Cfg.SessionPath, voiceHint)
 	for {
 		discardPendingInput()
 		voiceClient, voiceModelName, _ := a.voiceClient()

@@ -444,8 +444,7 @@ func TestLiveDelegateRunsRegularAgent(t *testing.T) {
 			if r.Header.Get("Authorization") != "Bearer chat-key" {
 				t.Errorf("chat auth: %s", r.Header.Get("Authorization"))
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(w, map[string]any{
 				"id": "resp_1", "status": "completed",
 				"output": []any{map[string]any{
 					"type": "message", "role": "assistant",

@@ -122,29 +122,168 @@ func bringUpDevcontainer(root string) (string, string) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		return "", "devcontainer: docker not found; ran on host"
 	}
-	if id := findDevcontainer(root); id != "" {
-		return id, ""
+	mounts := dcGitMounts(root)
+	for _, id := range dcRunningContainers(root) {
+		if dcContainerHasMounts(id, mounts) {
+			return id, ""
+		}
 	}
+	cfgPath := dcConfigPath(root)
+	cfg, cfgErr := readDevcontainerConfig(cfgPath)
+	ownStartable := cfgErr == nil && !cfg.DockerComposeFile && (cfg.Image != "" || cfg.BuildFile != "")
 	ctx, cancel := context.WithTimeout(context.Background(), dcBringUpTimeout)
 	defer cancel()
 	if _, err := exec.LookPath("devcontainer"); err == nil {
-		if out, err := dcOutput(ctx, root, "devcontainer", "up", "--workspace-folder", root); err != nil {
-			return "", "devcontainer: 'devcontainer up' failed: " + dcErrLine(out, err) + "; ran on host"
+		out, upErr := dcOutput(ctx, root, "devcontainer", "up", "--workspace-folder", root)
+		id := findDevcontainer(root)
+		if upErr == nil && id != "" {
+			if dcContainerHasMounts(id, mounts) {
+				return id, ""
+			}
+			// Mounts cannot be added to a running container, so a container
+			// from the CLI that does not show the git worktree directory has
+			// to give way to one built with the mounts.
+			if ownStartable {
+				ownID, w := startDevcontainer(ctx, root, cfgPath, cfg)
+				if ownID != "" {
+					return ownID, w
+				}
+				return "", w
+			}
+			return "", "devcontainer: git worktree metadata is not mounted in the container 'devcontainer up' started; ran on host"
 		}
-		if id := findDevcontainer(root); id != "" {
-			return id, ""
+		if !ownStartable {
+			if upErr != nil {
+				return "", "devcontainer: 'devcontainer up' failed: " + dcErrLine(out, upErr) + "; ran on host"
+			}
+			return "", "devcontainer: 'devcontainer up' started no container; ran on host"
 		}
-		return "", "devcontainer: 'devcontainer up' started no container; ran on host"
 	}
-	cfgPath := dcConfigPath(root)
-	cfg, err := readDevcontainerConfig(cfgPath)
-	if err != nil {
-		return "", "devcontainer: " + err.Error() + "; ran on host"
+	if cfgErr != nil {
+		return "", "devcontainer: " + cfgErr.Error() + "; ran on host"
 	}
 	if cfg.DockerComposeFile {
 		return "", "devcontainer: dockerComposeFile needs the devcontainer CLI; ran on host"
 	}
+	if len(mounts) > 0 && len(cfg.Features) > 0 && cfg.Image == "" && cfg.BuildFile == "" {
+		return "", "devcontainer: config has neither image nor build; ran on host"
+	}
 	return startDevcontainer(ctx, root, cfgPath, cfg)
+}
+
+// dcGitMounts returns host directories outside the workspace root that git
+// needs inside the container at the same absolute path: the git common dir of
+// a linked worktree or submodule, and the directory that holds the worktree
+// under the main repository (so sibling worktrees and `git worktree add`
+// keep working).
+func dcGitMounts(root string) []string {
+	common := dcGitCommonDir(root)
+	if common == "" || dcPathInside(common, root) {
+		return nil
+	}
+	mounts := []string{common}
+	if filepath.Base(common) != ".git" {
+		return mounts
+	}
+	mainRoot := filepath.Dir(common)
+	rel, err := filepath.Rel(mainRoot, root)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return mounts
+	}
+	top := filepath.Join(mainRoot, strings.Split(filepath.ToSlash(rel), "/")[0])
+	if top == root || dcPathInside(top, root) {
+		return mounts
+	}
+	if st, err := os.Stat(top); err == nil && st.IsDir() {
+		mounts = append(mounts, top)
+	}
+	return mounts
+}
+
+// dcGitCommonDir reads the git common dir of root from its `.git` file. An
+// empty string means root is no linked worktree or submodule (`.git` is a
+// directory, or there is none).
+func dcGitCommonDir(root string) string {
+	b, err := os.ReadFile(filepath.Join(root, ".git"))
+	if err != nil {
+		return ""
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
+	if !ok {
+		return ""
+	}
+	gitdir := strings.TrimSpace(rest)
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(root, gitdir)
+	}
+	gitdir = filepath.Clean(gitdir)
+	if b, err := os.ReadFile(filepath.Join(gitdir, "commondir")); err == nil {
+		if c := strings.TrimSpace(string(b)); c != "" {
+			if !filepath.IsAbs(c) {
+				c = filepath.Join(gitdir, c)
+			}
+			return filepath.Clean(c)
+		}
+	}
+	return gitdir
+}
+
+func dcPathInside(path, root string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// dcRunningContainers lists container ids that already run for root: our own
+// container first, then any container labelled for this folder (VS Code, CLI).
+func dcRunningContainers(root string) []string {
+	var ids []string
+	seen := map[string]bool{}
+	add := func(out string) {
+		for _, line := range strings.Split(out, "\n") {
+			if id := strings.TrimSpace(line); id != "" && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if out, err := dcOutput(ctx, root, "docker", "ps", "-q", "--filter", "name=^keimling-"+dcHash(root)+"$"); err == nil {
+		add(out)
+	}
+	if out, err := dcOutput(ctx, root, "docker", "ps", "-q", "--filter", "label=devcontainer.local_folder="+root); err == nil {
+		add(out)
+	}
+	return ids
+}
+
+// dcContainerHasMounts reports whether the container shows every wanted host
+// path at the same path inside. Mounts of a running container cannot change.
+func dcContainerHasMounts(id string, mounts []string) bool {
+	if len(mounts) == 0 {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	out, err := dcOutput(ctx, "", "docker", "inspect", "-f", `{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}`, id)
+	if err != nil {
+		return false
+	}
+	have := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		if d := strings.TrimSpace(line); d != "" {
+			have[d] = true
+		}
+	}
+	for _, m := range mounts {
+		if !have[m] {
+			return false
+		}
+	}
+	return true
 }
 
 // startDevcontainer builds and starts a container from the config subset
@@ -185,6 +324,9 @@ func startDevcontainer(ctx context.Context, root, cfgPath string, cfg *devcontai
 	args := []string{"run", "-d", "--name", name,
 		"--label", "devcontainer.local_folder=" + root,
 		"-v", root + ":" + root, "-w", root}
+	for _, m := range dcGitMounts(root) {
+		args = append(args, "-v", m+":"+m)
+	}
 	for _, kv := range dcEnvPairs(cfg.ContainerEnv) {
 		args = append(args, "-e", kv)
 	}

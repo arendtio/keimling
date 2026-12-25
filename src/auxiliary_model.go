@@ -13,9 +13,13 @@ import (
 // search uses its own service. Automatic thread titles still accept the legacy
 // --delegate-fast-model flag.
 //
-// Review, output filtering, and autopilot use: task flag, auxiliary_model,
-// then the chat model of the run or thread. Thread titles use the legacy
-// --delegate-fast-model flag, then the chat model.
+// Decision model is a normal purpose selector: any configured model can be
+// chosen. The approval review uses: review flag, decision_model,
+// auxiliary_model, then the chat model of the run or thread.
+//
+// Review fallback, output filtering, and autopilot use: task flag,
+// auxiliary_model, then the chat model of the run or thread. Thread titles use
+// the legacy --delegate-fast-model flag, then the chat model.
 //
 // Every task passes its own marker; auxiliarySetting centralizes its setting.
 //
@@ -38,7 +42,7 @@ const (
 func (c Config) auxiliarySetting(task auxiliaryTask) (flagValue, saved string) {
 	switch task {
 	case auxReview:
-		return c.ReviewModel, c.AuxiliaryModel
+		return c.ReviewModel, c.DecisionModel
 	case auxPilot:
 		return c.PilotModel, c.AuxiliaryModel
 	case auxFilter:
@@ -66,10 +70,16 @@ func (a *Agent) auxiliaryModel(task auxiliaryTask) string {
 	}
 	configured = strings.TrimSpace(configured)
 	if configured == "" {
+		if task == auxReview {
+			return a.auxiliaryModel(auxFilter)
+		}
 		return a.auxiliaryChatModel()
 	}
 	if !auxiliaryModelSaved(a.Cfg.ConfigPath, configured) {
 		fallback := a.auxiliaryChatModel()
+		if task == auxReview {
+			fallback = a.auxiliaryModel(auxFilter)
+		}
 		a.noteAuxiliaryFallback(configured, fallback)
 		return fallback
 	}
@@ -126,12 +136,12 @@ func (a *Agent) noteAuxiliaryFallback(configured, fallback string) {
 func (a *Agent) approvalReview(ctx context.Context, tool, args, cwd, purpose, trigger string, sus *SoftSuspicion) (Verdict, error) {
 	since := time.Now()
 	defer a.addTurn(timeReview, since)
-	if dm := strings.TrimSpace(a.Cfg.DecisionModel); dm != "" {
-		c := a.sideClientFor(dm, a.Cfg.DecisionProviderID)
-		return c.ReviewDecision(ctx, dm, a.Cfg.ApprovalPolicy, tool, args, cwd, purpose, trigger, sus, a.Cfg.ApprovalPolicyReplace)
-	}
 	model := a.auxiliaryModel(auxReview)
-	return a.sideClient(model).Review(ctx, model, a.Cfg.ApprovalPolicy, tool, args, cwd, purpose, trigger, sus, a.Cfg.ApprovalPolicyReplace)
+	prefer := ""
+	if dm := strings.TrimSpace(a.Cfg.DecisionModel); dm != "" && model == dm {
+		prefer = a.Cfg.DecisionProviderID
+	}
+	return a.sideClientFor(model, prefer).Review(ctx, model, a.Cfg.ApprovalPolicy, tool, args, cwd, purpose, trigger, sus, a.Cfg.ApprovalPolicyReplace)
 }
 
 // pilotReview is one autopilot supervision call on the side-task model.

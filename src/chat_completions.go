@@ -106,6 +106,16 @@ func chatCompletionsMessages(turns []chatTurn) []map[string]any {
 				parts = append(parts, map[string]any{"type": "text", "text": turn.Text})
 			}
 			for _, p := range turn.Parts {
+				if p.AudioData != "" {
+					parts = append(parts, map[string]any{
+						"type": "input_audio",
+						"input_audio": map[string]any{
+							"data":   p.AudioData,
+							"format": p.AudioFormat,
+						},
+					})
+					continue
+				}
 				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": chatImageURL(p)}})
 			}
 			out = append(out, map[string]any{"role": "user", "content": parts})
@@ -121,7 +131,7 @@ func (c *Client) readChatCompletionsStream(model string, r io.Reader) (Response,
 	var text strings.Builder
 	var thinking strings.Builder
 	visible := false
-	var inTokens, outTokens int64
+	var usage usageInfo
 	calls := map[int]*chatCall{}
 	var order []int
 	err := sseEvents(r, func(event, payload string) error {
@@ -145,11 +155,8 @@ func (c *Client) readChatCompletionsStream(model string, r io.Reader) (Response,
 					} `json:"tool_calls"`
 				} `json:"delta"`
 			} `json:"choices"`
-			Usage *struct {
-				PromptTokens     int64 `json:"prompt_tokens"`
-				CompletionTokens int64 `json:"completion_tokens"`
-			} `json:"usage"`
-			Error json.RawMessage `json:"error"`
+			Usage *chatUsageDetails `json:"usage"`
+			Error json.RawMessage   `json:"error"`
 		}
 		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 			return fmt.Errorf("invalid Chat Completions SSE event: %w", err)
@@ -158,7 +165,7 @@ func (c *Client) readChatCompletionsStream(model string, r io.Reader) (Response,
 			return fmt.Errorf("Chat Completions error: %s", truncate(string(chunk.Error), 800))
 		}
 		if chunk.Usage != nil {
-			inTokens, outTokens = chunk.Usage.PromptTokens, chunk.Usage.CompletionTokens
+			usage = chatUsageToUsage(*chunk.Usage)
 		}
 		for _, choice := range chunk.Choices {
 			if s := choice.Delta.ReasoningContent + choice.Delta.Reasoning; s != "" {
@@ -207,7 +214,7 @@ func (c *Client) readChatCompletionsStream(model string, r io.Reader) (Response,
 	for _, i := range order {
 		callsOut = append(callsOut, *calls[i])
 	}
-	return c.finishChatResponse(model, text.String(), callsOut, inTokens, outTokens, visible), nil
+	return c.finishChatResponseWithUsage(model, text.String(), callsOut, usage, visible), nil
 }
 
 func (c *Client) chatCompletionsJSON(model string, data []byte) (Response, error) {
@@ -224,10 +231,7 @@ func (c *Client) chatCompletionsJSON(model string, data []byte) (Response, error
 				} `json:"tool_calls"`
 			} `json:"message"`
 		} `json:"choices"`
-		Usage *struct {
-			PromptTokens     int64 `json:"prompt_tokens"`
-			CompletionTokens int64 `json:"completion_tokens"`
-		} `json:"usage"`
+		Usage *chatUsageDetails `json:"usage"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return Response{}, fmt.Errorf("invalid Chat Completions answer: %w", err)
@@ -240,9 +244,9 @@ func (c *Client) chatCompletionsJSON(model string, data []byte) (Response, error
 	for _, tc := range msg.ToolCalls {
 		calls = append(calls, chatCall{ID: tc.ID, Name: tc.Function.Name, Arguments: tc.Function.Arguments})
 	}
-	var in, out int64
+	var usage usageInfo
 	if doc.Usage != nil {
-		in, out = doc.Usage.PromptTokens, doc.Usage.CompletionTokens
+		usage = chatUsageToUsage(*doc.Usage)
 	}
-	return c.finishChatResponse(model, msg.Content, calls, in, out, false), nil
+	return c.finishChatResponseWithUsage(model, msg.Content, calls, usage, false), nil
 }

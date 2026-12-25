@@ -250,8 +250,7 @@ func (s *appServer) handleScreenTargets(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *appServer) handleScreenShare(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	pick, stopPick := context.WithTimeout(r.Context(), 3*time.Minute)

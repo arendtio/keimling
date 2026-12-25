@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,13 +28,11 @@ func (h *Host) handleApprovals(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"approvals": h.listApprovals(r.Context())})
+	writeJSON(w, map[string]any{"approvals": h.listApprovals(r.Context())})
 }
 
 func (h *Host) handleApprovalDecide(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -76,9 +75,26 @@ func (h *Host) listApprovals(ctx context.Context) []approvalItem {
 	}
 	h.mu.Unlock()
 	out := []approvalItem{}
-	for _, w := range workers {
-		out = append(out, h.workerApprovals(ctx, w)...)
+	if len(workers) == 0 {
+		return out
 	}
+	// One slow worker must not hold up the others.
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, w := range workers {
+		wg.Add(1)
+		go func(w *hostWorker) {
+			defer wg.Done()
+			items := h.workerApprovals(ctx, w)
+			if len(items) == 0 {
+				return
+			}
+			mu.Lock()
+			out = append(out, items...)
+			mu.Unlock()
+		}(w)
+	}
+	wg.Wait()
 	return out
 }
 

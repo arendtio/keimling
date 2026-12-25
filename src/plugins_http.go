@@ -25,13 +25,11 @@ func (s *appServer) handlePlugins(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"plugins": list})
+	writeJSON(w, map[string]any{"plugins": list})
 }
 
 func (s *appServer) handlePluginAdd(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -52,13 +50,11 @@ func (s *appServer) handlePluginAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyPluginChange(r)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(st)
+	writeJSON(w, st)
 }
 
 func (s *appServer) handlePluginEnabled(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -75,13 +71,11 @@ func (s *appServer) handlePluginEnabled(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.applyPluginChange(r)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(st)
+	writeJSON(w, st)
 }
 
 func (s *appServer) handlePluginUnit(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -99,13 +93,11 @@ func (s *appServer) handlePluginUnit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyPluginChange(r)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(st)
+	writeJSON(w, st)
 }
 
 func (s *appServer) handlePluginRefresh(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -125,13 +117,11 @@ func (s *appServer) handlePluginRefresh(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.applyPluginChange(r)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(st)
+	writeJSON(w, st)
 }
 
 func (s *appServer) handlePluginRemove(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -146,8 +136,7 @@ func (s *appServer) handlePluginRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyPluginChange(r)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": body.ID})
+	writeJSON(w, map[string]any{"ok": true, "id": body.ID})
 }
 
 func (s *appServer) handlePluginCommands(w http.ResponseWriter, r *http.Request) {
@@ -155,13 +144,11 @@ func (s *appServer) handlePluginCommands(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"commands": listPluginCommands()})
+	writeJSON(w, map[string]any{"commands": listPluginCommands()})
 }
 
 func (s *appServer) handlePluginCode(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -189,13 +176,11 @@ func (s *appServer) handlePluginCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyPluginChange(r)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(st)
+	writeJSON(w, st)
 }
 
 func (s *appServer) handlePluginAgent(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -212,6 +197,5 @@ func (s *appServer) handlePluginAgent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"instance": inst})
+	writeJSON(w, map[string]any{"instance": inst})
 }

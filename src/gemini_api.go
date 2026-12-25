@@ -153,6 +153,14 @@ func geminiContents(turns []chatTurn) []map[string]any {
 				parts = append(parts, map[string]any{"text": turn.Text})
 			}
 			for _, p := range turn.Parts {
+				if p.AudioData != "" {
+					mime := "audio/mpeg"
+					if p.AudioFormat == "wav" {
+						mime = "audio/wav"
+					}
+					parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": mime, "data": p.AudioData}})
+					continue
+				}
 				if p.ImageData != "" {
 					parts = append(parts, map[string]any{"inlineData": map[string]any{"mimeType": p.ImageMIME, "data": p.ImageData}})
 				}
@@ -198,11 +206,8 @@ type geminiChunk struct {
 		} `json:"content"`
 		FinishReason string `json:"finishReason"`
 	} `json:"candidates"`
-	UsageMetadata *struct {
-		PromptTokenCount     int64 `json:"promptTokenCount"`
-		CandidatesTokenCount int64 `json:"candidatesTokenCount"`
-	} `json:"usageMetadata"`
-	Error *struct {
+	UsageMetadata *geminiUsageMetadata `json:"usageMetadata"`
+	Error         *struct {
 		Message string `json:"message"`
 		Status  string `json:"status"`
 	} `json:"error"`
@@ -212,7 +217,7 @@ func (c *Client) readGeminiStream(model string, r io.Reader) (Response, error) {
 	start := time.Now()
 	var text, thinking strings.Builder
 	var calls []chatCall
-	var inTokens, outTokens int64
+	var usage usageInfo
 	visible := false
 	err := sseEvents(r, func(event, payload string) error {
 		if strings.TrimSpace(payload) == "" {
@@ -222,7 +227,7 @@ func (c *Client) readGeminiStream(model string, r io.Reader) (Response, error) {
 		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 			return fmt.Errorf("invalid Gemini SSE event: %w", err)
 		}
-		if err := c.consumeGeminiChunk(&chunk, &text, &thinking, &calls, &inTokens, &outTokens, &visible, start); err != nil {
+		if err := c.consumeGeminiChunkWithUsage(&chunk, &text, &thinking, &calls, &usage, &visible, start); err != nil {
 			return err
 		}
 		return nil
@@ -233,16 +238,15 @@ func (c *Client) readGeminiStream(model string, r io.Reader) (Response, error) {
 	if text.Len() == 0 && len(calls) == 0 {
 		return Response{}, fmt.Errorf("Gemini stream ended without content")
 	}
-	return c.finishChatResponse(model, text.String(), calls, inTokens, outTokens, visible), nil
+	return c.finishChatResponseWithUsage(model, text.String(), calls, usage, visible), nil
 }
 
-func (c *Client) consumeGeminiChunk(chunk *geminiChunk, text, thinking *strings.Builder, calls *[]chatCall, inTokens, outTokens *int64, visible *bool, start time.Time) error {
+func (c *Client) consumeGeminiChunkWithUsage(chunk *geminiChunk, text, thinking *strings.Builder, calls *[]chatCall, usage *usageInfo, visible *bool, start time.Time) error {
 	if chunk.Error != nil {
 		return fmt.Errorf("Gemini API error: %s", truncate(chunk.Error.Status+": "+chunk.Error.Message, 800))
 	}
 	if chunk.UsageMetadata != nil {
-		*inTokens = chunk.UsageMetadata.PromptTokenCount
-		*outTokens = chunk.UsageMetadata.CandidatesTokenCount
+		*usage = geminiUsageToUsage(*chunk.UsageMetadata)
 	}
 	for _, cand := range chunk.Candidates {
 		for _, part := range cand.Content.Parts {
@@ -277,6 +281,21 @@ func (c *Client) consumeGeminiChunk(chunk *geminiChunk, text, thinking *strings.
 	return nil
 }
 
+// consumeGeminiChunk is the token-only compatibility entry point.
+func (c *Client) consumeGeminiChunk(chunk *geminiChunk, text, thinking *strings.Builder, calls *[]chatCall, inTokens, outTokens *int64, visible *bool, start time.Time) error {
+	var u usageInfo
+	if err := c.consumeGeminiChunkWithUsage(chunk, text, thinking, calls, &u, visible, start); err != nil {
+		return err
+	}
+	if inTokens != nil {
+		*inTokens = u.InputTokens
+	}
+	if outTokens != nil {
+		*outTokens = u.OutputTokens
+	}
+	return nil
+}
+
 func (c *Client) geminiJSON(model string, data []byte) (Response, error) {
 	// Without ?alt=sse Gemini answers a stream as a JSON array of chunks.
 	if trimmed := strings.TrimSpace(string(data)); strings.HasPrefix(trimmed, "[") {
@@ -286,14 +305,14 @@ func (c *Client) geminiJSON(model string, data []byte) (Response, error) {
 		}
 		var text, thinking strings.Builder
 		var calls []chatCall
-		var inTokens, outTokens int64
+		var usage usageInfo
 		visible := false
 		for i := range chunks {
-			if err := c.consumeGeminiChunk(&chunks[i], &text, &thinking, &calls, &inTokens, &outTokens, &visible, time.Now()); err != nil {
+			if err := c.consumeGeminiChunkWithUsage(&chunks[i], &text, &thinking, &calls, &usage, &visible, time.Now()); err != nil {
 				return Response{}, err
 			}
 		}
-		return c.finishChatResponse(model, text.String(), calls, inTokens, outTokens, false), nil
+		return c.finishChatResponseWithUsage(model, text.String(), calls, usage, false), nil
 	}
 	var chunk geminiChunk
 	if err := json.Unmarshal(data, &chunk); err != nil {
@@ -301,10 +320,10 @@ func (c *Client) geminiJSON(model string, data []byte) (Response, error) {
 	}
 	var text, thinking strings.Builder
 	var calls []chatCall
-	var inTokens, outTokens int64
+	var usage usageInfo
 	visible := false
-	if err := c.consumeGeminiChunk(&chunk, &text, &thinking, &calls, &inTokens, &outTokens, &visible, time.Now()); err != nil {
+	if err := c.consumeGeminiChunkWithUsage(&chunk, &text, &thinking, &calls, &usage, &visible, time.Now()); err != nil {
 		return Response{}, err
 	}
-	return c.finishChatResponse(model, text.String(), calls, inTokens, outTokens, false), nil
+	return c.finishChatResponseWithUsage(model, text.String(), calls, usage, false), nil
 }

@@ -41,86 +41,148 @@ type toolAdmit struct {
 	Reason   string
 }
 
-// beginToolCall applies the grant and approval. Finished means the
-// tool result is already recorded.
+type toolCallPrep struct {
+	gate     toolGate
+	reason   string
+	cwd      string
+	agentRun bool
+	purpose  string
+	trigger  string
+	sus      *SoftSuspicion
+}
+
+// beginToolCall applies the grant and approval for one call.
 func (a *Agent) beginToolCall(ctx context.Context, reader *bufio.Reader, item Item) (toolAdmit, error) {
+	admits, err := a.beginToolCalls(ctx, reader, []Item{item})
+	if err != nil {
+		return toolAdmit{}, err
+	}
+	return admits[0], nil
+}
+
+// beginToolCalls admits a wave of calls: the slow AI reviews run concurrently,
+// while start events, human approval prompts, and go events stay in call order.
+func (a *Agent) beginToolCalls(ctx context.Context, reader *bufio.Reader, items []Item) ([]toolAdmit, error) {
+	admits := make([]toolAdmit, len(items))
+	preps := make([]toolCallPrep, len(items))
+	var reviews []int
+
 	// New steering does not cancel a call that already started: the result arrives,
 	// then the next model round re-plans with the new instruction.
-	if item.CallID == "" {
-		return toolAdmit{}, fmt.Errorf("function call without call_id")
-	}
-	if !a.instanceToolGranted(item.Name) {
-		msg := "not granted to this agent"
+	for i, item := range items {
+		if item.CallID == "" {
+			return nil, fmt.Errorf("function call without call_id")
+		}
+		if !a.instanceToolGranted(item.Name) {
+			msg := "not granted to this agent"
+			if item.Name != "finish_task" && item.Name != "update_plan" {
+				a.presentToolStart(item.Name, item.Arguments)
+			}
+			if err := a.add(map[string]any{"type": "function_call_output", "call_id": item.CallID, "output": msg, "ok": false}); err != nil {
+				return nil, err
+			}
+			a.presentToolResult(item.Name, toolCommandLabel(item.Name, item.Arguments), item.Arguments, msg, "", false, false)
+			admits[i] = toolAdmit{Finished: true}
+			continue
+		}
 		if item.Name != "finish_task" && item.Name != "update_plan" {
 			a.presentToolStart(item.Name, item.Arguments)
 		}
-		if err := a.add(map[string]any{"type": "function_call_output", "call_id": item.CallID, "output": msg, "ok": false}); err != nil {
-			return toolAdmit{}, err
-		}
-		a.presentToolResult(item.Name, toolCommandLabel(item.Name, item.Arguments), item.Arguments, msg, "", false, false)
-		return toolAdmit{Finished: true}, nil
-	}
-	if item.Name != "finish_task" && item.Name != "update_plan" {
-		a.presentToolStart(item.Name, item.Arguments)
-	}
-	a.applyDefinitionApproval()
-	agentRun := strings.TrimSpace(a.Cfg.AgentInstanceID) != ""
-	g := gateToolIn(agentRun, a.Cfg.Mode, item.Name, item.Arguments, mcpToolAlwaysAllowed(a.Cfg.ConfigPath, item.Name), a.Cfg.ToolAsk, a.Cfg.WorkspaceRoot, a.threadDir())
-	reason := g.Reason
-	if g.Review {
-		cwd := a.threadDir()
-		var sus *SoftSuspicion
-		if hit, ok := softSuspicion(item.Name, item.Arguments); ok {
-			sus = &hit
-			a.println("◌ Soft rule", hit.ID, "— reviewer checking for false positive…")
-		}
-		if agentPurposeClears(agentRun, a.Cfg.Mode, a.reviewGrantPurpose(), item.Name, item.Arguments) {
-			g = toolGate{Allow: true}
-		} else {
-			purpose := ""
-			trigger := ""
-			if agentRun {
-				purpose = a.reviewPurpose()
-				trigger = a.reviewTrigger(item.Name, item.Arguments)
+		a.applyDefinitionApproval()
+		agentRun := strings.TrimSpace(a.Cfg.AgentInstanceID) != ""
+		g := gateToolIn(agentRun, a.Cfg.Mode, item.Name, item.Arguments, mcpToolAlwaysAllowed(a.Cfg.ConfigPath, item.Name), a.Cfg.ToolAsk, a.Cfg.WorkspaceRoot, a.threadDir())
+		reason := g.Reason
+		if g.Review {
+			cwd := a.threadDir()
+			var sus *SoftSuspicion
+			if hit, ok := softSuspicion(item.Name, item.Arguments); ok {
+				sus = &hit
+				a.println("◌ Soft rule", hit.ID, "— reviewer checking for false positive…")
 			}
-			a.presentToolReview(item.Name, item.Arguments)
-			verdict, e := a.approvalReview(ctx, item.Name, item.Arguments, cwd, purpose, trigger, sus)
+			if agentPurposeClears(agentRun, a.Cfg.Mode, a.reviewGrantPurpose(), item.Name, item.Arguments) {
+				g = toolGate{Allow: true}
+				reason = ""
+			} else {
+				purpose := ""
+				trigger := ""
+				if agentRun {
+					purpose = a.reviewPurpose()
+					trigger = a.reviewTrigger(item.Name, item.Arguments)
+				}
+				a.presentToolReview(item.Name, item.Arguments)
+				preps[i] = toolCallPrep{
+					gate: g, reason: reason, cwd: cwd, agentRun: agentRun, purpose: purpose, trigger: trigger, sus: sus,
+				}
+				reviews = append(reviews, i)
+				continue
+			}
+		}
+		preps[i] = toolCallPrep{gate: g, reason: reason, agentRun: agentRun}
+	}
+
+	if len(reviews) > 0 {
+		verdicts := make([]Verdict, len(reviews))
+		errs := make([]error, len(reviews))
+		var wg sync.WaitGroup
+		for j, idx := range reviews {
+			item := items[idx]
+			p := preps[idx]
+			wg.Add(1)
+			go func(j int, item Item, p toolCallPrep) {
+				defer wg.Done()
+				verdicts[j], errs[j] = a.approvalReview(ctx, item.Name, item.Arguments, p.cwd, p.purpose, p.trigger, p.sus)
+			}(j, item, p)
+		}
+		wg.Wait()
+		for j, idx := range reviews {
+			p := preps[idx]
+			verdict, e := verdicts[j], errs[j]
 			why := verdict.Reason
 			if e == nil {
-				if sus != nil && why == "" {
-					why = sus.Reason
+				if p.sus != nil && why == "" {
+					why = p.sus.Reason
 				}
 				if why == "" && verdict.Decision != "approve" {
 					why = "review asked for approval"
 				}
 			}
-			g = settleReview(agentRun, a.canAskHuman(ctx, reader), verdict.Decision, why, e)
-		}
-		reason = g.Reason
-	}
-	if g.Ask && reason != "" {
-		a.println("Approval required:", truncate(reason, 240))
-	}
-	if g.Deny {
-		if reason == "" {
-			reason = "auto mode refused this call"
-		}
-		a.println("Approval refused:", truncate(reason, 240))
-	}
-	allowed := g.Allow
-	if g.Ask {
-		a.presentToolAsk(item.Name, item.Arguments)
-		var err error
-		allowed, err = a.waitApproval(ctx, reader, item.Name, toolCommandLabel(item.Name, item.Arguments), reason, renderApprovalPreview(item.Name, item.Arguments))
-		if err != nil {
-			return toolAdmit{}, err
+			g := settleReview(p.agentRun, a.canAskHuman(ctx, reader), verdict.Decision, why, e)
+			preps[idx].gate = g
+			preps[idx].reason = g.Reason
 		}
 	}
-	if allowed {
-		// The gate is done for this call; a parallel wave starts right after.
-		a.presentToolGo(item.Name, item.Arguments)
+
+	for i, item := range items {
+		if admits[i].Finished {
+			continue
+		}
+		p := preps[i]
+		g, reason := p.gate, p.reason
+		if g.Ask && reason != "" {
+			a.println("Approval required:", truncate(reason, 240))
+		}
+		if g.Deny {
+			if reason == "" {
+				reason = "auto mode refused this call"
+			}
+			a.println("Approval refused:", truncate(reason, 240))
+		}
+		allowed := g.Allow
+		if g.Ask {
+			a.presentToolAsk(item.Name, item.Arguments)
+			var err error
+			allowed, err = a.waitApproval(ctx, reader, item.Name, toolCommandLabel(item.Name, item.Arguments), reason, renderApprovalPreview(item.Name, item.Arguments))
+			if err != nil {
+				return nil, err
+			}
+		}
+		if allowed {
+			// The gate is done for this call; a parallel wave starts right after.
+			a.presentToolGo(item.Name, item.Arguments)
+		}
+		admits[i] = toolAdmit{Allowed: allowed, Deny: g.Deny, Reason: reason}
 	}
-	return toolAdmit{Allowed: allowed, Deny: g.Deny, Reason: reason}, nil
+	return admits, nil
 }
 
 func (a *Agent) runFunctionCalls(ctx context.Context, message string, reader *bufio.Reader, items []Item) error {
@@ -163,13 +225,9 @@ func (a *Agent) runFunctionCalls(ctx context.Context, message string, reader *bu
 }
 
 func (a *Agent) runParallelWave(ctx context.Context, message string, reader *bufio.Reader, items []Item) error {
-	admits := make([]toolAdmit, len(items))
-	for i, item := range items {
-		adm, err := a.beginToolCall(ctx, reader, item)
-		if err != nil {
-			return err
-		}
-		admits[i] = adm
+	admits, err := a.beginToolCalls(ctx, reader, items)
+	if err != nil {
+		return err
 	}
 	results := make([]string, len(items))
 	for i, item := range items {
@@ -191,24 +249,52 @@ func (a *Agent) runParallelWave(ctx context.Context, message string, reader *buf
 	}
 	wg.Wait()
 	a.addTurn(timeToolRun, waveStart)
+	posts := make([]struct {
+		result  string
+		raw     string
+		finding *toolFinding
+	}, len(items))
+	var postWG sync.WaitGroup
+	for i, item := range items {
+		if !admits[i].Allowed || admits[i].Finished {
+			continue
+		}
+		postWG.Add(1)
+		go func(i int, item Item) {
+			defer postWG.Done()
+			result := results[i]
+			raw := ""
+			if item.Name == "exec" {
+				raw = result
+				result = a.filterExecResult(ctx, message, item.Arguments, result)
+				result = redactAllSecrets(result, parseExecSecretsForRedact(a, item.Arguments))
+			}
+			var finding *toolFinding
+			if !a.skipToolFindings {
+				finding = a.askToolFinding(ctx, item.Name, item.Arguments, result)
+			}
+			posts[i].result = result
+			posts[i].raw = raw
+			posts[i].finding = finding
+		}(i, item)
+	}
+	postWG.Wait()
 	for i, item := range items {
 		if admits[i].Finished {
 			continue
 		}
 		result := "DENIED by user"
 		raw := ""
+		var finding *toolFinding
 		if admits[i].Deny {
 			result = "DENIED: " + admits[i].Reason
 		}
 		if admits[i].Allowed {
-			result = results[i]
-			if item.Name == "exec" {
-				raw = result
-				result = a.filterExecResult(ctx, message, item.Arguments, result)
-				result = redactAllSecrets(result, parseExecSecretsForRedact(a, item.Arguments))
-			}
+			result = posts[i].result
+			raw = posts[i].raw
+			finding = posts[i].finding
 		}
-		if err := a.recordToolResult(ctx, item, result, raw, admits[i].Allowed); err != nil {
+		if err := a.recordToolResultWithFinding(ctx, item, result, raw, admits[i].Allowed, finding); err != nil {
 			return err
 		}
 	}
@@ -405,6 +491,14 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 		return a.tracingTool(item.Arguments), ""
 	case "trace_log":
 		return a.traceLogTool(item.Arguments), ""
+	case "generate_image", "generate_video", "generate_audio":
+		modality := strings.TrimPrefix(item.Name, "generate_")
+		a.printf("\033[35m◇ Generate\033[0m · %s\n", modality)
+		answer, e := a.runGenerateTool(ctx, modality, item.Arguments)
+		if e != nil {
+			return item.Name + " error: " + e.Error(), ""
+		}
+		return answer, ""
 	default:
 		if defineAgentTool(item.Name) {
 			return a.runDefineAgentTool(item.Name, item.Arguments), ""
@@ -519,6 +613,12 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 }
 
 func (a *Agent) recordToolResult(ctx context.Context, item Item, result, rawExec string, allowed bool) error {
+	return a.recordToolResultWithFinding(ctx, item, result, rawExec, allowed, nil)
+}
+
+// recordToolResultWithFinding records one result; finding may be precomputed by
+// a parallel wave, else it is retained synchronously here.
+func (a *Agent) recordToolResultWithFinding(ctx context.Context, item Item, result, rawExec string, allowed bool, finding *toolFinding) error {
 	toolCmd := toolCommandLabel(item.Name, item.Arguments)
 	toolOK := markToolOK(item.Name, result, rawExec)
 	filteredExec := false
@@ -598,7 +698,11 @@ func (a *Agent) recordToolResult(ctx context.Context, item Item, result, rawExec
 		a.emitScreenOverlay(item)
 	}
 	if allowed && !a.skipToolFindings {
-		a.retainToolFinding(ctx, item.Name, item.Arguments, result)
+		if finding != nil {
+			a.applyToolFinding(finding)
+		} else {
+			a.retainToolFinding(ctx, item.Name, item.Arguments, result)
+		}
 	}
 	return nil
 }

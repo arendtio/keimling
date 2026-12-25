@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"os"
 	"sort"
@@ -68,8 +67,7 @@ func pruneMissingWorkspaces(keep map[string]bool) []WorkspaceMeta {
 // host is focused on stays, even if its folder is gone: removing the place the
 // user is standing in is not a cleanup.
 func (h *Host) handleWorkspacePrune(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	keep := map[string]bool{}
@@ -77,6 +75,5 @@ func (h *Host) handleWorkspacePrune(w http.ResponseWriter, r *http.Request) {
 		keep[id] = true
 	}
 	removed := pruneMissingWorkspaces(keep)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"removed": removed, "count": len(removed)})
+	writeJSON(w, map[string]any{"removed": removed, "count": len(removed)})
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"time"
 )
@@ -17,6 +16,5 @@ func (s *appServer) handleSpend(w http.ResponseWriter, r *http.Request) {
 	gran := normalizeSpendGranularity(r.URL.Query().Get("granularity"))
 	days := parseSpendDays(gran, r.URL.Query().Get("days"))
 	overview := spendOverviewFor(spendDir(), gran, days, time.Now())
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(overview)
+	writeJSON(w, overview)
 }

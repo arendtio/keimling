@@ -524,6 +524,85 @@ func TestContextFillIsTheSameInBothViews(t *testing.T) {
 	}
 }
 
+// A chat without a live agent answers with its last live budget, not with a
+// stale request body from before a compaction.
+func TestIdleContextBudgetKeepsLastLiveBudget(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, session, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := createParkedThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := &Agent{Cfg: Config{WorkspaceID: ws.ID, ThreadID: running.ID, SessionPath: session, ContextLimit: 100000}}
+	fork := &Agent{
+		Cfg:     Config{WorkspaceID: ws.ID, ThreadID: other.ID, SessionPath: threadSessionPath(ws.ID, other.ID), ContextLimit: 100000},
+		History: []json.RawMessage{mustRaw(map[string]any{"role": "user", "content": strings.Repeat("history ", 4000)})},
+	}
+	live := fork.contextBudget()
+	if live.Used <= 0 {
+		t.Fatalf("history has no budget: %+v", live)
+	}
+	// The last request body is from before compaction and much larger.
+	fork.noteSentChat(other.ID, []byte(`{"instructions":"`+strings.Repeat("x", 400000)+`","input":[]}`))
+	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: shell})
+	idle := srv.contextBudgetForView(other.ID)
+	if idle != live {
+		t.Fatalf("idle budget %+v != live %+v", idle, live)
+	}
+	if got := srv.contextBudgetForView("unknown-thread"); got.UsedPct != 0 {
+		t.Fatalf("chat that never ran has a budget: %+v", got)
+	}
+	fork.History = []json.RawMessage{mustRaw(map[string]any{"role": "user", "content": "short"})}
+	after := fork.contextBudget()
+	if got := srv.contextBudgetForView(other.ID); got != after {
+		t.Fatalf("idle budget did not follow the new live budget: %+v vs %+v", got, after)
+	}
+}
+
+// A workspace server never runs on s.agent itself; after a run ends that shell
+// agent still carries its startup history. It must not overwrite the chat's
+// last live budget.
+func TestIdleContextBudgetIgnoresStaleShellAgent(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, session, err := createThread(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := &Agent{
+		Cfg:     Config{WorkspaceID: ws.ID, ThreadID: running.ID, SessionPath: session, ContextLimit: 100000},
+		History: []json.RawMessage{mustRaw(map[string]any{"role": "user", "content": "old startup history"})},
+	}
+	fork := &Agent{
+		Cfg:     Config{WorkspaceID: ws.ID, ThreadID: running.ID, SessionPath: session, ContextLimit: 100000},
+		History: []json.RawMessage{mustRaw(map[string]any{"role": "user", "content": strings.Repeat("history ", 4000)})},
+	}
+	live := fork.contextBudget()
+	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: shell})
+	srv.mu.Lock()
+	srv.runs[running.ID] = &Run{Chat: running.ID, Agent: fork, Cancel: func() {}}
+	srv.mu.Unlock()
+	if got := srv.contextBudgetForView(running.ID); got != live {
+		t.Fatalf("live budget %+v != %+v", got, live)
+	}
+	srv.mu.Lock()
+	delete(srv.runs, running.ID)
+	srv.mu.Unlock()
+	if idle := srv.contextBudgetForView(running.ID); idle != live {
+		t.Fatalf("idle budget %+v != last live %+v", idle, live)
+	}
+}
+
 // A chat is served by the shell agent and by forked ones. The request that was
 // sent last belongs to the chat, so every view finds it — otherwise the context
 // meter drops to 0 % the moment the run ends.

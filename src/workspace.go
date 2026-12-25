@@ -147,7 +147,11 @@ func writeWorkspaceMeta(m WorkspaceMeta) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	bumpWorkspaceListRevision()
+	return nil
 }
 
 func readWorkspaceMeta(id string) (WorkspaceMeta, error) {
@@ -336,6 +340,10 @@ func ensureWorkspaceForRoot(root string) (WorkspaceMeta, error) {
 }
 
 func listWorkspaces() ([]WorkspaceMeta, error) {
+	return cachedWorkspaceList(loadWorkspaces)
+}
+
+func loadWorkspaces() ([]WorkspaceMeta, error) {
 	if _, err := ensureGlobalWorkspace(); err != nil {
 		return nil, err
 	}
@@ -382,6 +390,10 @@ func newThreadID() string {
 }
 
 func listThreads(workspaceID string) ([]ThreadMeta, error) {
+	return cachedThreadList(workspaceID, func() ([]ThreadMeta, error) { return loadThreads(workspaceID) })
+}
+
+func loadThreads(workspaceID string) ([]ThreadMeta, error) {
 	dir := workspaceThreadsDir(workspaceID)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -481,7 +493,11 @@ func writeThreadMetaUnlocked(workspaceID string, m ThreadMeta) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	bumpThreadListRevision()
+	return nil
 }
 
 // updateWorkspaceThreadMeta re-reads the thread file under the meta lock and
@@ -607,7 +623,11 @@ func deleteThreadDir(workspaceID, threadID string) error {
 		}
 		return err
 	}
-	return os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	bumpThreadListRevision()
+	return nil
 }
 
 func ensureActiveThread(workspaceID string) (threadID string, sessionPath string, err error) {

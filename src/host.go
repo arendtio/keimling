@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,12 @@ type hostWorker struct {
 	Handler http.Handler
 	Agent   *Agent
 	cancel  context.CancelFunc
+
+	mu       sync.Mutex
+	inUse    int
+	closed   bool
+	lastUsed time.Time
+	busy     func() bool
 }
 
 func (h *Host) publishLoopback() {
@@ -71,7 +78,10 @@ type Host struct {
 	waking         map[string]bool
 	attached       string
 	focusWorkspace string // sidebar workspace; kept when an agent instance is attached
+	prefsWorkspace string // last workspace written to gui-prefs.json
 	baseURL        string // http://127.0.0.1:port this process serves
+	searchMu       sync.Mutex
+	searchJobs     map[string]*overviewSearchJob
 }
 
 func newHost(secret, configPath string) (*Host, error) {
@@ -86,9 +96,10 @@ func newHost(secret, configPath string) (*Host, error) {
 	// before a resumed watch starts a second copy of the same command.
 	reapStaleWatches()
 	return &Host{
-		secret:  secret,
-		config:  configPath,
-		workers: map[string]*hostWorker{},
+		secret:     secret,
+		config:     configPath,
+		workers:    map[string]*hostWorker{},
+		searchJobs: map[string]*overviewSearchJob{},
 	}, nil
 }
 
@@ -155,6 +166,7 @@ func (h *Host) ensure(key string, start func() (*hostWorker, error)) (*hostWorke
 	}
 	h.workers[key] = w
 	h.mu.Unlock()
+	go h.evictIdleWorkers()
 	return w, nil
 }
 
@@ -168,10 +180,12 @@ func (h *Host) startWorkspace(workspaceID string) (*hostWorker, error) {
 		return nil, err
 	}
 	srv := newAppServer(appServerOpts{AccessSecret: h.secret, Agent: agent})
-	return &hostWorker{
+	w := &hostWorker{
 		Key: workspaceWorkerKey(workspaceID), Kind: "workspace", Ref: workspaceID, Root: meta.Root,
-		Secret: h.secret, Handler: srv.Handler(), Agent: agent, cancel: cancel,
-	}, nil
+		Secret: h.secret, Handler: srv.Handler(), Agent: agent, cancel: cancel, lastUsed: time.Now(),
+	}
+	w.busy = func() bool { return srv.isBusy() || srv.realtimeCallOpen() }
+	return w, nil
 }
 
 func (h *Host) startAgent(instanceID string) (*hostWorker, error) {
@@ -188,10 +202,12 @@ func (h *Host) startAgent(instanceID string) (*hostWorker, error) {
 		return nil, err
 	}
 	srv := newAppServer(appServerOpts{AccessSecret: h.secret, Agent: agent})
-	return &hostWorker{
+	w := &hostWorker{
 		Key: agentWorkerKey(instanceID), Kind: "agent", Ref: instanceID, Root: ws.Root,
-		Secret: h.secret, Handler: srv.Handler(), Agent: agent, cancel: cancel,
-	}, nil
+		Secret: h.secret, Handler: srv.Handler(), Agent: agent, cancel: cancel, lastUsed: time.Now(),
+	}
+	w.busy = func() bool { return srv.isBusy() || srv.realtimeCallOpen() }
+	return w, nil
 }
 
 func closeWorker(w *hostWorker) {
@@ -228,11 +244,99 @@ func closeWorker(w *hostWorker) {
 	}
 }
 
+const maxCachedWorkers = 8
+
+func workerHasActiveWatches(w *hostWorker) bool {
+	if w == nil || w.Agent == nil {
+		return false
+	}
+	if id := strings.TrimSpace(w.Agent.Cfg.AgentInstanceID); id != "" {
+		_, ok := watchHubs.Load(id)
+		return ok
+	}
+	ws := strings.TrimSpace(w.Agent.Cfg.WorkspaceID)
+	if ws == "" {
+		return false
+	}
+	active := false
+	watchHubs.Range(func(k, v any) bool {
+		if key, ok := k.(string); ok && strings.HasPrefix(key, "thread:"+ws+"/") {
+			active = true
+			return false
+		}
+		return true
+	})
+	return active
+}
+
+func (h *Host) evictIdleWorkers() {
+	h.mu.Lock()
+	excess := len(h.workers) - maxCachedWorkers
+	if excess <= 0 {
+		h.mu.Unlock()
+		return
+	}
+	type candidate struct {
+		key  string
+		w    *hostWorker
+		used time.Time
+	}
+	var candidates []candidate
+	for key, w := range h.workers {
+		if key == h.attached || w == nil || w.Handler == nil || workerHasActiveWatches(w) {
+			continue
+		}
+		if w.busy != nil && w.busy() {
+			continue
+		}
+		w.mu.Lock()
+		if !w.closed && w.inUse == 0 {
+			candidates = append(candidates, candidate{key: key, w: w, used: w.lastUsed})
+		}
+		w.mu.Unlock()
+	}
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i].used.Before(candidates[j].used) })
+	var closeList []*hostWorker
+	for _, c := range candidates {
+		if len(closeList) >= excess {
+			break
+		}
+		w := c.w
+		w.mu.Lock()
+		if !w.closed && w.inUse == 0 {
+			w.closed = true
+			if h.workers[c.key] == w {
+				delete(h.workers, c.key)
+			}
+			closeList = append(closeList, w)
+		}
+		w.mu.Unlock()
+	}
+	h.mu.Unlock()
+	for _, w := range closeList {
+		closeWorker(w)
+	}
+}
+
 func (h *Host) serveWorker(w *hostWorker, rw http.ResponseWriter, req *http.Request) {
 	if w == nil || w.Handler == nil {
 		http.Error(rw, "workspace is not running", http.StatusServiceUnavailable)
 		return
 	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		http.Error(rw, "workspace is not running", http.StatusServiceUnavailable)
+		return
+	}
+	w.inUse++
+	w.lastUsed = time.Now()
+	w.mu.Unlock()
+	defer func() {
+		w.mu.Lock()
+		w.inUse--
+		w.mu.Unlock()
+	}()
 	req.Header.Set("Authorization", "Bearer "+w.Secret)
 	w.Handler.ServeHTTP(rw, req)
 }
@@ -336,8 +440,14 @@ func (h *Host) Attach(ctx context.Context, workspaceID string) error {
 	h.mu.Lock()
 	h.attached = w.Key
 	h.focusWorkspace = w.Ref
+	writePrefs := h.prefsWorkspace != w.Ref
+	if writePrefs {
+		h.prefsWorkspace = w.Ref
+	}
 	h.mu.Unlock()
-	_ = mergeGuiPrefsWorkspace(h.config, w.Ref)
+	if writePrefs {
+		_ = mergeGuiPrefsWorkspace(h.config, w.Ref)
+	}
 	return nil
 }
 
@@ -375,8 +485,9 @@ func (h *Host) focusWorkspaceID() string {
 }
 
 type workerPulse struct {
-	Busy bool
-	Call bool
+	Busy           bool
+	Call           bool
+	RunningThreads []string
 }
 
 func (h *Host) workerPulse(ctx context.Context, w *hostWorker) workerPulse {
@@ -389,11 +500,12 @@ func (h *Host) workerPulse(ctx context.Context, w *hostWorker) workerPulse {
 	}
 	defer res.Body.Close()
 	var body struct {
-		State string `json:"state"`
-		Call  bool   `json:"call"`
+		State          string   `json:"state"`
+		Call           bool     `json:"call"`
+		RunningThreads []string `json:"running_threads"`
 	}
 	_ = json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&body)
-	return workerPulse{Busy: body.State == "running", Call: body.Call}
+	return workerPulse{Busy: body.State == "running", Call: body.Call, RunningThreads: body.RunningThreads}
 }
 
 func (h *Host) workersBusy(ctx context.Context, workers map[string]*hostWorker) map[string]bool {
@@ -523,6 +635,8 @@ func (h *Host) Handler() http.Handler {
 	mux.Handle("/api/agents/recipes/tests/delete", auth(h.handleDefinitionTestDelete))
 	mux.Handle("/api/agents/recipes/tests/run", auth(h.handleDefinitionTestRun))
 	mux.Handle("/api/agents/instances", auth(h.handleAgentInstances))
+	mux.Handle("/api/overview", auth(h.handleOverview))
+	mux.Handle("/api/overview/search", auth(h.handleOverviewSearch))
 	mux.Handle("/api/agents/instances/attach", auth(h.handleAgentAttach))
 	mux.Handle("/api/agents/instances/stop", auth(h.handleAgentStop))
 	mux.Handle("/api/agents/instances/reset", auth(h.handleAgentReset))
@@ -606,8 +720,7 @@ func (h *Host) handleWorkspaces(w http.ResponseWriter, r *http.Request) {
 			"instructions": m.Instructions,
 		})
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"current": cur, "workspaces": out})
+	writeJSON(w, map[string]any{"current": cur, "workspaces": out})
 }
 
 func (h *Host) handleHostThreads(w http.ResponseWriter, r *http.Request) {
@@ -646,8 +759,7 @@ func (h *Host) handleHostThreads(w http.ResponseWriter, r *http.Request) {
 		for i := range list {
 			list[i].Active = current != "" && list[i].ID == current
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"workspace_id": wsID,
 			"current":      current,
 			"state":        "idle",
@@ -696,8 +808,7 @@ func (h *Host) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	}
 	msgs := sessionMessages(events, 120)
 	annotateBranchMessages(path, msgs, lines)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"thread_id":    id,
 		"workspace_id": wsID,
 		"preview":      true,
@@ -707,8 +818,7 @@ func (h *Host) handleThreadView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleThreadDeliver(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !requirePost(w, r) {
 		return
 	}
 	var body struct {
@@ -747,111 +857,26 @@ func (h *Host) handleThreadDeliver(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) handleWorkspaceOpen(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var body struct {
-		Path string `json:"path"`
-		Name string `json:"name"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
-		return
-	}
-	ws, err := ensureWorkspaceNamed(body.Path, body.Name)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	h.respondAttach(w, ws.ID)
+	handleWorkspaceOpenRequest(w, r, h.respondAttach)
 }
 
 func (h *Host) handleWorkspaceRename(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var body struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
-		return
-	}
-	ws, err := renameWorkspace(body.ID, body.Name)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(ws)
+	handleWorkspaceRenameRequest(w, r)
 }
 
 func (h *Host) handleWorkspaceRestore(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var body struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
-		http.Error(w, "id required", http.StatusBadRequest)
-		return
-	}
-	if err := showWorkspace(body.ID); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": strings.TrimSpace(body.ID)})
+	handleWorkspaceRestoreRequest(w, r)
 }
 
 func (h *Host) handleWorkspaceSwitch(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var body struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
-		http.Error(w, "id required", http.StatusBadRequest)
-		return
-	}
-	id := strings.TrimSpace(body.ID)
-	if _, err := readOpenWorkspaceMeta(id); err != nil {
-		http.Error(w, "unknown workspace", http.StatusNotFound)
-		return
-	}
-	h.respondAttach(w, id)
+	handleWorkspaceSwitchRequest(w, r, func(id string) error {
+		_, err := readOpenWorkspaceMeta(id)
+		return err
+	}, h.respondAttach)
 }
 
 func (h *Host) handleWorkspaceHide(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var body struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
-		http.Error(w, "id required", http.StatusBadRequest)
-		return
-	}
-	id := strings.TrimSpace(body.ID)
-	if id == h.focusWorkspaceID() {
-		http.Error(w, "switch to another workspace before removing this one from the menu", http.StatusBadRequest)
-		return
-	}
-	if err := hideWorkspace(id); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id})
+	handleWorkspaceHideRequest(w, r, h.focusWorkspaceID())
 }
 
 func (h *Host) respondAttach(w http.ResponseWriter, id string) {
@@ -861,8 +886,7 @@ func (h *Host) respondAttach(w http.ResponseWriter, id string) {
 		writeAttachErr(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, map[string]any{
 		"ok":       true,
 		"id":       id,
 		"relaunch": false,

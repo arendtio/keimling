@@ -86,6 +86,13 @@ Settings changes that must survive restart go through `persistAgentConfig` → `
 - **Busy input:** while the agent runs, GUI may **queue/steer** text (and voice→transcript); Interrupt stops the run.
 - **Exec tool UI:** collapsed by default; expanded = Command / Raw / Filtered (filtered only when actually filtered).
 
+## Engineering practices
+
+- **Explicit requirements:** record requirements that were stated explicitly in the request (for example in `requirements/` or the task notes) instead of leaving them implicit.
+- **No silent fallbacks:** when something fails, report the failure clearly as an error. Do not add a fallback that could hide the failure. Any exception must be documented where the fallback lives.
+- **DRY:** keep shared behaviour in one place so a bug fix reaches every caller instead of being repeated.
+- **Bug fixes:** before changing code, decide how you will test that the fix really works; afterwards, check that every place where the bug occurred has been corrected.
+
 ## Working a plan
 
 - A multi-step task gets a plan (`update_plan`) with milestones a reader could check. Three to seven is

@@ -81,25 +81,6 @@ func (c *providerBudgetCache) invalidate() {
 	c.fetchedAt = time.Time{}
 }
 
-func estimateSessionUSD(inputTokens, outputTokens int64, m *providerModel) (*float64, bool) {
-	if m == nil {
-		return nil, false
-	}
-	pin, okIn := parseUSDPerToken(m.PromptPrice)
-	pout, okOut := parseUSDPerToken(m.CompletionPrice)
-	if !okIn && !okOut {
-		return nil, false
-	}
-	var usd float64
-	if okIn {
-		usd += float64(inputTokens) * pin
-	}
-	if okOut {
-		usd += float64(outputTokens) * pout
-	}
-	return &usd, true
-}
-
 func fetchProviderBudget(ctx context.Context, kind, baseURL, apiKey, managementKey string) providerBudgetInfo {
 	info := providerBudgetInfo{Kind: kind}
 	switch kind {
@@ -204,29 +185,34 @@ func providerRootURL(baseURL string) string {
 	return strings.TrimRight(base, "/")
 }
 
+var providerHTTPClient = &http.Client{Timeout: 12 * time.Second}
+
+func fetchProviderJSON(ctx context.Context, rawURL, apiKey string, limit int64) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	res, err := providerHTTPClient.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit))
+	return b, res.StatusCode, err
+}
+
 func fetchOpenRouterKeyBudget(ctx context.Context, baseURL, apiKey string) (remaining, limit, usage *float64, err error) {
 	root := providerRootURL(baseURL)
 	if root == "" {
 		root = "https://openrouter.ai"
 	}
-	url := root + "/api/v1/key"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	b, status, err := fetchProviderJSON(ctx, root+"/api/v1/key", apiKey, 1<<20)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	client := &http.Client{Timeout: 12 * time.Second}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if res.StatusCode != http.StatusOK {
-		return nil, nil, nil, fmt.Errorf("openrouter key HTTP %d: %s", res.StatusCode, truncate(string(b), 200))
+	if status != http.StatusOK {
+		return nil, nil, nil, fmt.Errorf("openrouter key HTTP %d: %s", status, truncate(string(b), 200))
 	}
 	var doc struct {
 		Data struct {
@@ -246,23 +232,12 @@ func fetchOpenRouterAccount(ctx context.Context, baseURL, managementKey string) 
 	if root == "" {
 		root = "https://openrouter.ai"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/api/v1/credits", nil)
+	b, status, err := fetchProviderJSON(ctx, root+"/api/v1/credits", managementKey, 1<<20)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+managementKey)
-	client := &http.Client{Timeout: 12 * time.Second}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if err != nil {
-		return nil, err
-	}
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("openrouter credits HTTP %d: %s", res.StatusCode, truncate(string(b), 200))
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("openrouter credits HTTP %d: %s", status, truncate(string(b), 200))
 	}
 	var doc struct {
 		Data struct {
@@ -290,23 +265,12 @@ func fetchLiteLLMKeyBudget(ctx context.Context, baseURL, apiKey string) (remaini
 		return nil, nil, nil, fmt.Errorf("litellm base url required")
 	}
 	// The key in Authorization is the key being read. It is not put in the URL.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/key/info", nil)
+	b, status, err := fetchProviderJSON(ctx, root+"/key/info", apiKey, 1<<20)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	client := &http.Client{Timeout: 12 * time.Second}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if res.StatusCode != http.StatusOK {
-		return nil, nil, nil, fmt.Errorf("litellm key/info HTTP %d: %s", res.StatusCode, truncate(string(b), 200))
+	if status != http.StatusOK {
+		return nil, nil, nil, fmt.Errorf("litellm key/info HTTP %d: %s", status, truncate(string(b), 200))
 	}
 	var doc struct {
 		Info *struct {

@@ -16,16 +16,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 type Client struct {
-	APIKey        string
-	BaseURL       string
-	HTTP          *http.Client
-	InputTokens   int64
-	OutputTokens  int64
+	APIKey       string
+	BaseURL      string
+	HTTP         *http.Client
+	InputTokens  int64
+	OutputTokens int64
+	// session is shared by the clients of one process/session, including a
+	// forked run client, so session spend does not reset when a run starts.
+	session       *sessionUsage
 	LastMainUsage MainUsage
 	StreamText    func(string)
 	// StreamThinking is the readable reasoning text as it arrives.
@@ -52,6 +56,79 @@ type Client struct {
 	offeredToolNames []string
 }
 
+type sessionUsage struct {
+	input  atomic.Int64
+	output atomic.Int64
+}
+
+func newSessionUsage(input, output int64) *sessionUsage {
+	u := &sessionUsage{}
+	u.input.Store(input)
+	u.output.Store(output)
+	return u
+}
+
+func (u *sessionUsage) add(input, output int64) {
+	if u == nil {
+		return
+	}
+	if input != 0 {
+		u.input.Add(input)
+	}
+	if output != 0 {
+		u.output.Add(output)
+	}
+}
+
+func (u *sessionUsage) totals() (int64, int64) {
+	if u == nil {
+		return 0, 0
+	}
+	return u.input.Load(), u.output.Load()
+}
+
+// addUsage accounts one response on this client and on the shared session.
+func (c *Client) addUsage(inputTokens, outputTokens int64) {
+	if c == nil {
+		return
+	}
+	c.InputTokens += inputTokens
+	c.OutputTokens += outputTokens
+	c.session.add(inputTokens, outputTokens)
+}
+
+func (c *Client) sessionTotals() (int64, int64) {
+	if c == nil {
+		return 0, 0
+	}
+	if c.session != nil {
+		return c.session.totals()
+	}
+	return c.InputTokens, c.OutputTokens
+}
+
+// accountUsage accounts one completed response on the shared session counters
+// and reports its detailed usage to the spend ledger hook.
+func (c *Client) accountUsage(call, model string, u usageInfo) {
+	if c == nil {
+		return
+	}
+	if u.Requests == 0 {
+		u.Requests = 1
+	}
+	c.addUsage(u.InputTokens, u.OutputTokens)
+	if c.Spend == nil {
+		return
+	}
+	rec := spendRecord{
+		Provider: detectProviderKind(c.BaseURL, ""),
+		Model:    model,
+		Call:     call,
+	}
+	rec.setUsage(u)
+	c.Spend(rec)
+}
+
 // spendUsage reports the usage of one completed response to the ledger hook.
 func (c *Client) spendUsage(call, model string, inputTokens, outputTokens int64) {
 	if c == nil || c.Spend == nil || (inputTokens <= 0 && outputTokens <= 0) {
@@ -61,13 +138,14 @@ func (c *Client) spendUsage(call, model string, inputTokens, outputTokens int64)
 		Provider:     detectProviderKind(c.BaseURL, ""),
 		Model:        model,
 		Call:         call,
+		Requests:     1,
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
 	})
 }
 
 func NewClient(key string) *Client {
-	return &Client{APIKey: key, BaseURL: defaultBaseURL, HTTP: &http.Client{Timeout: 180 * time.Second}}
+	return &Client{APIKey: key, BaseURL: defaultBaseURL, HTTP: &http.Client{Timeout: 180 * time.Second}, session: newSessionUsage(0, 0)}
 }
 
 type MainUsage struct {
@@ -86,16 +164,7 @@ type Response struct {
 	Error        json.RawMessage   `json:"error"`
 	Incomplete   json.RawMessage   `json:"incomplete_details"`
 	Output       []json.RawMessage `json:"output"`
-	Usage        struct {
-		InputTokens  int64 `json:"input_tokens"`
-		OutputTokens int64 `json:"output_tokens"`
-		InputDetails struct {
-			CachedTokens int64 `json:"cached_tokens"`
-		} `json:"input_tokens_details"`
-		OutputDetails struct {
-			ReasoningTokens int64 `json:"reasoning_tokens"`
-		} `json:"output_tokens_details"`
-	} `json:"usage"`
+	Usage        responseUsage     `json:"usage"`
 }
 type Item struct {
 	Type      string `json:"type"`
@@ -137,7 +206,12 @@ func definitions(web, filterOutput bool, extra ...[]map[string]any) []map[string
 	tools = append(tools, toolDef("read_history", "Read verbatim journal events for a section id from search_history, or for an event range. Returns up to 20 events per call; continue from the next start_event for more. Prefer this over summarizing a fact from memory: the original wording is the source.", map[string]any{"section_id": str("Section ID from search_history, or empty"), "start_event": map[string]any{"type": "integer"}, "count": map[string]any{"type": "integer"}}, "section_id", "start_event", "count"))
 	tools = append(tools, toolDef("activate_skill", "Load the full Agent Skill instructions (SKILL.md body) by name from the catalog in <agent_skills>. Use when a listed skill matches the current task before improvising.", map[string]any{"name": str("Skill name from the catalog")}, "name"))
 	tools = append(tools, toolDef("read_skill_file", "Read one file inside a skill. name already selects the skill directory. path is a file inside that directory, for example SKILL.md, references/guide.md, or scripts/helper.sh. Do not put skills/ or the skill name in path.", map[string]any{"name": str("Catalog skill name. This selects the directory."), "path": str("File inside that directory. No skills/ prefix and no skill name. Example: scripts/helper.sh")}, "name", "path"))
-	tools = append(tools, toolDef("delegate", "Solve one bounded, self-contained reasoning task using an independent model without tools or main conversation history. It cannot call MCP, read files, or run commands; put the text in source or context. Set tools=all only when the task needs tool calls: it then runs as a subagent with the caller's granted tools, still under the caller's approvals, and returns only its final answer. Use only for a judgment, a summary, or a second opinion that is not a filter, a map, or a field read. A lookup, a projection, or a short quote is data_processing or read_file. Never delegate trivial work or tasks needing shell/web. Include all necessary non-secret context explicitly. Results are unverified evidence, not approvals. No recursion. image is the path of one attached picture, or an empty string. When image is set, task is the user's question in the user's words. Do not rewrite it into a detailed description. context is the earlier conversation that question depends on, or empty. The picture is sent only on this call and the reply is text. Call again with the same path for another question. Pass profile fast when image is set. source is a file path, a tool ref such as r1, a history section id such as task-1, a chat in any workspace as chat:workspace/thread, or an empty string. A chat reference is read-only. When source is set, do not paste that text into context. The harness reads it and sends it only on this call. A larger source is split by records and the answers are combined.", map[string]any{"task": str("When image is set, the user's question in the user's words, unchanged. Otherwise a precise self-contained question."), "context": str("When image is set, earlier facts the question depends on, such as a preference the user already stated. When source is set, a short note, or empty. Do not paste the source text. No secrets."), "profile": str("fast, balanced, or deep. Pass fast when image is set."), "image": str("Path of one attached picture, or an empty string when this task has no picture."), "source": str("File path, tool ref, history section id, or chat:workspace/thread to read for this question, or an empty string. A chat reference is read-only."), "tools": str("none (default) keeps one model call; all runs a subagent with the caller's granted tools.")}, "task", "context", "profile", "image", "source", "tools"))
+	tools = append(tools, toolDef("delegate", "Solve one bounded, self-contained reasoning task using an independent model without tools or main conversation history. It cannot call MCP, read files, or run commands; put the text in source or context. Set tools=all only when the task needs tool calls: it then runs as a subagent with the caller's granted tools, still under the caller's approvals, and returns only its final answer. Use only for a judgment, a summary, or a second opinion that is not a filter, a map, or a field read. A lookup, a projection, or a short quote is data_processing or read_file. Never delegate trivial work or tasks needing shell/web. Include all necessary non-secret context explicitly. Results are unverified evidence, not approvals. No recursion. image is the path of one attached picture, or an empty string. When image is set, task is the user's question in the user's words. Do not rewrite it into a detailed description. context is the earlier conversation that question depends on, or empty. The picture is sent only on this call and the reply is text. Call again with the same path for another question. Pass profile fast when image is set. source is a file path, a tool ref such as r1, a history section id such as task-1, a chat in any workspace as chat:workspace/thread, or an empty string. A chat reference is read-only. When source is set, do not paste that text into context. The harness reads it and sends it only on this call. A larger source is split by records and the answers are combined. model selects a configured model enabled for delegate; image generation models save an image file, video models a video file, audio models an audio file, returning the path. modality picks image, video, or audio when the selected model supports more than one. voice is the audio voice (default alloy). audio is the path of an attached audio file for a model that hears audio. Generation models can take image and audio paths as reference inputs when the model supports them.", map[string]any{"task": str("When image is set, the user's question in the user's words, unchanged. Otherwise a precise self-contained question. For generation models, the generation prompt."), "context": str("When image is set, earlier facts the question depends on, such as a preference the user already stated. When source is set, a short note, or empty. Do not paste the source text. No secrets."), "profile": str("fast, balanced, or deep. Pass fast when image is set."), "image": str("Path of one attached picture, or an empty string when this task has no picture."), "source": str("File path, tool ref, history section id, or chat:workspace/thread to read for this question, or an empty string. A chat reference is read-only."), "tools": str("none (default) keeps one model call; all runs a subagent with the caller's granted tools."), "model": str("Optional configured model id enabled for delegate. Empty uses the active chat model (or image-analysis model for an image)."), "modality": str("Optional image, video, or audio for a generation model; empty infers it from the model capabilities."), "voice": str("Optional provider-specific voice, e.g. Bella for ElevenLabs or alloy for OpenAI. Empty omits the field."), "audio": str("Optional path of one audio file for a model that hears audio.")}, "task", "context", "profile", "image", "source", "tools", "model", "modality", "voice", "audio"))
+	tools = append(tools,
+		toolDef("generate_image", "Generate an image file from a prompt using the configured image generation model. Optional image and audio paths are reference inputs when the model supports them. Returns the saved file path under generated/.", map[string]any{"prompt": str("What to generate"), "image": str("Path of one reference picture, or an empty string."), "audio": str("Path of one reference audio file, or an empty string.")}, "prompt", "image", "audio"),
+		toolDef("generate_video", "Generate a video file from a prompt using the configured video generation model. Optional image and audio paths are reference inputs when the model supports them. Returns the saved file path under generated/.", map[string]any{"prompt": str("What to generate"), "image": str("Path of one reference picture, or an empty string."), "audio": str("Path of one reference audio file, or an empty string.")}, "prompt", "image", "audio"),
+		toolDef("generate_audio", "Generate an audio file from a prompt using the configured audio generation model. Optional image and audio paths are reference inputs when the model supports them. Returns the saved file path under generated/.", map[string]any{"prompt": str("What to generate"), "image": str("Path of one reference picture, or an empty string."), "audio": str("Path of one reference audio file, or an empty string."), "voice": str("Optional provider-specific voice, or an empty string.")}, "prompt", "image", "audio", "voice"),
+	)
 	tools = append(tools,
 		toolDef("update_plan", "For multi-step tasks create or update a concise checkpoint plan, using pending/in_progress/done statuses. Use this to keep working autonomously.", map[string]any{"steps": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"step": str("Milestone"), "status": str("pending, in_progress, or done")}, "required": []string{"step", "status"}, "additionalProperties": false}}}, "steps"),
 		toolDef("finish_task", "Explicitly end an autonomous task only when verified complete (done) or blocked and user guidance is required (blocked). This call ends the run, so its summary is the last thing the user sees: start with the answer to the user's original request (the result it asked for), then the report of what changed, the artifact path or commit, what you verified, and what stays open. A finished plan is not an answer. blocked needs one precise question.", map[string]any{"status": str("done or blocked"), "summary": str("The answer to the user's original request, then the closing report for done (what changed, artifact, verification, open points), or one precise question for blocked")}, "status", "summary"),
@@ -312,9 +386,7 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 					return out, e
 				}
 				// Account every successful HTTP response once, including failed generations.
-				c.InputTokens += out.Usage.InputTokens
-				c.OutputTokens += out.Usage.OutputTokens
-				c.spendUsage("chat", model, out.Usage.InputTokens, out.Usage.OutputTokens)
+				c.accountUsage("chat", model, responseUsageToUsage(out.Usage))
 				if out.Usage.InputTokens > 0 || out.Usage.OutputTokens > 0 {
 					c.LastMainUsage = MainUsage{Available: true, InputTokens: out.Usage.InputTokens, OutputTokens: out.Usage.OutputTokens, CachedTokens: out.Usage.InputDetails.CachedTokens, ReasoningTokens: out.Usage.OutputDetails.ReasoningTokens, EstimatedBefore: estimatedBefore}
 				}
@@ -598,9 +670,7 @@ func (c *Client) Summarize(ctx context.Context, model, source string, targetToke
 				if summary == "" {
 					return "", fmt.Errorf("summarization returned no text")
 				}
-				c.InputTokens += parsed.Usage.InputTokens
-				c.OutputTokens += parsed.Usage.OutputTokens
-				c.spendUsage("compaction", model, parsed.Usage.InputTokens, parsed.Usage.OutputTokens)
+				c.accountUsage("compaction", model, responseUsageToUsage(parsed.Usage))
 				return summary, nil
 			}
 		}
@@ -690,8 +760,6 @@ func (c *Client) FilterOutput(ctx context.Context, model, task, command, focus, 
 	if text == "" {
 		return "", fmt.Errorf("empty filtered output")
 	}
-	c.InputTokens += parsed.Usage.InputTokens
-	c.OutputTokens += parsed.Usage.OutputTokens
-	c.spendUsage("filter", model, parsed.Usage.InputTokens, parsed.Usage.OutputTokens)
+	c.accountUsage("filter", model, responseUsageToUsage(parsed.Usage))
 	return text, nil
 }

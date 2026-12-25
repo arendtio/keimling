@@ -19,9 +19,17 @@ func runAppServer(listen, secret string, agent *Agent) error {
 		Handler:           newAppServer(appServerOpts{AccessSecret: secret, Agent: agent}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	return serveHTTP(srv, func() {
+		fmt.Fprintf(os.Stderr, "keimling server listening on http://%s/\n", listen)
+	}, nil)
+}
+
+func serveHTTP(srv *http.Server, announce func(), onShutdown func()) error {
 	errCh := make(chan error, 1)
 	go func() {
-		fmt.Fprintf(os.Stderr, "keimling server listening on http://%s/\n", listen)
+		if announce != nil {
+			announce()
+		}
 		err := srv.ListenAndServe()
 		if err == http.ErrServerClosed {
 			errCh <- nil
@@ -39,6 +47,9 @@ func runAppServer(listen, secret string, agent *Agent) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
+		if onShutdown != nil {
+			onShutdown()
+		}
 		return <-errCh
 	}
 }

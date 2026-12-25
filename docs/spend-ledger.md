@@ -21,22 +21,40 @@ Two prefixes, one JSONL file per month, one JSON object per line:
 
 | File | Written when | Content |
 | --- | --- | --- |
-| `spend-YYYY-MM.jsonl` | A model response arrives | `time`, `provider`, `model`, `call`, `input_tokens`, `output_tokens`, `usd`, `priced` |
+| `spend-YYYY-MM.jsonl` | A model response arrives | `time`, `provider`, `model`, `call`, `requests`, `input_tokens`, `output_tokens`, detailed token buckets, `provider_cost_usd`, `usd`, `priced`, `cost_source` |
 | `budget-YYYY-MM.jsonl` | A provider budget fetch really happens | `time`, `provider`, `kind`, `remaining_usd`, `limit_usd`, `usage_usd`, `account_remaining_usd` |
 
 Example spend line:
 
 ```json
-{"time":"2026-11-21T18:04:12Z","provider":"openrouter","model":"vendor/model","call":"chat","input_tokens":18342,"output_tokens":911,"usd":0.0412,"priced":true}
+{"time":"2026-11-21T18:04:12Z","provider":"openrouter","model":"vendor/model","call":"chat","requests":1,"input_tokens":18342,"output_tokens":911,"cached_read_tokens":12000,"reasoning_tokens":40,"provider_cost_usd":0.0412,"usd":0.0412,"priced":true,"cost_source":"provider"}
 ```
 
 Rules:
 
-- `time` is UTC in RFC3339. `call` is `chat`, `compaction`, or `filter`.
-- `usd` comes from the model prices saved under Settings → Models
-  (`prompt_price` / `completion_price`, USD per token). A model without saved
-  prices still gets a record, with `"priced": false` and no `usd` field — there
-  are no estimated numbers.
+- `time` is UTC in RFC3339. `call` is `chat`, `compaction`, `filter`, `search`, `delegate`, `generation`, `review`, or `autopilot`.
+- Approval review calls record their usage/cost as `review` on the Responses path; other wire formats share the normal response accounting.
+- Image, video, and audio generation calls write one `generation` record per
+  completed call. A provider-reported `usage` block (`cost`, token buckets) on
+  the image response, chat-audio stream, or video poll response is recorded;
+  otherwise `requests: 1` lets configured request prices estimate the call,
+  and a model without usable prices stays unpriced.
+- Detailed token buckets are optional and recorded when the provider reports
+  them: `cached_read_tokens`, `cache_write_tokens` (5m/default), `cache_write_1h_tokens`,
+  `audio_cache_tokens`, `image_input_tokens`, `audio_input_tokens`,
+  `image_output_tokens`, `audio_output_tokens`, `reasoning_tokens`, and
+  `web_search_requests`.
+- `usd` prefers provider-reported cost (`usage.cost`, recorded in
+  `provider_cost_usd`, `cost_source: "provider"`). Otherwise it is estimated
+  from the full model pricing saved under Settings → Models
+  (`cost_source: "estimated"`): per-request fee, prompt/completion tokens,
+  cache read/write/1h/audio cache, image/audio input and output tokens,
+  internal reasoning, web search, and conditional pricing overrides
+  (`min_prompt_tokens` and UTC time windows). A model without usable prices
+  still gets a record, with `"priced": false` and no `usd` field — there are no
+  invented numbers.
+- A request-only model (for example a fixed price per call with zero tokens)
+  still gets a record because every response carries `requests: 1`.
 - Budget lines are written only on a real provider fetch: OpenRouter
   `/api/v1/key` and `/api/v1/credits`, LiteLLM `/key/info`. A cache hit within
   the 90 s TTL writes nothing, and a provider without a budget endpoint
