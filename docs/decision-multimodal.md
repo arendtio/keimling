@@ -221,6 +221,13 @@ to it.
 - Older saved models without the new capability flags are not guessed from
   their names; Settings shows a warning and the delegate error names the missing
   flags so the user can set them there.
+- Text to speech: catalog voice metadata and default voice are saved on speech
+  models; Settings shows the Text-to-speech voice choice and sends `speech_voice`.
+  `/api/speech` resolves configured voice -> model default -> first catalog voice
+  -> fallback, and records one `speech` ledger record under the calling chat's
+  thread using spoken characters and prompt price. Delegate/subagent, approval
+  review, and media generation calls share the calling chat's client and ledger
+  thread (`generation_spend_test.go`), so their costs appear in that chat's spend.
 - Chaining: generated images work as delegate image input; generated audio
   works as delegate audio input for models with `hears_audio` (converted for
   Responses, Chat Completions, and Gemini; Anthropic Messages skips audio).

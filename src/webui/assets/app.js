@@ -341,6 +341,7 @@
   var setVisionModel = document.getElementById("set-vision-model");
   var setImageInput = document.getElementById("set-image-input");
   var setSpeechModel = document.getElementById("set-speech-model");
+  var setSpeechVoice = document.getElementById("set-speech-voice");
   var setImageGenerationModel = document.getElementById("set-image-generation-model");
   var setVideoGenerationModel = document.getElementById("set-video-generation-model");
   var setAudioGenerationModel = document.getElementById("set-audio-generation-model");
@@ -447,6 +448,9 @@
   var provModelInstructions = document.getElementById("prov-model-instructions");
   var provModelTranscribes = document.getElementById("prov-model-transcribes");
   var provModelSpeaks = document.getElementById("prov-model-speaks");
+  var provModelDefaultVoice = document.getElementById("prov-model-default-voice");
+  var provModelVoiceList = document.getElementById("prov-model-voice-list");
+  var provModelVoices = [];
   var provModelRealtime = document.getElementById("prov-model-realtime");
   var provModelImages = document.getElementById("prov-model-images");
   var provModelAudio = document.getElementById("prov-model-audio");
@@ -1947,6 +1951,9 @@
     if (provModelPricingTiers) provModelPricingTiers.value = "";
     if (provModelPricingWarning) provModelPricingWarning.hidden = true;
     if (provModelInstructions) provModelInstructions.value = "";
+    if (provModelDefaultVoice) provModelDefaultVoice.value = "";
+    provModelVoices = [];
+    fillModelVoiceOptions([]);
     setModelCapabilities(null);
     if (provModelFlagsWarning) provModelFlagsWarning.hidden = true;
     provModelEndpoints = [];
@@ -1978,6 +1985,9 @@
     if (provModelPricingTiers) provModelPricingTiers.value = Array.isArray(m.pricing_tiers) && m.pricing_tiers.length ? JSON.stringify(m.pricing_tiers) : "";
     if (provModelPricingWarning) provModelPricingWarning.hidden = modelHasPricing(m);
     if (provModelInstructions) provModelInstructions.value = m.instructions || "";
+    if (provModelDefaultVoice) provModelDefaultVoice.value = m.default_voice || "";
+    provModelVoices = Array.isArray(m.voices) ? m.voices.slice() : [];
+    fillModelVoiceOptions(provModelVoices);
     setModelCapabilities(m);
     if (provModelFlagsWarning) provModelFlagsWarning.hidden = m.flags_set !== false;
     provModelEndpoints = Array.isArray(m.endpoints) ? m.endpoints.slice() : [];
@@ -2238,6 +2248,8 @@
       instructions: provModelInstructions ? provModelInstructions.value.trim() : "",
       transcribes: !!(provModelTranscribes && provModelTranscribes.checked),
       speaks: !!(provModelSpeaks && provModelSpeaks.checked),
+      voices: provModelVoices.slice(),
+      default_voice: provModelDefaultVoice ? provModelDefaultVoice.value.trim() : "",
       realtime: !!(provModelRealtime && provModelRealtime.checked),
       sees_images: !!(provModelImages && provModelImages.checked),
       hears_audio: !!(provModelAudio && provModelAudio.checked),
@@ -2327,6 +2339,9 @@
     if (provModelPricingTiers) provModelPricingTiers.value = Array.isArray(entry.pricing_tiers) && entry.pricing_tiers.length ? JSON.stringify(entry.pricing_tiers) : "";
     if (provModelPricingWarning) provModelPricingWarning.hidden = modelHasPricing(entry);
     if (Array.isArray(entry.endpoints)) provModelEndpoints = entry.endpoints.slice();
+    if (provModelDefaultVoice) provModelDefaultVoice.value = entry.default_voice || "";
+    provModelVoices = Array.isArray(entry.voices) ? entry.voices.slice() : [];
+    fillModelVoiceOptions(provModelVoices);
     updateModelEndpointsWarning();
     if (entry.capabilities_known) setModelCapabilities(entry);
     if (provCatalogStatus && entry.go) {
@@ -2688,6 +2703,47 @@
     if (select.value !== (wanted || "")) select.value = "";
   }
 
+  function fillSpeechVoices(wanted) {
+    if (!setSpeechVoice) return;
+    var pair = purposePair(setSpeechModel && setSpeechModel.value);
+    var voices = [];
+    if (pair.provider && pair.model) {
+      var p = providerByID(pair.provider);
+      if (p) {
+        for (var i = 0; i < (p.models || []).length; i++) {
+          var m = p.models[i];
+          if (m.id === pair.model) {
+            if (Array.isArray(m.voices)) voices = m.voices.slice();
+            break;
+          }
+        }
+      }
+    }
+    setSpeechVoice.innerHTML = '<option value="">Model default</option>';
+    voices.forEach(function (v) {
+      v = String(v || "").trim();
+      if (!v) return;
+      var opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      setSpeechVoice.appendChild(opt);
+    });
+    setSpeechVoice.value = wanted || "";
+    if (setSpeechVoice.value !== (wanted || "")) setSpeechVoice.value = "";
+  }
+
+  function fillModelVoiceOptions(voices) {
+    if (!provModelVoiceList) return;
+    provModelVoiceList.innerHTML = "";
+    (voices || []).forEach(function (v) {
+      v = String(v || "").trim();
+      if (!v) return;
+      var opt = document.createElement("option");
+      opt.value = v;
+      provModelVoiceList.appendChild(opt);
+    });
+  }
+
   function fillPurposeChoices(j) {
     j = j || {};
     var main = "";
@@ -2709,6 +2765,7 @@
     if (setImageInput) setImageInput.value = j.image_input === "delegate" ? "delegate" : "direct";
     var speech = (j.speech_provider_id && j.speech_model) ? j.speech_provider_id + "\n" + j.speech_model : "";
     fillCapabilitySelect(setSpeechModel, speech, function (m) { return !!m.speaks; });
+    fillSpeechVoices(j.speech_voice || "");
     var imageGen = (j.image_generation_provider_id && j.image_generation_model) ? j.image_generation_provider_id + "\n" + j.image_generation_model : "";
     fillCapabilitySelect(setImageGenerationModel, imageGen, function (m) { return !!m.generates_images; });
     var videoGen = (j.video_generation_provider_id && j.video_generation_model) ? j.video_generation_provider_id + "\n" + j.video_generation_model : "";
@@ -2875,6 +2932,8 @@
       base_url: m.base_url || "",
       transcribes: !!m.transcribes,
       speaks: !!m.speaks,
+      voices: Array.isArray(m.voices) ? m.voices.slice() : [],
+      default_voice: m.default_voice || "",
       realtime: !!m.realtime,
       generates_images: !!m.generates_images,
       generates_video: !!m.generates_video,
@@ -2966,6 +3025,7 @@
       image_input: setImageInput ? setImageInput.value : "",
       speech_model: speech.model,
       speech_provider_id: speech.provider,
+      speech_voice: setSpeechVoice ? setSpeechVoice.value : "",
       image_generation_model: imageGen.model,
       image_generation_provider_id: imageGen.provider,
       video_generation_model: videoGen.model,
@@ -9586,6 +9646,7 @@
   });
   var purposeSave = document.getElementById("set-purposes-save");
   if (purposeSave) purposeSave.addEventListener("click", savePurposes);
+  if (setSpeechModel) setSpeechModel.addEventListener("change", function () { fillSpeechVoices(""); });
   var behaviourSave = document.getElementById("set-behaviour-save");
   if (behaviourSave) behaviourSave.addEventListener("click", saveAgentSettings);
   if (setIdleNotify) setIdleNotify.addEventListener("change", function () {

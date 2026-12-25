@@ -260,6 +260,10 @@
             <label class="check"><input id="prov-model-audio" type="checkbox"> Hears audio</label>
             <label class="check"><input id="prov-model-transcribes" type="checkbox"> Transcribes speech</label>
             <label class="check"><input id="prov-model-speaks" type="checkbox"> Speaks (TTS)</label>
+            <label>Default speech voice
+              <input id="prov-model-default-voice" list="prov-model-voice-list" autocomplete="off" placeholder="e.g. george">
+              <datalist id="prov-model-voice-list"></datalist>
+            </label>
             <label class="check"><input id="prov-model-realtime" type="checkbox"> Realtime voice</label>
             <label class="check"><input id="prov-model-gen-images" type="checkbox"> Generates images</label>
             <label class="check"><input id="prov-model-gen-video" type="checkbox"> Generates video</label>
@@ -335,6 +339,10 @@
           <div class="purpose-row">
             <div class="purpose-label"><label for="set-speech-model">Text to speech</label><button type="button" class="purpose-info" title="Model used to read assistant messages aloud. Empty disables read aloud." aria-label="Model used to read assistant messages aloud. Empty disables read aloud.">i</button></div>
             <select id="set-speech-model"><option value="">Off</option></select>
+          </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-speech-voice">Text to speech voice</label><button type="button" class="purpose-info" title="Voice used for read aloud. Empty uses the selected model's default voice." aria-label="Voice used for read aloud. Empty uses the selected model's default voice.">i</button></div>
+            <select id="set-speech-voice"><option value="">Model default</option></select>
           </div>
         </div>
 

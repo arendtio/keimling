@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -106,7 +107,7 @@ func TestPublicModelProvidersIncludesModels(t *testing.T) {
 	out := publicModelProviders([]modelProvider{{
 		ID: "1", Name: "N", BaseURL: "https://openrouter.ai/api/v1", APIKey: "secret",
 		Kind: "auto", ActiveModelID: "m1",
-		Models: []providerModel{{ID: "m1", ContextLimit: 64000, modelPriceFields: modelPriceFields{PromptPrice: "0.1"}, GeneratesImages: true, Delegate: boolPtr(true), Endpoints: []string{"/api/v1/chat/completions"}}},
+		Models: []providerModel{{ID: "m1", ContextLimit: 64000, modelPriceFields: modelPriceFields{PromptPrice: "0.1"}, GeneratesImages: true, Delegate: boolPtr(true), Endpoints: []string{"/api/v1/chat/completions"}, Voices: []string{"alloy", "coral"}, DefaultVoice: "coral"}},
 	}})
 	if len(out) != 1 {
 		t.Fatal(out)
@@ -124,7 +125,27 @@ func TestPublicModelProvidersIncludesModels(t *testing.T) {
 	if eps, ok := models[0]["endpoints"].([]string); !ok || len(eps) != 1 || eps[0] != "/api/v1/chat/completions" {
 		t.Fatalf("endpoints missing: %#v", models[0])
 	}
+	if voices, ok := models[0]["voices"].([]string); !ok || strings.Join(voices, ",") != "alloy,coral" || models[0]["default_voice"] != "coral" {
+		t.Fatalf("voices missing: %#v", models[0])
+	}
 	if out[0]["resolved_kind"] != "openrouter" {
 		t.Fatalf("resolved_kind=%v", out[0]["resolved_kind"])
+	}
+}
+
+func TestNormalizeProviderModelCleansVoices(t *testing.T) {
+	got, err := normalizeProviderModel(providerModel{
+		ID:           "speech-model",
+		Voices:       []string{" coral ", "alloy", "coral", ""},
+		DefaultVoice: " coral ",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Voices) != 2 || got.Voices[0] != "coral" || got.Voices[1] != "alloy" {
+		t.Fatalf("voices = %#v", got.Voices)
+	}
+	if got.DefaultVoice != "coral" {
+		t.Fatalf("default_voice = %q", got.DefaultVoice)
 	}
 }

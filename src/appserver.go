@@ -683,6 +683,7 @@ type agentSettings struct {
 	SafetyPauseSeconds         *int            `json:"safety_pause_seconds,omitempty"`
 	SpeechModel                *string         `json:"speech_model,omitempty"`
 	SpeechProviderID           *string         `json:"speech_provider_id,omitempty"`
+	SpeechVoice                *string         `json:"speech_voice,omitempty"`
 	ImageGenerationModel       *string         `json:"image_generation_model,omitempty"`
 	ImageGenerationProviderID  *string         `json:"image_generation_provider_id,omitempty"`
 	VideoGenerationModel       *string         `json:"video_generation_model,omitempty"`

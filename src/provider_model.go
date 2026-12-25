@@ -41,7 +41,12 @@ type providerModel struct {
 	Instructions string           `json:"instructions,omitempty"`
 	Transcribes  bool             `json:"transcribes,omitempty"`
 	Speaks       bool             `json:"speaks,omitempty"`
-	Realtime     bool             `json:"realtime,omitempty"`
+	// Voices and DefaultVoice describe the TTS voices a model accepts. Voices is
+	// the catalog list when known; DefaultVoice is the voice this model uses
+	// when the speech purpose does not override it.
+	Voices       []string `json:"voices,omitempty"`
+	DefaultVoice string   `json:"default_voice,omitempty"`
+	Realtime     bool     `json:"realtime,omitempty"`
 	// Generation capabilities and delegate allow-list opt-in.
 	GeneratesImages bool  `json:"generates_images,omitempty"`
 	GeneratesVideo  bool  `json:"generates_video,omitempty"`
@@ -191,6 +196,18 @@ func normalizeProviderModel(m providerModel) (providerModel, error) {
 	}
 	m.Instructions = strings.TrimSpace(m.Instructions)
 	m.BaseURL = strings.TrimSpace(m.BaseURL)
+	m.DefaultVoice = strings.TrimSpace(m.DefaultVoice)
+	if len(m.Voices) > 0 {
+		cleaned := make([]string, 0, len(m.Voices))
+		seen := map[string]bool{}
+		for _, v := range m.Voices {
+			if v = strings.TrimSpace(v); v != "" && !seen[v] {
+				seen[v] = true
+				cleaned = append(cleaned, v)
+			}
+		}
+		m.Voices = cleaned
+	}
 	if m.ID == "" {
 		return m, errors.New("model id required")
 	}

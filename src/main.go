@@ -44,7 +44,7 @@ type Config struct {
 	// SafetyPauseSeconds is a visible cancelable pause before risky actions. Zero is off.
 	SafetyPauseSeconds int
 	// SpeechModel is the text-to-speech purpose used to read assistant messages aloud.
-	SpeechModel, SpeechProviderID string
+	SpeechModel, SpeechProviderID, SpeechVoice string
 	// Generation purposes select the saved model used by generate_image,
 	// generate_video, and generate_audio.
 	ImageGenerationModel, ImageGenerationProviderID string
@@ -175,6 +175,7 @@ type fileConfig struct {
 	SafetyPauseSeconds      *int                       `json:"safety_pause_seconds,omitempty"`
 	SpeechModel             string                     `json:"speech_model,omitempty"`
 	SpeechProviderID        string                     `json:"speech_provider_id,omitempty"`
+	SpeechVoice             string                     `json:"speech_voice,omitempty"`
 	ImageGenerationModel    string                     `json:"image_generation_model,omitempty"`
 	ImageGenerationProvider string                     `json:"image_generation_provider_id,omitempty"`
 	VideoGenerationModel    string                     `json:"video_generation_model,omitempty"`
@@ -717,6 +718,7 @@ func main() {
 	setScreenFrameOptions(a.Cfg.ScreenAutoFrame, a.Cfg.ScreenKeepFrames)
 	a.Cfg.SpeechModel = strings.TrimSpace(fc.SpeechModel)
 	a.Cfg.SpeechProviderID = strings.TrimSpace(fc.SpeechProviderID)
+	a.Cfg.SpeechVoice = strings.TrimSpace(fc.SpeechVoice)
 	a.Cfg.ImageGenerationModel = strings.TrimSpace(fc.ImageGenerationModel)
 	a.Cfg.ImageGenerationProviderID = strings.TrimSpace(fc.ImageGenerationProvider)
 	a.Cfg.VideoGenerationModel = strings.TrimSpace(fc.VideoGenerationModel)

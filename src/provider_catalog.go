@@ -25,6 +25,8 @@ type catalogModel struct {
 	HearsAudio      bool             `json:"hears_audio,omitempty"`
 	Transcribes     bool             `json:"transcribes,omitempty"`
 	Speaks          bool             `json:"speaks,omitempty"`
+	Voices          []string         `json:"voices,omitempty"`
+	DefaultVoice    string           `json:"default_voice,omitempty"`
 	Realtime        bool             `json:"realtime,omitempty"`
 	GeneratesImages bool             `json:"generates_images,omitempty"`
 	GeneratesVideo  bool             `json:"generates_video,omitempty"`
@@ -48,8 +50,28 @@ type catalogModel struct {
 }
 
 func fetchProviderModelCatalog(ctx context.Context, baseURL, apiKey, kind string) ([]catalogModel, error) {
+	kindName := detectProviderKind(baseURL, kind)
 	models, err := fetchOpenAIModelList(ctx, baseURL, apiKey, openAIModelsPath(baseURL, kind))
-	if detectProviderKind(baseURL, kind) == "opencode" {
+	if kindName == "openrouter" && err == nil {
+		voices := fetchOpenRouterSpeechVoices(ctx, baseURL, apiKey)
+		for i := range models {
+			if len(models[i].Voices) > 0 {
+				continue
+			}
+			id := strings.TrimSpace(models[i].ID)
+			vs := voices[id]
+			if len(vs) == 0 {
+				vs = voices[stripModelVariant(id)]
+			}
+			if len(vs) > 0 {
+				models[i].Voices = append([]string(nil), vs...)
+				if models[i].DefaultVoice == "" {
+					models[i].DefaultVoice = vs[0]
+				}
+			}
+		}
+	}
+	if kindName == "opencode" {
 		// The Go subscription has its own catalog: same fields plus the plan
 		// allowance per model. Marking costs one extra request and no state.
 		if goModels, goErr := fetchOpenAIModelList(ctx, openCodeGoURL(baseURL, "/v1"), apiKey, "models"); goErr == nil {
@@ -124,6 +146,85 @@ func fetchOpenAIModelList(ctx context.Context, baseURL, apiKey, path string) ([]
 		return nil, fmt.Errorf("model catalog HTTP %d: %s", res.StatusCode, truncate(string(b), 240))
 	}
 	return parseModelCatalog(b)
+}
+
+func fetchOpenRouterSpeechVoices(ctx context.Context, baseURL, apiKey string) map[string][]string {
+	c := NewClient(apiKey)
+	c.BaseURL = baseURL
+	c.HTTP = &http.Client{Timeout: 20 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint("audio/speech/models"), nil)
+	if err != nil {
+		return nil
+	}
+	c.authorize(req)
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	if err != nil || res.StatusCode != http.StatusOK {
+		return nil
+	}
+	return parseOpenRouterSpeechVoices(b)
+}
+
+func parseOpenRouterSpeechVoices(b []byte) map[string][]string {
+	type voiceValues struct {
+		Values []string `json:"values"`
+	}
+	type outputModality struct {
+		SupportedParameters map[string]voiceValues `json:"supported_parameters"`
+	}
+	var doc struct {
+		Data []struct {
+			ID               string           `json:"id"`
+			Voice            *voiceValues     `json:"voice"`
+			OutputModalities []outputModality `json:"output_modalities"`
+			Endpoints        []struct {
+				OutputModalities []outputModality `json:"output_modalities"`
+			} `json:"endpoints"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(b, &doc) != nil {
+		return nil
+	}
+	out := map[string][]string{}
+	for _, m := range doc.Data {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
+			continue
+		}
+		seen := map[string]bool{}
+		var voices []string
+		add := func(values []string) {
+			for _, v := range values {
+				if v = strings.TrimSpace(v); v != "" && !seen[v] {
+					seen[v] = true
+					voices = append(voices, v)
+				}
+			}
+		}
+		if m.Voice != nil {
+			add(m.Voice.Values)
+		}
+		for _, om := range m.OutputModalities {
+			if vp, ok := om.SupportedParameters["voice"]; ok {
+				add(vp.Values)
+			}
+		}
+		for _, ep := range m.Endpoints {
+			for _, om := range ep.OutputModalities {
+				if vp, ok := om.SupportedParameters["voice"]; ok {
+					add(vp.Values)
+				}
+			}
+		}
+		if len(voices) > 0 {
+			out[id] = voices
+		}
+	}
+	return out
 }
 
 func parseModelCatalog(b []byte) ([]catalogModel, error) {
@@ -657,6 +758,12 @@ func mergeCatalogModels(base, extra []catalogModel) []catalogModel {
 		}
 		if e.Speaks {
 			cur.Speaks = true
+		}
+		if len(cur.Voices) == 0 && len(e.Voices) > 0 {
+			cur.Voices = append([]string(nil), e.Voices...)
+		}
+		if cur.DefaultVoice == "" && e.DefaultVoice != "" {
+			cur.DefaultVoice = e.DefaultVoice
 		}
 		if e.Realtime {
 			cur.Realtime = true

@@ -159,3 +159,34 @@ func TestReviewModelSpendShowsInChatCost(t *testing.T) {
 	}
 	t.Fatal("review call was not recorded in the spend ledger")
 }
+
+func TestSubagentDelegateSpendShowsInChatCost(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":10,"output_tokens":5,"cost":0.05}}`))
+	}))
+	defer srv.Close()
+	providers := []modelProvider{{
+		ID: "p1", Name: "P1", BaseURL: srv.URL + "/v1", Kind: "openai", ActiveModelID: "chat-model",
+		Models: []providerModel{{ID: "chat-model"}},
+	}}
+	a := delegateAgentForTest(t, srv, providers)
+	a.Cfg.ThreadID = "20261224-120000-000000003"
+	a.Client.Spend = agentSpendHook(a)
+	prevSpend := spendConfigFile
+	spendConfigFile = a.Cfg.ConfigPath
+	t.Cleanup(func() { spendConfigFile = prevSpend })
+
+	if _, err := a.runDelegate(context.Background(), DelegateArgs{Task: "hello", Profile: "fast", Tools: "all"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, usd, priced := threadSpend(spendDir(), a.Cfg.ThreadID)
+	if !priced || math.Abs(usd-0.05) > 1e-9 {
+		t.Fatalf("chat spend = %v priced=%v, want 0.05", usd, priced)
+	}
+}

@@ -110,7 +110,9 @@ subscription.
   the caller's client and ledger thread, so they count in that chat's spend;
   image, video, and audio generation calls record provider-reported usage/cost
   under the calling thread as well, and approval review calls report usage/cost
-  through the same client.
+  through the same client. Text-to-speech calls record one `speech` ledger
+  record under the calling thread; the spoken character count is priced as
+  input so the chat cost includes read aloud.
 - **Provider remaining:** optional capability by `kind`:
   - OpenRouter: `GET {base}/key` with the chat key → `limit_remaining`
     (that key's cap). `GET {base}/credits` with the provider's management
@@ -297,3 +299,13 @@ Text to speech is the dedicated purpose for reading assistant messages aloud. It
 - `decision_model` is a normal purpose selector accepting any configured model
   (text or dedicated decision model), with fallback to `auxiliary_model` and
   then the chat model.
+
+## REQ-PM-15 Speech voice metadata, default voice, and speech spend
+
+- **Bin:** explicit requirement
+- **Statement:** A saved speech model shall keep the voice list and default voice reported by its provider catalog when available, and Settings shall let the user set that default voice and choose a voice for the Text-to-speech purpose. Speech synthesis shall use the chosen voice, else the model default, else the first listed voice, else a fallback voice. Every completed speech call shall write a `speech` spend record under the calling chat thread so read-aloud cost is included in the chat's spend.
+- **Origin:** User, 2026-12-25 (paraphrase: speech voices and default voice should come from the catalog, the TTS purpose should offer a voice choice, and read-aloud calls should be attributed to the chat's spend).
+- **Rationale:** A TTS model offers many voices, and a fixed fallback is wrong for models that do not accept it. Read aloud spends real provider money and belongs to the chat that triggered it.
+- **Fit criterion:** An OpenRouter speech catalog with `voice.values` fills `voices` and `default_voice` on the model; Settings shows the voice field with those suggestions and `speech_voice` for the TTS purpose; the speech request sends the chosen voice and falls back to the model default when empty; clearing the speech provider clears model and voice; the chat's spend includes the `speech` ledger record priced from spoken characters and the model's prompt price.
+- **Priority:** shall
+- **Status:** confirmed

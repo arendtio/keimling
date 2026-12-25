@@ -32,8 +32,9 @@ Example spend line:
 
 Rules:
 
-- `time` is UTC in RFC3339. `call` is `chat`, `compaction`, `filter`, `search`, `delegate`, `generation`, `review`, or `autopilot`.
+- `time` is UTC in RFC3339. `call` is `chat`, `compaction`, `filter`, `search`, `delegate`, `generation`, `review`, `speech`, or `autopilot`.
 - Approval review calls record their usage/cost as `review` on the Responses path; other wire formats share the normal response accounting.
+- Text-to-speech calls write one `speech` record with `input_tokens` equal to the spoken character count and cost estimated from the model's prompt price; `thread_id` attributes it to the calling chat.
 - Image, video, and audio generation calls write one `generation` record per
   completed call. A provider-reported `usage` block (`cost`, token buckets) on
   the image response, chat-audio stream, or video poll response is recorded;

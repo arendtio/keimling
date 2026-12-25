@@ -70,6 +70,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"safety_pause_seconds":          s.agent.Cfg.SafetyPauseSeconds,
 		"speech_model":                  s.agent.Cfg.SpeechModel,
 		"speech_provider_id":            s.agent.Cfg.SpeechProviderID,
+		"speech_voice":                  s.agent.Cfg.SpeechVoice,
 		"image_generation_model":        s.agent.Cfg.ImageGenerationModel,
 		"image_generation_provider_id":  s.agent.Cfg.ImageGenerationProviderID,
 		"video_generation_model":        s.agent.Cfg.VideoGenerationModel,
@@ -338,10 +339,16 @@ func (s *appServer) applySettings(body agentSettings) error {
 	}
 	if body.SpeechProviderID != nil {
 		cfg.SpeechProviderID = strings.TrimSpace(*body.SpeechProviderID)
-		if cfg.SpeechProviderID == "" {
-			cfg.SpeechModel = ""
-		} else if body.SpeechModel != nil {
+	}
+	if cfg.SpeechProviderID == "" {
+		cfg.SpeechModel = ""
+		cfg.SpeechVoice = ""
+	} else {
+		if body.SpeechModel != nil {
 			cfg.SpeechModel = strings.TrimSpace(*body.SpeechModel)
+		}
+		if body.SpeechVoice != nil {
+			cfg.SpeechVoice = strings.TrimSpace(*body.SpeechVoice)
 		}
 	}
 	setGenerationPurpose := func(model *string, providerID *string, modelField, providerField *string) {
@@ -894,6 +901,7 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.SafetyPauseSeconds = &safetyPause
 		fc.SpeechModel = cfg.SpeechModel
 		fc.SpeechProviderID = cfg.SpeechProviderID
+		fc.SpeechVoice = cfg.SpeechVoice
 		fc.ImageGenerationModel = cfg.ImageGenerationModel
 		fc.ImageGenerationProvider = cfg.ImageGenerationProviderID
 		fc.VideoGenerationModel = cfg.VideoGenerationModel

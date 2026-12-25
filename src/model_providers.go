@@ -199,6 +199,12 @@ func publicModelProviders(list []modelProvider) []map[string]any {
 			if len(m.Endpoints) > 0 {
 				row["endpoints"] = m.Endpoints
 			}
+			if len(m.Voices) > 0 {
+				row["voices"] = m.Voices
+			}
+			if m.DefaultVoice != "" {
+				row["default_voice"] = m.DefaultVoice
+			}
 			if m.BaseURL != "" {
 				row["base_url"] = m.BaseURL
 			}

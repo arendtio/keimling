@@ -384,6 +384,8 @@ func TestOpenRouterCatalogSkipsLiteLLMRoutes(t *testing.T) {
 		case "/v1/models":
 			gotQuery = r.URL.RawQuery
 			_, _ = w.Write([]byte(`{"data":[{"id":"acme/fast","context_length":200000,"pricing":{"prompt":"0.000001","completion":"0.000002"},"architecture":{"input_modalities":["text","image"],"output_modalities":["speech"]}},{"id":"acme/chat","architecture":{"output_modalities":["text"]}}]}`))
+		case "/v1/audio/speech/models":
+			_, _ = w.Write([]byte(`{"data":[]}`))
 		default:
 			t.Fatalf("path %s", r.URL.Path)
 		}
@@ -646,5 +648,56 @@ func TestCatalogPriceRejectsNegativeRouterPrice(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].PromptPrice != "" || got[0].CompletionPrice != "" {
 		t.Fatalf("-1 router pricing should stay unset: %#v", got)
+	}
+}
+
+func TestParseOpenRouterSpeechVoices(t *testing.T) {
+	raw := []byte(`{"data":[
+		{"id":"openai/gpt-4o-mini-tts",
+		 "output_modalities":[{"type":"speech","supported_parameters":{"voice":{"type":"enum","values":["alloy","coral"," alloy "]}}}],
+		 "endpoints":[{"output_modalities":[{"supported_parameters":{"voice":{"values":["alloy","sage"]}}}]}]},
+		{"id":"elevenlabs/eleven-v3","voice":{"type":"enum","values":["george","sarah"]}},
+		{"id":"silent","output_modalities":[{"type":"speech"}]}
+	]}`)
+	got := parseOpenRouterSpeechVoices(raw)
+	if len(got) != 2 {
+		t.Fatalf("voices = %#v", got)
+	}
+	if strings.Join(got["openai/gpt-4o-mini-tts"], ",") != "alloy,coral,sage" {
+		t.Fatalf("openai voices = %#v", got["openai/gpt-4o-mini-tts"])
+	}
+	if strings.Join(got["elevenlabs/eleven-v3"], ",") != "george,sarah" {
+		t.Fatalf("elevenlabs voices = %#v", got["elevenlabs/eleven-v3"])
+	}
+}
+
+func TestOpenRouterCatalogAttachesSpeechVoices(t *testing.T) {
+	var gotVoicePath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"openai/gpt-4o-mini-tts","architecture":{"input_modalities":["text"],"output_modalities":["speech"]}},{"id":"openai/gpt-4o-mini-tts:floor"}]}`))
+		case "/v1/audio/speech/models":
+			gotVoicePath = r.URL.Path
+			_, _ = w.Write([]byte(`{"data":[{"id":"openai/gpt-4o-mini-tts","output_modalities":[{"type":"speech","supported_parameters":{"voice":{"type":"enum","values":["alloy","coral"]}}}]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	got, err := fetchProviderModelCatalog(context.Background(), srv.URL+"/v1", "tok", "openrouter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotVoicePath != "/v1/audio/speech/models" {
+		t.Fatalf("voices path %q", gotVoicePath)
+	}
+	if len(got) != 2 {
+		t.Fatalf("%#v", got)
+	}
+	for _, m := range got {
+		if strings.Join(m.Voices, ",") != "alloy,coral" || m.DefaultVoice != "alloy" {
+			t.Fatalf("model %s voices=%#v default=%q", m.ID, m.Voices, m.DefaultVoice)
+		}
 	}
 }

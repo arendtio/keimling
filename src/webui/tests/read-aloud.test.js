@@ -21,3 +21,13 @@ test("read aloud is persisted and plays assistant messages", () => {
   assert.match(app, /fetch\(apiURL\("\/api\/speech"\)/);
   assert.match(app, /if \(role === "assistant"\) speakAssistantText\(text\)/);
 });
+
+test("text to speech exposes catalog voices and a default voice", () => {
+  assert.match(html, /id="set-speech-model"/);
+  assert.match(html, /id="set-speech-voice"/);
+  assert.match(html, /id="prov-model-default-voice"[^>]*list="prov-model-voice-list"/);
+  assert.match(html, /id="prov-model-voice-list"/);
+  assert.match(app, /function fillSpeechVoices\(wanted\)/);
+  assert.match(app, /speech_voice: setSpeechVoice/);
+  assert.match(app, /default_voice: provModelDefaultVoice/);
+});
