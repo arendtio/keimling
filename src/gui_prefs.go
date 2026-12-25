@@ -32,6 +32,7 @@ type guiPrefs struct {
 	SidebarOpen        *bool               `json:"sidebar_open,omitempty"`
 	SidebarTab         string              `json:"sidebar_tab,omitempty"`
 	SidebarWidth       int                 `json:"sidebar_width,omitempty"`
+	NavWidth           int                 `json:"nav_width,omitempty"`
 	GrowthLogo         *bool               `json:"growth_logo,omitempty"` // nil means on
 }
 

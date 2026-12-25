@@ -207,7 +207,7 @@ func TestAppServerGuiPrefsAPI(t *testing.T) {
 	}
 
 	open := true
-	req = httptest.NewRequest(http.MethodPut, "/api/gui-prefs", strings.NewReader(`{"sidebar_open":true,"sidebar_tab":"context","sidebar_width":420}`))
+	req = httptest.NewRequest(http.MethodPut, "/api/gui-prefs", strings.NewReader(`{"sidebar_open":true,"sidebar_tab":"context","sidebar_width":420,"nav_width":300}`))
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
@@ -219,10 +219,10 @@ func TestAppServerGuiPrefsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.SidebarOpen == nil || *got.SidebarOpen != open || got.SidebarTab != "context" || got.SidebarWidth != 420 || got.WindowWidth != 1400 {
+	if got.SidebarOpen == nil || *got.SidebarOpen != open || got.SidebarTab != "context" || got.SidebarWidth != 420 || got.NavWidth != 300 || got.WindowWidth != 1400 {
 		t.Fatalf("sidebar merge: %#v", got)
 	}
-	req = httptest.NewRequest(http.MethodPut, "/api/gui-prefs", strings.NewReader(`{"sidebar_open":false,"sidebar_tab":"nope","sidebar_width":10}`))
+	req = httptest.NewRequest(http.MethodPut, "/api/gui-prefs", strings.NewReader(`{"sidebar_open":false,"sidebar_tab":"nope","sidebar_width":10,"nav_width":50}`))
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
@@ -234,7 +234,7 @@ func TestAppServerGuiPrefsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.SidebarOpen == nil || *got.SidebarOpen || got.SidebarTab != "context" || got.SidebarWidth != 420 {
+	if got.SidebarOpen == nil || *got.SidebarOpen || got.SidebarTab != "context" || got.SidebarWidth != 420 || got.NavWidth != 300 {
 		t.Fatalf("invalid sidebar fields should not replace the saved ones: %#v", got)
 	}
 

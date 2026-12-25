@@ -475,8 +475,9 @@ func (h *watchHub) ensureJob(a *Agent, p watchPlace, w AgentWatch) {
 	running := job != nil && job.running
 	store.mu.Unlock()
 	if job == nil {
-		deliverWatchResult(a, p, w.ID, watchChainResult{check: "background job is no longer known", shown: "background job " + w.JobID + " is no longer known"})
-		_ = cancelWatchAt(p.path, w.ID)
+		if deliverWatchResult(a, p, w.ID, watchChainResult{check: "background job is no longer known", shown: "background job " + w.JobID + " is no longer known"}) {
+			_ = cancelWatchAt(p.path, w.ID)
+		}
 		return
 	}
 	go func() {
@@ -497,7 +498,8 @@ func (h *watchHub) ensureJob(a *Agent, p watchPlace, w AgentWatch) {
 			return
 		}
 		status := formatJobStatus(job, true)
-		deliverWatchResult(a, p, w.ID, watchChainResult{check: status, shown: status})
-		_ = cancelWatchAt(p.path, w.ID)
+		if deliverWatchResult(a, p, w.ID, watchChainResult{check: status, shown: status}) {
+			_ = cancelWatchAt(p.path, w.ID)
+		}
 	}()
 }

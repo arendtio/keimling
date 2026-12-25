@@ -527,24 +527,29 @@ func findWatch(list []AgentWatch, id string) (AgentWatch, bool) {
 	return AgentWatch{}, false
 }
 
-func deliverWatchResult(a *Agent, p watchPlace, id string, res watchChainResult) {
+func deliverWatchResult(a *Agent, p watchPlace, id string, res watchChainResult) bool {
 	if a == nil || p.path == "" {
-		return
+		return false
 	}
 	list, err := readWatches(p.path)
 	if err != nil {
-		return
+		return false
 	}
 	w, found := findWatch(list, id)
 	if !found || watchOff(w) {
-		return
+		return false
 	}
 	match, last, seen := watchDecide(w, res.check)
 	_ = saveWatchProgress(p.path, id, last, seen, "")
 	if !match || p.held() {
-		return
+		return false
+	}
+	if w.Kind == "job" {
+		p.enqueueJob(w.Message, res.shown)
+		return true
 	}
 	p.enqueue(w.ID, w.Message, res.shown)
+	return true
 }
 
 func (a *Agent) runDueIntervalWatches(ctx context.Context, now time.Time) {
