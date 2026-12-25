@@ -26,6 +26,12 @@ type sessionMessage struct {
 
 // sessionGrowth reports whether the open chat has a user message yet, and
 // how full its context is (0–100). The sidebar plant reads this.
+// systemNoteText reports notes a run added as user content but that did not come
+// from the human; the transcript shows them as collapsed system notes.
+func systemNoteText(s string) bool {
+	return strings.HasPrefix(s, "[AUTOPILOT") || strings.HasPrefix(s, "[RECALL") || strings.HasPrefix(s, "Continue the current plan") || s == interruptedRunText
+}
+
 func sessionGrowth(msgs []sessionMessage, usedPct float64) map[string]any {
 	empty := true
 	for _, m := range msgs {
@@ -124,7 +130,7 @@ func sessionMessagesWithTotal(history []json.RawMessage, limit int) (int, []sess
 				if s == "" {
 					continue
 				}
-				if strings.HasPrefix(s, "[AUTOPILOT") || strings.HasPrefix(s, "[RECALL") || strings.HasPrefix(s, "Continue the current plan") || s == interruptedRunText {
+				if systemNoteText(s) {
 					add(sessionMessage{Role: "system", Text: s, Collapsed: true, Event: ev})
 					continue
 				}

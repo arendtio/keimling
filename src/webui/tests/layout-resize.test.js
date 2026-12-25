@@ -23,3 +23,8 @@ test("chat switches show a delayed spinner only after 100ms", () => {
   assert.match(app, /beginChatSwitch\(\)/);
   assert.match(app, /endChatSwitch\(switchSeq\)/);
 });
+
+test("watch messages collapse to their first line by default", () => {
+  assert.match(app, /if \(role === "watch"\)[\s\S]*?watchText\.indexOf\("\\n"\) >= 0[\s\S]*?<details class="notice"><summary>' \+ esc\(watchFirst\)/);
+  assert.match(css, /\.msg\.watch details\.notice > summary/);
+});

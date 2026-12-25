@@ -386,6 +386,27 @@ func (s *appServer) noteUserTurn(threadID string) {
 	s.mu.Unlock()
 }
 
+// broadcastWakeMessage shows a queued wake in the transcript with its real role:
+// a watch result, a peer message, a collapsed system note, or else user text.
+func (s *appServer) broadcastWakeMessage(text, threadID string) {
+	if s == nil || s.hub == nil {
+		return
+	}
+	if notice, ok := watchDisplayText(text); ok {
+		s.hub.Broadcast("message", map[string]any{"role": "watch", "name": "Watch", "text": notice, "thread_id": threadID})
+		return
+	}
+	if name, body, ok := parsePeerUserText(text); ok {
+		s.hub.Broadcast("message", map[string]any{"role": "peer", "name": "From " + name, "text": body, "thread_id": threadID})
+		return
+	}
+	if systemNoteText(text) {
+		s.hub.Broadcast("message", map[string]any{"role": "system", "text": text, "collapsed": noticeCollapsed(text), "thread_id": threadID})
+		return
+	}
+	s.hub.Broadcast("message", map[string]any{"role": "user", "text": text, "thread_id": threadID})
+}
+
 // startAgentRunWake starts a run of the shell agent for a queued wake. It
 // reports the watch it handled once that run ends.
 func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueueItem) bool {
@@ -432,11 +453,7 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 	s.mu.Unlock()
 
 	s.hub.Broadcast("line", map[string]string{"text": "\n› " + text + "\n"})
-	if notice, ok := watchDisplayText(text); ok {
-		s.hub.Broadcast("message", map[string]any{"role": "watch", "name": "Watch", "text": notice, "thread_id": agent.Cfg.ThreadID})
-	} else if name, body, ok := parsePeerUserText(text); ok {
-		s.hub.Broadcast("message", map[string]any{"role": "peer", "name": "From " + name, "text": body})
-	}
+	s.broadcastWakeMessage(text, agent.Cfg.ThreadID)
 	s.hub.Broadcast("status", map[string]string{"state": "running", "thread_id": agent.Cfg.ThreadID})
 
 	go func() {
@@ -638,7 +655,7 @@ func (s *appServer) startForkedRunWake(threadID, text, ws string, item AgentQueu
 	s.runs[threadID] = &Run{Chat: threadID, Workspace: ws, Agent: b, Cancel: cancel, Started: time.Now()}
 	s.mu.Unlock()
 	markThreadRun(s.runMarkerPlace(ws, threadID, b))
-	s.hub.Broadcast("message", map[string]any{"role": "user", "text": text, "thread_id": threadID})
+	s.broadcastWakeMessage(text, threadID)
 	s.hub.Broadcast("status", map[string]string{"state": "running", "thread_id": threadID})
 	go func() {
 		finished := false

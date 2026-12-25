@@ -2025,17 +2025,26 @@ body.media-overlay-open { overflow: hidden; }
   overflow-wrap: anywhere;
   color: var(--muted);
 }
-.msg.system details.notice > summary {
+.msg.system details.notice > summary,
+.msg.watch details.notice > summary {
   cursor: pointer;
   list-style: none;
 }
-.msg.system details.notice > summary::-webkit-details-marker { display: none; }
-.msg.system details.notice > summary::before { content: "▸ "; }
-.msg.system details.notice[open] > summary::before { content: "▾ "; }
-.msg.system details.notice .body {
+.msg.system details.notice > summary::-webkit-details-marker,
+.msg.watch details.notice > summary::-webkit-details-marker { display: none; }
+.msg.system details.notice > summary::before,
+.msg.watch details.notice > summary::before { content: "▸ "; }
+.msg.system details.notice[open] > summary::before,
+.msg.watch details.notice[open] > summary::before { content: "▾ "; }
+.msg.system details.notice .body,
+.msg.watch details.notice .body {
   margin-top: 0.35rem;
   font-style: normal;
   white-space: pre-wrap;
+}
+.msg.watch details.notice > summary {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.85rem;
 }
 .msg .who {
   font-size: 0.72rem;

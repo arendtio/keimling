@@ -963,13 +963,7 @@ func (s *appServer) injectRealtimeWake(text, threadID string) bool {
 		return false
 	}
 	threadID = agent.Cfg.ThreadID
-	if notice, ok := watchDisplayText(text); ok {
-		s.hub.Broadcast("message", map[string]any{"role": "watch", "name": "Watch", "text": notice, "thread_id": threadID})
-	} else if name, body, ok := parsePeerUserText(text); ok {
-		s.hub.Broadcast("message", map[string]any{"role": "peer", "name": "From " + name, "text": body, "thread_id": threadID})
-	} else {
-		s.hub.Broadcast("message", map[string]any{"role": "user", "text": text, "thread_id": threadID})
-	}
+	s.broadcastWakeMessage(text, threadID)
 	s.hub.Broadcast("realtime_inject", map[string]string{"text": text, "thread_id": threadID})
 	return true
 }
