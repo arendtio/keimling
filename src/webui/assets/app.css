@@ -3831,6 +3831,35 @@ body.media-overlay-open { overflow: hidden; }
   flex-direction: column;
 }
 .side-panel[hidden] { display: none !important; }
+.thread a[data-chat-file] { color: var(--accent); }
+.file-preview-head { padding: 0.6rem 0.8rem; overflow-wrap: anywhere; }
+.file-preview-head h2, .file-preview-head p { margin: 0; }
+.file-preview-head h2 { font-size: 0.95rem; }
+.file-preview-head p { color: var(--muted); }
+.file-preview-scroll { min-height: 0; flex: 1; overflow: auto; }
+.file-preview-scroll[hidden] { display: none; }
+.file-preview-scroll pre {
+  position: relative;
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  font: 0.85rem/1.5 var(--font-mono);
+  tab-size: 4;
+}
+#side-files pre code {
+  position: relative;
+  display: block;
+  padding: 0 0.75rem;
+  overflow: visible;
+  background: transparent;
+  font: inherit;
+}
+#file-preview-range {
+  position: absolute;
+  inset-inline: 0;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-inline-start: 3px solid var(--accent);
+}
 #side-now { overflow: hidden; }
 .side-now-scroll {
   flex: 1 1 auto;

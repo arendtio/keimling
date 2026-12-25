@@ -62,6 +62,7 @@ function makeSwitch({ agent = "", thread = "main", value = "" } = {}) {
       return Promise.resolve({ ok: true, text: () => Promise.resolve("") });
     },
     clearLive: () => {},
+    resetFilePreview: () => {},
     hideApproval: () => {},
     loadSession: () => { calls.sessions += 1; return Promise.resolve(); },
     connectEvents: () => {},

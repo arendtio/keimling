@@ -106,8 +106,13 @@ func (s *appServer) handleWorkspaceFile(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "no agent", http.StatusServiceUnavailable)
 		return
 	}
-	raw := strings.TrimSpace(r.URL.Query().Get("path"))
-	if raw == "" {
+	query := r.URL.Query()
+	preview := query.Get("preview") == "1"
+	raw := query.Get("path")
+	if !preview {
+		raw = strings.TrimSpace(raw)
+	}
+	if strings.TrimSpace(raw) == "" {
 		http.Error(w, "path required", http.StatusBadRequest)
 		return
 	}
@@ -116,14 +121,36 @@ func (s *appServer) handleWorkspaceFile(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "no workspace", http.StatusForbidden)
 		return
 	}
+	if preview && query.Get("workspace") != "" && query.Get("workspace") != s.agent.Cfg.WorkspaceID {
+		http.Error(w, "workspace changed", http.StatusConflict)
+		return
+	}
 	abs := raw
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(root, abs)
 	}
 	abs, err := filepath.Abs(abs)
-	if err != nil || !pathInside(root, abs) {
+	inside := false
+	if err == nil {
+		if preview {
+			// Check the submitted location, not a symlink's destination.
+			base, baseErr := filepath.Abs(root)
+			rel, relErr := filepath.Rel(base, abs)
+			inside = baseErr == nil && relErr == nil && filepath.IsLocal(rel)
+		} else {
+			inside = pathInside(root, abs)
+		}
+	}
+	if !inside {
 		http.Error(w, "path outside workspace", http.StatusForbidden)
 		return
+	}
+	if preview {
+		st, err := os.Stat(abs)
+		if err != nil || !st.Mode().IsRegular() {
+			http.Error(w, "not a readable file", http.StatusNotFound)
+			return
+		}
 	}
 	f, err := os.Open(abs)
 	if err != nil {
@@ -132,12 +159,16 @@ func (s *appServer) handleWorkspaceFile(w http.ResponseWriter, r *http.Request) 
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || st.IsDir() {
+	if err != nil || st.IsDir() || (preview && !st.Mode().IsRegular()) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
 	name := filepath.Base(abs)
 	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+	if preview {
+		ct = "text/plain; charset=utf-8"
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	}
 	if ct == "" {
 		ct = "application/octet-stream"
 	}

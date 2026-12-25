@@ -1,5 +1,9 @@
 # Feature: Chat files
 
+## REQ-CF-14 File references in chat open in the sidebar
+
+Chat messages shall linkify bare file references such as `src/foo.go:10-20` and open local file links in the existing sidebar without navigating away. The canonical Markdown destination is workspace-relative (`src/foo.go#L10-L20`); single lines, whole files, and absolute paths within the workspace are also supported. The preview shows the full text with syntax highlighting, marks the inclusive range, and scrolls it into view. Missing files and invalid ranges show an error in the sidebar. The selected chat's workspace and existing access-secret checks govern access: readable symlinks may be followed, but direct paths outside the workspace are rejected.
+
 ## REQ-CF-1 A file in the chat can be of any type
 
 - **Bin:** explicit requirement

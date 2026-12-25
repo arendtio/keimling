@@ -1385,6 +1385,7 @@
             <button type="button" data-side="escalations" aria-selected="false">Escalations</button>
             <button type="button" data-side="gateways" aria-selected="false">Gateways</button>
             <button type="button" data-side="artifacts" aria-selected="false">Artifacts</button>
+            <button type="button" data-side="files" aria-selected="false">Files</button>
             <button type="button" data-side="context" aria-selected="false">Context</button>
             <button type="button" data-side="connections" aria-selected="false">Connections</button>
             <button type="button" data-side="instructions" aria-selected="false">Instructions</button>
@@ -1530,6 +1531,15 @@
               <p>Nothing open yet. Previews from this workspace show up here.</p>
             </div>
             <iframe id="artifact-frame" class="artifact-frame" title="Artifact preview" hidden sandbox="allow-scripts allow-forms allow-popups allow-downloads allow-modals" allow="fullscreen" referrerpolicy="no-referrer"></iframe>
+          </div>
+        </div>
+        <div id="side-files" class="side-panel" data-side="files" hidden>
+          <header class="file-preview-head">
+            <h2 id="file-preview-title">File preview</h2>
+            <p id="file-preview-status" role="status">Select a file link in the chat.</p>
+          </header>
+          <div id="file-preview-scroll" class="file-preview-scroll" tabindex="0" aria-labelledby="file-preview-title" hidden>
+            <pre><span id="file-preview-range" aria-hidden="true" hidden></span><code id="file-preview-code"></code></pre>
           </div>
         </div>
         <div id="side-context" class="side-panel" data-side="context" hidden>

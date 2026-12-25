@@ -4859,6 +4859,7 @@
   var chatSwitchSpinnerTimer = 0;
   function beginChatSwitch() {
     var seq = ++chatSwitchSpinnerSeq;
+    resetFilePreview();
     if (typeof shellEl !== "undefined" && shellEl) shellEl.classList.add("chat-switching");
     if (chatSwitchSpinnerTimer && typeof clearTimeout === "function") clearTimeout(chatSwitchSpinnerTimer);
     chatSwitchSpinnerTimer = 0;
@@ -7285,6 +7286,78 @@
     return wrap;
   }
 
+  function chatFileRef(ref, markdown) {
+    if (!ref || /^(?:#|\/\/|www\.|[a-z][\w+.-]*:\/\/|(?:https?|ftps?|mailto|tel|data|javascript|file|blob|sms):)/i.test(ref) ||
+        /^\/(?:api\/|assets\/|files\/|events$)/.test(ref) || /[?\r\n]/.test(ref)) return null;
+    var drive = /^[a-z]:[\\/]/i.test(ref) ? ref.slice(0, 2) : "";
+    var fragment = /^(.*)#(L[^#]*)$/i.exec(ref);
+    var parts = fragment || /^([^:]+):(.*)$/.exec(ref.slice(drive.length));
+    var path = parts ? (fragment ? "" : drive) + parts[1] : ref;
+    if (path.indexOf("#") >= 0) return null;
+    if (markdown) {
+      try { path = decodeURIComponent(path); } catch (e) { return null; }
+    }
+    if (/[\x00-\x1f]/.test(path) || !path || /[\\/]$/.test(path)) return null;
+    if (!/[\\/]/.test(path) && !/\.[\w-]+$/.test(path) &&
+        !(parts && /^[\w-]+$/.test(path) && (fragment || /^\d/.test(parts[2]))) &&
+        !(markdown && /^[A-Z][\w-]*$/.test(path))) return null;
+    // shortcut: only link bare paths with a range or directory, to avoid turning prose into links.
+    if (!markdown && !parts && !/^(?:\.{1,2}[\\/]|[\\/]|[a-z]:[\\/])/i.test(path) &&
+        !/[\\/][^\\/]+\.[\w-]+$/.test(path)) return null;
+    if (!parts) return { path: path };
+    var range = fragment ? /^L(\d+)(?:-L(\d+))?$/i.exec(parts[2]) : /^(\d+)(?:-(\d+))?$/.exec(parts[2]);
+    var first = range && Number(range[1]);
+    var last = range && Number(range[2] || range[1]);
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 1 || first > last) {
+      return { path: path, error: "Invalid line range." };
+    }
+    return { path: path, first: first, last: last };
+  }
+
+  function chatFileLink(file, label) {
+    var data = esc(JSON.stringify(file)).replace(/"/g, "&quot;");
+    return '<a href="#side-files" data-chat-file="' + data + '">' + label + '</a>';
+  }
+
+  function linkChatFileText(text, plain) {
+    var pattern = /\[([^\]\n]+)\]\(<?([^<>\n()]+?)>?\)|(^|[\s([{"'`<])([^\s()[\]{}"'`<>]+)/g;
+    var html = "";
+    var end = 0;
+    var match;
+    while ((match = pattern.exec(text))) {
+      var explicit = match[1] !== undefined;
+      if (explicit && !plain) continue;
+      var ref = explicit ? match[2] : match[4].replace(/[.,;!?]+$/, "");
+      var start = match.index + (match[3] || "").length;
+      var label = explicit ? match[1] : ref;
+      var file = chatFileRef(ref, explicit);
+      if (!file) continue;
+      html += esc(text.slice(end, start)) + chatFileLink(file, esc(label));
+      end = explicit ? pattern.lastIndex : start + ref.length;
+    }
+    return html + esc(text.slice(end));
+  }
+
+  function linkMarkdownFileText(html) {
+    if (!/[\\/:#]/.test(html.replace(/<[^>]*>/g, ""))) return html;
+    var template = document.createElement("template");
+    template.innerHTML = html;
+    var walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+    var nodes = [];
+    while (walker.nextNode()) {
+      var node = walker.currentNode;
+      if (!node.parentElement || !node.parentElement.closest("a, pre")) nodes.push(node);
+    }
+    nodes.forEach(function (node) {
+      var linked = linkChatFileText(node.data, false);
+      if (linked === esc(node.data)) return;
+      var part = document.createElement("template");
+      part.innerHTML = linked;
+      node.replaceWith(part.content);
+    });
+    return template.innerHTML;
+  }
+
   function highlightFences(html) {
     if (typeof hljs === "undefined" || !hljs.highlightElement) return html;
     var wrap = document.createElement("div");
@@ -7318,6 +7391,12 @@
         var options = { async: false, gfm: true, breaks: true };
         if (typeof marked.Renderer === "function") {
           var renderer = new marked.Renderer();
+          var renderLink = renderer.link;
+          renderer.link = function (token) {
+            var file = chatFileRef(token.href, true);
+            if (!file) return renderLink.call(this, token);
+            return chatFileLink(file, this.parser.parseInline(token.tokens));
+          };
           renderer.html = function (token) {
             var chunk = "";
             if (token && typeof token === "object") chunk = token.text || "";
@@ -7334,6 +7413,7 @@
             FORBID_ATTR: ["style"],
           });
         }
+        html = linkMarkdownFileText(html);
         out = wrapChatTables(streaming ? html : highlightFences(html));
       }
     } catch (e) {}
@@ -7487,14 +7567,14 @@
       if (m.collapsed) {
         var first = String(m.text || "").split("\n")[0];
         if (first.length > 160) first = first.slice(0, 157) + "…";
-        el.innerHTML = '<details class="notice"><summary>' + esc(first) + '</summary><div class="body">' + esc(m.text || "") + "</div></details>";
+        el.innerHTML = '<details class="notice"><summary>' + linkChatFileText(first, true) + '</summary><div class="body">' + linkChatFileText(m.text || "", true) + '</div></details>';
         var notice = el.querySelector("details");
         if (notice) {
           notice.dataset.domKey = ensureDomKey(m) + ":notice";
           if (heldOpen && heldOpen[notice.dataset.domKey]) notice.open = true;
         }
       } else {
-        el.innerHTML = '<div class="body">' + esc(m.text || "") + "</div>";
+        el.innerHTML = '<div class="body">' + linkChatFileText(m.text || "", true) + "</div>";
       }
       stampMessageEl(el, m, role);
       parent.appendChild(el);
@@ -7506,14 +7586,14 @@
       if (watchText.indexOf("\n") >= 0) {
         var watchFirst = watchText.split("\n")[0];
         if (watchFirst.length > 160) watchFirst = watchFirst.slice(0, 157) + "…";
-        el.innerHTML = '<p class="who">Watch</p><details class="notice"><summary>' + esc(watchFirst) + '</summary><div class="body">' + esc(watchText) + "</div></details>";
+        el.innerHTML = '<p class="who">Watch</p><details class="notice"><summary>' + linkChatFileText(watchFirst, true) + '</summary><div class="body">' + linkChatFileText(watchText, true) + "</div></details>";
         var watchNotice = el.querySelector("details");
         if (watchNotice) {
           watchNotice.dataset.domKey = ensureDomKey(m) + ":notice";
           if (heldOpen && heldOpen[watchNotice.dataset.domKey]) watchNotice.open = true;
         }
       } else {
-        el.innerHTML = '<p class="who">Watch</p><div class="body">' + esc(watchText) + "</div>";
+        el.innerHTML = '<p class="who">Watch</p><div class="body">' + linkChatFileText(watchText, true) + "</div>";
       }
       stampMessageEl(el, m, role);
       parent.appendChild(el);
@@ -7540,7 +7620,7 @@
     var body;
     var bodyClass = role === "assistant" ? "body md-body" : "body";
     if (role === "user") {
-      body = '<span class="msg-text">' + esc(m.text || "") + "</span>";
+      body = '<span class="msg-text">' + linkChatFileText(m.text || "", true) + "</span>";
       if (m.files && m.files.length) {
         body += '<ul class="msg-files">' + m.files.map(function (name) {
           return "<li>" + esc(name) + "</li>";
@@ -8905,7 +8985,10 @@
     }
     var nextKey = sessionViewKey(j);
     var sameView = shownViewKey !== "" && nextKey === shownViewKey;
-    if (!sameView) activeChapter = null;
+    if (!sameView) {
+      activeChapter = null;
+      resetFilePreview();
+    }
     var keepThread = sameView && transcriptMatches(messages, incoming);
     if (keepThread) {
       adoptSessionFields(messages, incoming);
@@ -11477,7 +11560,7 @@
     if (typeof p.sidebar_width === "number" && p.sidebar_width > 0) {
       saveArtifactWidth(applyArtifactWidth(p.sidebar_width));
     }
-    var known = { now: 1, timings: 1, agents: 1, escalations: 1, gateways: 1, artifacts: 1, context: 1, connections: 1, instructions: 1, chapters: 1 };
+    var known = { now: 1, timings: 1, agents: 1, escalations: 1, gateways: 1, artifacts: 1, files: 1, context: 1, connections: 1, instructions: 1, chapters: 1 };
     if (known[p.sidebar_tab]) sideTab = p.sidebar_tab;
     if (p.sidebar_open === true) {
       selectSidebar(sideTab);
@@ -11515,13 +11598,93 @@
     syncMobileBar();
     if (sidebarToggle) sidebarToggle.setAttribute("aria-pressed", "true");
   }
+  var filePreviewTitle = document.getElementById("file-preview-title");
+  var filePreviewStatus = document.getElementById("file-preview-status");
+  var filePreviewScroll = document.getElementById("file-preview-scroll");
+  var filePreviewCode = document.getElementById("file-preview-code");
+  var filePreviewRange = document.getElementById("file-preview-range");
+  var filePreviewRequest = null;
+
+  function resetFilePreview() {
+    if (!filePreviewRequest) return;
+    filePreviewRequest.abort();
+    filePreviewRequest = null;
+    filePreviewTitle.textContent = "File preview";
+    filePreviewStatus.textContent = "Select a file link in the chat.";
+    filePreviewScroll.hidden = true;
+    filePreviewRange.hidden = true;
+    filePreviewCode.className = "";
+    filePreviewCode.removeAttribute("data-highlighted");
+    filePreviewCode.textContent = "";
+  }
+
+  function revealFileRange() {
+    if (!filePreviewScroll.hidden && !filePreviewRange.hidden) {
+      filePreviewScroll.scrollTop = filePreviewRange.offsetTop;
+    }
+  }
+
+  function showChatFile(file) {
+    resetFilePreview();
+    var request = filePreviewRequest = new AbortController();
+    filePreviewTitle.textContent = file.path;
+    filePreviewStatus.textContent = file.error || "Loading file…";
+    selectSidebar("files", { skipFetch: true });
+    if (file.error) return;
+
+    var query = new URLSearchParams({ path: file.path, preview: "1", workspace: currentWorkspaceID });
+    return fetch(apiURL("/api/workspace-file?" + query), { headers: headers(), signal: request.signal })
+      .then(function (response) {
+        if (!response.ok) return response.text().then(function (message) {
+          throw new Error("Could not open file (" + response.status + "): " + message.trim());
+        });
+        return response.arrayBuffer();
+      })
+      .then(function (bytes) {
+        if (request.signal.aborted) return;
+        var text;
+        try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch (e) {}
+        if (text === undefined || text.indexOf("\u0000") >= 0) throw new Error("This file is not UTF-8 text.");
+        text = text.replace(/\r\n?/g, "\n");
+        if (file.last && file.last > text.replace(/\n$/, "").split("\n").length) {
+          throw new Error("Line range is outside the file.");
+        }
+        filePreviewCode.textContent = text;
+        if (typeof hljs !== "undefined") {
+          var ext = file.path.split(".").pop().toLowerCase();
+          if (hljs.getLanguage(ext)) filePreviewCode.className = "language-" + ext;
+          hljs.highlightElement(filePreviewCode);
+        }
+        filePreviewStatus.textContent = file.first ? "Lines " + file.first + (file.last === file.first ? "" : "–" + file.last) : "Entire file";
+        filePreviewScroll.hidden = false;
+        filePreviewScroll.scrollTop = 0;
+        filePreviewScroll.scrollLeft = 0;
+        if (file.first) {
+          filePreviewRange.style.top = (1.5 * (file.first - 1)) + "em";
+          filePreviewRange.style.height = (1.5 * (file.last - file.first + 1)) + "em";
+          filePreviewRange.hidden = false;
+          revealFileRange();
+        }
+      })
+      .catch(function (error) {
+        if (!request.signal.aborted) filePreviewStatus.textContent = error.message || String(error);
+      });
+  }
+
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest && event.target.closest("a[data-chat-file]");
+    if (!link) return;
+    event.preventDefault();
+    if (!shellEl.classList.contains("chat-switching")) showChatFile(JSON.parse(link.dataset.chatFile));
+  });
+
   function syncSidebarOpen() {
     if (!artifactOpenExt) return;
     artifactOpenExt.hidden = !(sideTab === "artifacts" && artifactSrc(currentArtifact));
   }
   function selectSidebar(tab, opts) {
     opts = opts || {};
-    var known = { now: 1, timings: 1, agents: 1, escalations: 1, gateways: 1, artifacts: 1, context: 1, connections: 1, instructions: 1, chapters: 1 };
+    var known = { now: 1, timings: 1, agents: 1, escalations: 1, gateways: 1, artifacts: 1, files: 1, context: 1, connections: 1, instructions: 1, chapters: 1 };
     if (tab === "chapters" && !composerNarrow.matches) tab = "now";
     if (!known[tab]) tab = "now";
     sideTab = tab;
@@ -11540,6 +11703,10 @@
     if (tab === "now") renderTimingsView();
     if (opts.keepClosed) return;
     openArtifactPane();
+    if (tab === "files") {
+      revealFileRange();
+      syncSidePoll();
+    }
     persistSidebarLayout();
     if (opts.skipFetch || !connected) return;
     if (tab === "agents") loadAgentBoard();

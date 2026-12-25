@@ -10,6 +10,53 @@ import (
 	"testing"
 )
 
+func TestWorkspaceFileTextPreview(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	content := "<b>file contents, not markup</b>\n"
+	path := filepath.Join(outside, "source file.html")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, filepath.Join(root, "linked file.html")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "source file.html"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &appServer{secret: "test-auth", agent: &Agent{Cfg: Config{WorkspaceRoot: root, WorkspaceID: "ws"}}}
+	handler := s.requireSecret(http.HandlerFunc(s.handleWorkspaceFile))
+	for _, tc := range []struct {
+		path, workspace string
+		auth            bool
+		want            int
+	}{
+		{"linked file.html", "ws", true, http.StatusOK},
+		{filepath.Join(root, "source file.html"), "ws", true, http.StatusOK},
+		{"linked file.html", "ws", false, http.StatusUnauthorized},
+		{"linked file.html", "other", true, http.StatusConflict},
+		{"../" + filepath.Base(outside) + "/source file.html", "ws", true, http.StatusForbidden},
+		{path, "ws", true, http.StatusForbidden},
+		{".", "ws", true, http.StatusNotFound},
+		{"missing.go", "ws", true, http.StatusNotFound},
+	} {
+		t.Run(tc.path+"/"+tc.workspace+"/"+http.StatusText(tc.want), func(t *testing.T) {
+			query := url.Values{"path": {tc.path}, "preview": {"1"}, "workspace": {tc.workspace}}
+			req := httptest.NewRequest(http.MethodGet, "/api/workspace-file?"+query.Encode(), nil)
+			if tc.auth {
+				req.Header.Set("Authorization", "Bearer test-auth")
+			}
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+			if rr.Code != tc.want {
+				t.Fatalf("status %d, want %d: %s", rr.Code, tc.want, rr.Body.String())
+			}
+			if rr.Code == http.StatusOK && (rr.Header().Get("Content-Type") != "text/plain; charset=utf-8" || rr.Body.String() != content) {
+				t.Fatalf("expected plain text preview, got %v: %s", rr.Header(), rr.Body.String())
+			}
+		})
+	}
+}
+
 func TestWorkspaceFileServesInlineRangeAndDownload(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "generated", "audio.mp3")
