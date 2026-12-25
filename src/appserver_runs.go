@@ -392,19 +392,15 @@ func (s *appServer) broadcastWakeMessage(text, threadID string) {
 	if s == nil || s.hub == nil {
 		return
 	}
-	if notice, ok := watchDisplayText(text); ok {
-		s.hub.Broadcast("message", map[string]any{"role": "watch", "name": "Watch", "text": notice, "thread_id": threadID})
-		return
+	m := wakeSessionMessage(text)
+	payload := map[string]any{"role": m.Role, "text": m.Text, "thread_id": threadID}
+	if m.Name != "" {
+		payload["name"] = m.Name
 	}
-	if name, body, ok := parsePeerUserText(text); ok {
-		s.hub.Broadcast("message", map[string]any{"role": "peer", "name": "From " + name, "text": body, "thread_id": threadID})
-		return
+	if m.Collapsed {
+		payload["collapsed"] = true
 	}
-	if systemNoteText(text) {
-		s.hub.Broadcast("message", map[string]any{"role": "system", "text": text, "collapsed": noticeCollapsed(text), "thread_id": threadID})
-		return
-	}
-	s.hub.Broadcast("message", map[string]any{"role": "user", "text": text, "thread_id": threadID})
+	s.hub.Broadcast("message", payload)
 }
 
 // startAgentRunWake starts a run of the shell agent for a queued wake. It

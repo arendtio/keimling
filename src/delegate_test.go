@@ -551,3 +551,60 @@ func TestDelegateUsesConfiguredStepLimit(t *testing.T) {
 		t.Fatalf("calls=%d", calls)
 	}
 }
+
+func TestDelegateEmitForwardsOnlyApprovalAndStatus(t *testing.T) {
+	var kinds []string
+	emit := delegateEmit(func(kind, text string) { kinds = append(kinds, kind) })
+	for _, kind := range []string{"tool", "message", "timings", "approval", "status"} {
+		emit(kind, "{}")
+	}
+	if len(kinds) != 2 || kinds[0] != "approval" || kinds[1] != "status" {
+		t.Fatalf("kinds=%v", kinds)
+	}
+	if delegateEmit(nil) != nil {
+		t.Fatal("nil parent must give nil emit")
+	}
+}
+
+func TestDelegateAgentDoesNotEmitSubagentToolCards(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(cwd)
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			fmt.Fprint(w, `{"status":"completed","output":[{"type":"function_call","name":"read_file","call_id":"c1","arguments":"{\"path\":\"note.txt\",\"start_line\":0,\"end_line\":0}"}],"usage":{"input_tokens":10,"output_tokens":3}}`)
+			return
+		}
+		fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ANSWER: hello"}]}],"usage":{"input_tokens":12,"output_tokens":4}}`)
+	}))
+	defer srv.Close()
+	c := NewClient("settings-key")
+	c.BaseURL = srv.URL
+	c.HTTP = srv.Client()
+	var emitted []string
+	a := &Agent{
+		Client: c,
+		Cfg:    Config{Mode: "yolo", Model: "settings-model", WorkspaceRoot: dir, ThreadID: "test"},
+		Emit:   func(kind, text string) { emitted = append(emitted, kind) },
+	}
+	answer, err := a.runDelegate(context.Background(), DelegateArgs{Task: "read note.txt", Profile: "fast", Tools: "all"})
+	if err != nil || answer != "ANSWER: hello" {
+		t.Fatalf("answer=%q err=%v", answer, err)
+	}
+	for _, kind := range emitted {
+		if kind != "approval" && kind != "status" {
+			t.Fatalf("subagent leaked %q event into the parent chat: %v", kind, emitted)
+		}
+	}
+}
