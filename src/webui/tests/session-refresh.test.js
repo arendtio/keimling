@@ -120,6 +120,8 @@ function makeSession({ position = 9400, matching = false, rowHeight = 4700, snap
     voiceOK: false,
     realtimeReady: false,
     needsProvider: false,
+    startupBanner: null,
+    startupBannerText: null,
     sideTab: "now",
     agentState: "running",
     applyingFollow: false,
