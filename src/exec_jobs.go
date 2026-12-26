@@ -364,7 +364,11 @@ func formatJobStatus(job *execJob, includeOutput bool) string {
 	}
 	fmt.Fprintf(&b, "elapsed=%s timeout=%s", elapsed.Round(time.Millisecond), timeout)
 	if !finished.IsZero() {
-		fmt.Fprintf(&b, " finished=%s", finished.Format(time.RFC3339))
+		loc := time.Local
+		if job.store != nil && job.store.agent != nil {
+			loc = job.store.agent.Cfg.reportLocation()
+		}
+		fmt.Fprintf(&b, " finished=%s", finished.In(loc).Format(time.RFC3339))
 	}
 	b.WriteByte('\n')
 	if !running {

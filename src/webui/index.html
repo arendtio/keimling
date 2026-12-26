@@ -464,6 +464,10 @@
         <label>Max steps
           <input id="set-max-steps" type="number" min="1" step="1">
         </label>
+        <label>Timezone
+          <input id="set-timezone" type="text" placeholder="server local time (IANA, e.g. Europe/Berlin)">
+        </label>
+        <p class="hint">Reported, prompt and exec times use this timezone; stored timestamps stay UTC. Empty uses the server's local timezone.</p>
         <label>MCP calls at once
           <input id="set-mcp-parallel" type="number" min="1" step="1" value="10">
         </label>

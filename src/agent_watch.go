@@ -64,7 +64,7 @@ func (a *Agent) createWatch(argsJSON string) string {
 	if place.threadPlace() && !a.Cfg.WatchesLive {
 		return "create_watch error: this process has no wake loop, so a watch would never fire"
 	}
-	w, err := a.prepareWatch(req, time.Now())
+	w, err := a.prepareWatch(req, time.Now().In(a.Cfg.reportLocation()))
 	if err != nil {
 		return "create_watch error: " + err.Error()
 	}
@@ -201,12 +201,12 @@ func (a *Agent) listWatchesTool(_ string) string {
 	}
 	var b strings.Builder
 	for _, w := range list {
-		fmt.Fprintf(&b, "- %s\n", watchSummary(w))
+		fmt.Fprintf(&b, "- %s\n", watchSummary(w, a.Cfg.reportLocation()))
 	}
 	return strings.TrimSpace(b.String())
 }
 
-func watchSummary(w AgentWatch) string {
+func watchSummary(w AgentWatch, loc *time.Location) string {
 	kind := w.Kind
 	if kind == "" {
 		kind = "time"
@@ -219,7 +219,10 @@ func watchSummary(w AgentWatch) string {
 	}
 	when := ""
 	if !w.FireAt.IsZero() {
-		when = " at " + w.FireAt.Local().Format(time.RFC3339)
+		if loc == nil {
+			loc = time.Local
+		}
+		when = " at " + w.FireAt.In(loc).Format(time.RFC3339)
 	}
 	cond := ""
 	if w.Condition != "" {

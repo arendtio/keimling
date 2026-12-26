@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 )
 
 // runExecWithCredentials handles exec: placeholders, env inject (+ exfil review), ssh-agent.
@@ -13,8 +14,14 @@ func (a *Agent) runExecWithCredentials(ctx context.Context, argsJSON string) str
 	}
 	_ = json.Unmarshal([]byte(argsJSON), &x)
 	command := x.Command
+	var extraEnv []string
+	if a != nil {
+		if tz := strings.TrimSpace(a.Cfg.Timezone); tz != "" {
+			extraEnv = append(extraEnv, "TZ="+tz)
+		}
+	}
 	if a == nil || a.Credentials == nil || len(parseCredPlaceholders(command)) == 0 {
-		return executeTool(ctx, "exec", argsJSON)
+		return executeToolWithEnv(ctx, "exec", argsJSON, extraEnv)
 	}
 	plan, err := a.Credentials.planExecCredentials(command)
 	if err != nil {
@@ -44,7 +51,6 @@ func (a *Agent) runExecWithCredentials(ctx context.Context, argsJSON string) str
 		a.println("◌ Credential env inject approved by exfil review")
 	}
 
-	var extraEnv []string
 	for k, v := range plan.Env {
 		extraEnv = append(extraEnv, k+"="+v)
 	}

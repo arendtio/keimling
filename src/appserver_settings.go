@@ -55,6 +55,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"max_steps":                     steps,
 		"mcp_parallel":                  mcpParallelLimit(s.agent.Cfg.MCPParallel),
 		"context_limit":                 limit,
+		"timezone":                      s.agent.Cfg.Timezone,
 		"voice_model":                   s.agent.Cfg.VoiceModel,
 		"auxiliary_model":               s.agent.Cfg.AuxiliaryModel,
 		"decision_model":                s.agent.Cfg.DecisionModel,
@@ -390,6 +391,11 @@ func (s *appServer) applySettings(body agentSettings) error {
 		}
 		if modelLimit < 1000 {
 			cfg.ContextLimit = *body.ContextLimit
+		}
+	}
+	if body.Timezone != nil {
+		if err := cfg.setTimezone(*body.Timezone); err != nil {
+			return fmt.Errorf("timezone: %w", err)
 		}
 	}
 	if body.VoiceProviderID != nil {
@@ -924,6 +930,7 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.MaxSteps = cfg.MaxSteps
 		fc.MCPParallel = cfg.MCPParallel
 		fc.ContextLimit = cfg.ContextLimit
+		fc.Timezone = cfg.Timezone
 		if writeOpenAIKey {
 			k := ""
 			if cfg.ExternalClient != nil {

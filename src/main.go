@@ -43,6 +43,10 @@ type Config struct {
 	RealtimeDebug bool
 	// SafetyPauseSeconds is a visible cancelable pause before risky actions. Zero is off.
 	SafetyPauseSeconds int
+	// Timezone is the IANA zone (e.g. Europe/Berlin) for reported, prompt and
+	// exec times. Stored timestamps stay UTC. Empty uses the server's local zone.
+	Timezone    string
+	timezoneLoc *time.Location
 	// SpeechModel is the text-to-speech purpose used to read assistant messages aloud.
 	SpeechModel, SpeechProviderID, SpeechVoice string
 	// SpeechRewrite rewrites assistant text for natural speech with the side-task model before synthesis.
@@ -193,6 +197,7 @@ type fileConfig struct {
 	MaxSteps                int                        `json:"max_steps,omitempty"`
 	MCPParallel             int                        `json:"mcp_parallel,omitempty"`
 	ContextLimit            int                        `json:"context_limit,omitempty"`
+	Timezone                string                     `json:"timezone,omitempty"`
 	Presentation            string                     `json:"presentation"`
 	Listen                  string                     `json:"listen"`
 	Connect                 string                     `json:"connect"`
@@ -209,6 +214,32 @@ type fileConfig struct {
 	Trace traceConfig `json:"trace,omitempty"`
 	// OverrideAgentMode makes the user mode win over an agent definition mode.
 	OverrideAgentMode bool `json:"override_agent_mode,omitempty"`
+}
+
+func resolveTimezone(name string) (*time.Location, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return time.Local, nil
+	}
+	return time.LoadLocation(name)
+}
+
+// setTimezone validates an IANA timezone name and updates the reporting location.
+func (c *Config) setTimezone(name string) error {
+	loc, err := resolveTimezone(name)
+	if err != nil {
+		return err
+	}
+	c.Timezone = strings.TrimSpace(name)
+	c.timezoneLoc = loc
+	return nil
+}
+
+func (c *Config) reportLocation() *time.Location {
+	if c != nil && c.timezoneLoc != nil {
+		return c.timezoneLoc
+	}
+	return time.Local
 }
 
 func readConfiguration(path string) (fileConfig, error) {
@@ -359,6 +390,11 @@ func main() {
 	fc, e := readConfiguration(*configPath)
 	if e != nil {
 		fmt.Fprintln(os.Stderr, e)
+		os.Exit(2)
+	}
+	tzLoc, tzErr := resolveTimezone(fc.Timezone)
+	if tzErr != nil {
+		fmt.Fprintln(os.Stderr, "timezone:", tzErr)
 		os.Exit(2)
 	}
 	changed := map[string]bool{}
@@ -694,6 +730,8 @@ func main() {
 	defer journal.Close()
 	c := Config{Model: *model, CompactionModel: *compactionModel, Mode: *mode, Key: key, SessionPath: *session, VoiceModel: *voiceModel, VoiceProviderID: voiceProviderID, RealtimeModel: strings.TrimSpace(fc.RealtimeModel), RealtimeProviderID: realtimeProviderID, RealtimeVoice: strings.TrimSpace(fc.RealtimeVoice), HasModelProvider: len(fc.ModelProviders) > 0, DisableExternal: *disableExternal, Search: fc.Search, Web: *web, SkillsOff: fc.Features.SkillsSh != nil && !*fc.Features.SkillsSh, CompactParallel: *compactParallel, MaxSteps: *steps, ContextLimit: *ctxLimit, MCPParallel: mcpParallelLimit(fc.MCPParallel), ReviewModel: *reviewModel, ApprovalPolicy: policyText, ApprovalPolicyReplace: policyReplace, ToolAsk: fc.Features.ToolAsk, ArtifactProxy: fc.Features.ArtifactProxy, Trace: fc.Trace, Reasoning: *reasoning, BaseURL: resolvedURL, DelegateFast: *delegateFast, DelegateBalanced: *delegateBalanced, DelegateDeep: *delegateDeep, Autopilot: *pilot, AutopilotInstructions: strings.TrimSpace(fc.Features.AutopilotInstructions), ExternalClient: externalClient, PilotModel: *pilotModel, PilotReasoning: *pilotReasoning, ConfigPath: *configPath, PublicURL: strings.TrimRight(strings.TrimSpace(*publicURL), "/"), WorkspaceID: ws.ID, WorkspaceRoot: ws.Root, ThreadID: threadID, AgentInstanceID: agentInstanceID, AgentInstructions: agentInstructions, AllowedWorkspaces: allowedWorkspaces, OverrideAgentMode: fc.OverrideAgentMode}
 	a := &Agent{Cfg: c, Client: NewClient(key), Journal: journal, History: journal.History, Shares: newFileShareHub(), Skills: LoadSkillRegistry(ws.Root), MCP: NewMCPManager(), Credentials: NewCredentialBroker(*configPath)}
+	a.Cfg.Timezone = strings.TrimSpace(fc.Timezone)
+	a.Cfg.timezoneLoc = tzLoc
 	a.Client.Spend = agentSpendHook(a)
 	a.Cfg.ConversationMode = a.Cfg.Mode
 	a.Cfg.AuxiliaryModel = strings.TrimSpace(*auxiliaryModel)
