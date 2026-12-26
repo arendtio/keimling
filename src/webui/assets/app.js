@@ -13538,135 +13538,271 @@
       }
     });
   }
-  function speechChunks(text) {
-    var raw = String(text || "").replace(/\r\n?/g, "\n").trim();
-    if (!raw) return [];
-    var chunks = [];
-    var maxLen = 240;
-    function pushLong(part) {
-      part = String(part || "").trim();
-      if (!part) return;
-      if (part.length <= maxLen) {
-        chunks.push(part);
-        return;
-      }
-      var words = part.split(/\s+/);
-      var line = "";
-      words.forEach(function (word) {
-        if (line && (line + " " + word).length > maxLen - 40) {
-          chunks.push(line);
-          line = word;
-        } else {
-          line = line ? line + " " + word : word;
-        }
-      });
-      if (line) chunks.push(line);
+  function speechCanStreamMp3() {
+    try {
+      return typeof MediaSource !== "undefined" &&
+        typeof MediaSource.isTypeSupported === "function" &&
+        MediaSource.isTypeSupported("audio/mpeg") &&
+        typeof ReadableStream !== "undefined" &&
+        typeof TextDecoder !== "undefined";
+    } catch (e) {
+      return false;
     }
-    function splitSentences(line) {
-      var parts = [];
-      var start = 0;
-      var i = 0;
-      while (i < line.length) {
-        if (".!?…".indexOf(line[i]) >= 0) {
-          var end = i + 1;
-          while (end < line.length && ".!?…".indexOf(line[end]) >= 0) end++;
-          if (end >= line.length || /\s/.test(line[end])) {
-            var piece = line.slice(start, end).trim();
-            if (piece) parts.push(piece);
-            start = end;
-          }
-          i = end;
-        } else {
-          i++;
-        }
+  }
+  function speechBase64Bytes(data) {
+    var bin = atob(String(data || ""));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  function readSpeechFrames(response, onFrame) {
+    function handleLine(line) {
+      line = String(line || "").trim();
+      if (!line) return;
+      var frame;
+      try {
+        frame = JSON.parse(line);
+      } catch (e) {
+        throw new Error("invalid speech frame");
       }
-      var tail = line.slice(start).trim();
-      if (tail) parts.push(tail);
-      return parts.length ? parts : [line];
+      onFrame(frame);
     }
-    raw.split(/\n{2,}/).forEach(function (paragraph) {
+    if (response.body && typeof response.body.getReader === "function" && typeof TextDecoder !== "undefined") {
+      var reader = response.body.getReader();
+      var decoder = new TextDecoder("utf-8");
       var buf = "";
-      function flushBuf() {
-        if (buf.trim()) pushLong(buf);
-        buf = "";
-      }
-      paragraph.split(/\n/).forEach(function (line) {
-        line = line.trim();
-        if (!line) {
-          flushBuf();
-          return;
-        }
-        splitSentences(line).forEach(function (part) {
-          part = part.trim();
-          if (!part) return;
-          if (part.length > maxLen) {
-            flushBuf();
-            pushLong(part);
+      function pump() {
+        return reader.read().then(function (res) {
+          if (res.done) {
+            buf += decoder.decode();
+            if (buf.trim()) handleLine(buf);
             return;
           }
-          if (buf && (buf + " " + part).length > maxLen) flushBuf();
-          buf = buf ? buf + " " + part : part;
+          buf += decoder.decode(res.value, { stream: true });
+          var idx;
+          while ((idx = buf.indexOf("\n")) >= 0) {
+            var line = buf.slice(0, idx);
+            buf = buf.slice(idx + 1);
+            handleLine(line);
+          }
+          return pump();
         });
-      });
-      flushBuf();
+      }
+      return pump();
+    }
+    return response.arrayBuffer().then(function (data) {
+      var bytes = new Uint8Array(data);
+      var text = typeof TextDecoder !== "undefined"
+        ? new TextDecoder("utf-8").decode(bytes)
+        : String.fromCharCode.apply(null, bytes);
+      text.split(/\r?\n/).forEach(handleLine);
     });
-    return chunks;
   }
-  function fetchReadAloudChunk(text, gen) {
-    var controller = typeof AbortController === "function" ? new AbortController() : null;
-    if (controller) readAloudAbort = controller;
-    var opts = {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({ text: text }),
-    };
-    if (controller) opts.signal = controller.signal;
-    return fetch(apiURL("/api/speech"), opts)
-      .then(function (r) {
-        if (!r.ok) return r.text().then(function (t) { throw new Error(String(t || ("HTTP " + r.status)).trim()); });
-        return r.blob();
-      })
-      .then(function (blob) {
-        if (controller && readAloudAbort === controller) readAloudAbort = null;
-        return blob;
-      }, function (err) {
-        if (controller && readAloudAbort === controller) readAloudAbort = null;
-        throw err;
-      });
-  }
-  function speakAssistantText(text) {
-    if (!readAloud) return;
-    var chunks = speechChunks(text);
-    if (!chunks.length) return;
-    var gen = readAloudGeneration;
-    readAloudChain = readAloudChain.then(function () {
-      if (!readAloud || gen !== readAloudGeneration) return;
-      function active() { return readAloud && gen === readAloudGeneration; }
-      function playFrom(blob, index) {
-        if (!active()) return Promise.resolve();
-        var prefetch = index + 1 < chunks.length
-          ? fetchReadAloudChunk(chunks[index + 1], gen).then(
-              function (nextBlob) { return { blob: nextBlob }; },
-              function (err) { return { error: err }; }
-            )
-          : null;
-        return playReadAloudBlob(blob, gen).then(function () {
-          if (!prefetch || !active()) return;
-          return prefetch.then(function (next) {
-            if (!active()) return;
-            if (next.error) throw next.error;
-            return playFrom(next.blob, index + 1);
+  function playReadAloudChunks(response, gen) {
+    return new Promise(function (resolve, reject) {
+      var queue = [];
+      var reading = true;
+      var error = null;
+      var doneSeen = false;
+      var wake = null;
+      var finished = false;
+      function active() {
+        return readAloud && gen === readAloudGeneration;
+      }
+      function notify() {
+        if (wake) {
+          var fn = wake;
+          wake = null;
+          fn();
+        }
+      }
+      function nextBlob() {
+        if (error) return Promise.reject(error);
+        if (queue.length) return Promise.resolve(queue.shift());
+        if (!reading) return Promise.resolve(null);
+        return new Promise(function (res) { wake = res; }).then(function () { return nextBlob(); });
+      }
+      function player() {
+        if (!active() || finished) return Promise.resolve();
+        return nextBlob().then(function (blob) {
+          if (blob === null || !active() || finished) return;
+          return playReadAloudBlob(blob, gen).then(function () {
+            if (!active() || finished) return;
+            return player();
           });
         });
       }
-      return fetchReadAloudChunk(chunks[0], gen)
-        .then(function (blob) {
-          if (!active()) return;
-          return playFrom(blob, 0);
+      var playing = player();
+      var readingP = readSpeechFrames(response, function (frame) {
+        if (finished) return;
+        if (frame && frame.type === "chunk") {
+          queue.push(new Blob([speechBase64Bytes(frame.data)], { type: frame.media_type || "audio/mpeg" }));
+          notify();
+          return;
+        }
+        if (frame && frame.type === "done") {
+          doneSeen = true;
+          return;
+        }
+        if (frame && frame.type === "error") {
+          error = new Error(String(frame.message || "speech stream failed"));
+          notify();
+          if (active()) stopReadAloudAudio();
+        }
+      }).then(function () {
+        reading = false;
+        if (!doneSeen && !error) error = new Error("speech stream ended before done");
+        notify();
+      }, function (err) {
+        reading = false;
+        if (!error) error = err;
+        notify();
+      });
+      Promise.all([playing, readingP]).then(function () {
+        if (error) reject(error);
+        else if (!doneSeen) reject(new Error("speech stream ended before done"));
+        else resolve();
+      }, function (err) {
+        reject(err);
+      });
+    });
+  }
+  function playReadAloudStream(response, gen) {
+    return new Promise(function (resolve, reject) {
+      if (!readAloud || gen !== readAloudGeneration) {
+        resolve();
+        return;
+      }
+      if (!speechCanStreamMp3()) {
+        reject(new Error("streamed speech playback is not supported"));
+        return;
+      }
+      var media = new MediaSource();
+      var url = URL.createObjectURL(media);
+      var audio = new Audio();
+      audio.preload = "auto";
+      audio.src = url;
+      readAloudAudio = audio;
+      readAloudURL = url;
+      var sourceBuffer = null;
+      var queue = [];
+      var readingDone = false;
+      var doneFrame = false;
+      var endedStream = false;
+      var finished = false;
+      function cleanup() {
+        if (readAloudAudio === audio) readAloudAudio = null;
+        if (readAloudURL === url) readAloudURL = "";
+        if (readAloudResolve === stopHere) readAloudResolve = null;
+        try { audio.pause(); } catch (e) {}
+        try { audio.removeAttribute("src"); audio.load(); } catch (e) {}
+        try { URL.revokeObjectURL(url); } catch (e) {}
+      }
+      function stopHere() {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        resolve();
+      }
+      function fail(err) {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        reject(err instanceof Error ? err : new Error(String(err || "speech stream failed")));
+      }
+      readAloudResolve = stopHere;
+      audio.onended = stopHere;
+      audio.onerror = function () { fail(new Error("audio playback failed")); };
+      function appendNext() {
+        if (finished || !sourceBuffer || sourceBuffer.updating) return;
+        if (queue.length) {
+          var chunk = queue.shift();
+          try {
+            sourceBuffer.appendBuffer(chunk);
+          } catch (e) {
+            fail(e);
+          }
+          return;
+        }
+        if (readingDone && doneFrame && !endedStream) {
+          endedStream = true;
+          try {
+            if (media.readyState === "open") media.endOfStream();
+          } catch (e) {
+            fail(e);
+          }
+        }
+      }
+      media.addEventListener("sourceopen", function () {
+        if (finished) return;
+        try {
+          sourceBuffer = media.addSourceBuffer("audio/mpeg");
+          sourceBuffer.addEventListener("updateend", appendNext);
+          appendNext();
+        } catch (e) {
+          fail(e);
+        }
+      });
+      var play = audio.play();
+      if (play && play.catch) play.catch(fail);
+      readSpeechFrames(response, function (frame) {
+        if (finished) return;
+        if (frame && frame.type === "audio") {
+          var bytes = speechBase64Bytes(frame.data);
+          if (bytes.length) {
+            queue.push(bytes);
+            appendNext();
+          }
+          return;
+        }
+        if (frame && frame.type === "done") {
+          doneFrame = true;
+          return;
+        }
+        if (frame && frame.type === "error") {
+          fail(new Error(String(frame.message || "speech stream failed")));
+        }
+      }).then(function () {
+        readingDone = true;
+        if (!doneFrame) {
+          fail(new Error("speech stream ended before done"));
+          return;
+        }
+        appendNext();
+      }, function (err) {
+        if (finished) return;
+        fail(err);
+      });
+    });
+  }
+  function speakAssistantText(text) {
+    if (!readAloud) return;
+    var spoken = String(text || "").trim();
+    if (!spoken) return;
+    var gen = readAloudGeneration;
+    readAloudChain = readAloudChain.then(function () {
+      if (!readAloud || gen !== readAloudGeneration) return;
+      var stream = speechCanStreamMp3();
+      var controller = typeof AbortController === "function" ? new AbortController() : null;
+      if (controller) readAloudAbort = controller;
+      var opts = {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ text: spoken, stream: stream }),
+      };
+      if (controller) opts.signal = controller.signal;
+      return fetch(apiURL("/api/speech"), opts)
+        .then(function (r) {
+          if (!r.ok) return r.text().then(function (t) { throw new Error(String(t || ("HTTP " + r.status)).trim()); });
+          if (!readAloud || gen !== readAloudGeneration) return;
+          return stream ? playReadAloudStream(r, gen) : playReadAloudChunks(r, gen);
         })
         .catch(function (err) {
           if (gen !== readAloudGeneration) return;
           appendLive("Read aloud: " + String((err && err.message) || err));
+        })
+        .then(function () {
+          if (controller && readAloudAbort === controller) readAloudAbort = null;
         });
     });
   }

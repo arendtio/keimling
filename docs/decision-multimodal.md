@@ -224,17 +224,22 @@ to it.
 - Text to speech: catalog voice metadata and default voice are saved on speech
   models; Settings shows the Text-to-speech voice choice and sends `speech_voice`.
   `/api/speech` resolves configured voice -> model default -> first catalog voice
-  -> fallback, and records one `speech` ledger record under the calling chat's
+  -> fallback, and records `speech` ledger records under the calling chat's
   thread using spoken characters and prompt price. When `speech_rewrite` is on
-  (default), the side-task model first rewrites each chunk into natural spoken
-  language (naming model versions, slash alternatives, paths, code, and symbols)
-  and records a `speech_rewrite` ledger call; with rewrite off the raw text goes
-  to synthesis. The client splits an assistant message into short sentence or
-  paragraph chunks and plays each chunk as it arrives, prefetching the next
-  chunk while the current one plays; turning Read aloud off aborts pending
-  synthesis. Delegate/subagent, approval review, and media generation calls share
-  the calling chat's client and ledger thread (`generation_spend_test.go`), so
-  their costs appear in that chat's spend.
+  (default), the side-task model rewrites the full message once before synthesis
+  (naming model versions, slash alternatives, paths, code, and symbols) and
+  records a `speech_rewrite` ledger call; with rewrite off the raw text goes to
+  synthesis. The client detects `MediaSource` + `audio/mpeg` + `ReadableStream`
+  support and sends `stream: true`; the server then makes one TTS request with
+  `stream_format: "sse"` and `output_delivery: "stream"`, forwards decoded audio
+  frames, and the client plays them continuously through Media Source Extensions.
+  Without that capability the server splits the rewritten text into sentence or
+  paragraph chunks and returns complete MP3 chunks that the client plays in
+  order; a streaming request answered without an event stream is an error.
+  Turning Read aloud off aborts pending requests and playback. Delegate/subagent,
+  approval review, and media generation calls share the calling chat's client and
+  ledger thread (`generation_spend_test.go`), so their costs appear in that
+  chat's spend.
 - Chaining: generated images work as delegate image input; generated audio
   works as delegate audio input for models with `hears_audio` (converted for
   Responses, Chat Completions, and Gemini; Anthropic Messages skips audio).

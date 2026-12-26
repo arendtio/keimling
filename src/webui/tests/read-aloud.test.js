@@ -44,7 +44,7 @@ test("speech rewrite is a settings choice", () => {
   assert.match(app, /speech_rewrite: !!\(setSpeechRewrite && setSpeechRewrite\.checked\)/);
 });
 
-test("speech is synthesized in speakable chunks and prefetched", () => {
+test("speech streaming capability is detected from MSE audio/mpeg", () => {
   const vm = require("node:vm");
   function codeOf(name) {
     const start = app.indexOf("function " + name + "(");
@@ -53,16 +53,66 @@ test("speech is synthesized in speakable chunks and prefetched", () => {
     assert.ok(end > start, name + " must end at the module indent");
     return app.slice(start, end + 4);
   }
-  const context = {};
+  function capable(extra) {
+    const context = Object.assign({}, extra);
+    vm.createContext(context);
+    vm.runInContext(codeOf("speechCanStreamMp3"), context);
+    return context.speechCanStreamMp3();
+  }
+  assert.equal(capable({
+    MediaSource: { isTypeSupported: (type) => type === "audio/mpeg" },
+    ReadableStream: function () {},
+    TextDecoder: function () {},
+  }), true);
+  assert.equal(capable({
+    MediaSource: { isTypeSupported: () => false },
+    ReadableStream: function () {},
+    TextDecoder: function () {},
+  }), false);
+  assert.equal(capable({}), false);
+});
+
+test("speech frames are read incrementally across read boundaries", async () => {
+  const vm = require("node:vm");
+  function codeOf(name) {
+    const start = app.indexOf("function " + name + "(");
+    assert.ok(start >= 0, name + " must exist in app.js");
+    const end = app.indexOf("\n  }\n", start);
+    assert.ok(end > start, name + " must end at the module indent");
+    return app.slice(start, end + 4);
+  }
+  const context = { TextDecoder };
   vm.createContext(context);
-  vm.runInContext(codeOf("speechChunks"), context);
-  const text = "DeepSeek V4.1 Flash 1214:floor\n\n" + "Workspace/Worktree ".repeat(20) + ". Final sentence here.";
-  const chunks = context.speechChunks(text);
-  assert.ok(chunks.length > 1, "long text should split into chunks: " + JSON.stringify(chunks));
-  assert.equal(chunks[0], "DeepSeek V4.1 Flash 1214:floor");
-  assert.ok(chunks.every((c) => c.length <= 260), "chunks must stay small: " + JSON.stringify(chunks));
-  assert.ok(chunks.join(" ").includes("Final sentence here."));
-  assert.match(app, /function fetchReadAloudChunk\(text, gen\)/);
-  assert.match(app, /fetchReadAloudChunk\(chunks\[index \+ 1\], gen\)/);
+  vm.runInContext(codeOf("readSpeechFrames"), context);
+  const encoder = new TextEncoder();
+  const chunks = [
+    encoder.encode('{"type":"audio","data":"QUJD"}\n{"type":"do'),
+    encoder.encode('ne"}\n'),
+  ];
+  const response = {
+    body: {
+      getReader() {
+        let index = 0;
+        return {
+          read() {
+            if (index < chunks.length) return Promise.resolve({ done: false, value: chunks[index++] });
+            return Promise.resolve({ done: true });
+          },
+        };
+      },
+    },
+  };
+  const frames = [];
+  await context.readSpeechFrames(response, (frame) => frames.push(frame));
+  assert.equal(JSON.stringify(frames), JSON.stringify([{ type: "audio", data: "QUJD" }, { type: "done" }]));
+});
+
+test("read aloud uses streaming with a server chunk fallback", () => {
+  assert.match(app, /function speechCanStreamMp3\(\)/);
+  assert.match(app, /body: JSON\.stringify\(\{ text: spoken, stream: stream \}\)/);
+  assert.match(app, /function playReadAloudStream\(response, gen\)/);
+  assert.match(app, /addSourceBuffer\("audio\/mpeg"\)/);
+  assert.match(app, /function playReadAloudChunks\(response, gen\)/);
+  assert.doesNotMatch(app, /function speechChunks\(/);
   assert.match(app, /pending\.abort\(\)/);
 });
