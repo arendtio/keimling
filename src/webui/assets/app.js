@@ -368,6 +368,8 @@
   var searchKeyLabel = document.getElementById("search-key-label");
   var searchKeyHint = document.getElementById("search-key-hint");
   var providerBanner = document.getElementById("provider-banner");
+  var startupBanner = document.getElementById("startup-banner");
+  var startupBannerText = document.getElementById("startup-banner-text");
   var providerDialog = document.getElementById("provider-dialog");
   var needsProvider = false;
   var agentSettingsLoaded = false;
@@ -8984,8 +8986,15 @@
     return [j.agent_instance_id || "", j.workspace_id || "", j.thread_id || ""].join("\u0001");
   }
 
+  function applyStartupBanner(text) {
+    var t = text ? String(text) : "";
+    if (startupBanner) startupBanner.hidden = !t;
+    if (startupBannerText) startupBannerText.textContent = t;
+  }
+
   function applySession(j) {
     var openedThread = currentThreadID;
+    applyStartupBanner(j.startup || "");
     applyProviderGate(!!j.needs_provider);
     modelEl.textContent = needsProvider ? "—" : (j.model || "—");
     applyModelChrome(j);
@@ -9300,6 +9309,7 @@
                 lastRunActivityAt = Date.now();
               }
               if (ev === "ready") noteBackendStarted(payload);
+              if (ev === "startup") applyStartupBanner(payload && payload.active ? (payload.text || "") : "");
               if (ev === "message") handleStructuredMessage(payload);
               if (ev === "thinking") handleThinking(payload);
               if (ev === "realtime_inject") speakText(payload && payload.text);
