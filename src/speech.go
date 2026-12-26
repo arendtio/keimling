@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
@@ -118,7 +119,8 @@ func (s *appServer) handleSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Text string `json:"text"`
+		Text   string `json:"text"`
+		Stream bool   `json:"stream"`
 	}
 	if !decodeJSONBody(w, r, &body, 1<<20) {
 		return
@@ -133,7 +135,7 @@ func (s *appServer) handleSpeech(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
 	script := text
 	if s.agent.Cfg.SpeechRewrite {
@@ -143,20 +145,76 @@ func (s *appServer) handleSpeech(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	data, ct, err := client.Speak(ctx, model, voice, script)
+	if body.Stream {
+		s.handleSpeechStream(w, ctx, client, model, voice, script)
+		return
+	}
+	s.handleSpeechChunks(w, ctx, client, model, voice, script)
+}
+
+func (s *appServer) handleSpeechStream(w http.ResponseWriter, ctx context.Context, client *Client, model, voice, script string) {
+	started := false
+	done, err := client.StreamSpeech(ctx, model, voice, script, func(chunk []byte) error {
+		return writeSpeechFrame(w, &started, map[string]any{
+			"type": "audio",
+			"data": base64.StdEncoding.EncodeToString(chunk),
+		})
+	})
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		if !started {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		_ = writeSpeechFrame(w, &started, map[string]any{"type": "error", "message": err.Error()})
+		return
+	}
+	if err := writeSpeechFrame(w, &started, map[string]any{"type": "done"}); err != nil {
 		return
 	}
 	// The speech catalog prices input by character; carry the character count
 	// in InputTokens so the shared pricing engine records the estimated cost.
 	if client.Spend != nil {
-		client.accountUsage("speech", model, usageInfo{
-			Requests: 1, InputTokens: int64(utf8.RuneCountInString(script)),
-		})
+		client.accountUsage("speech", model, speechStreamUsage(done.Usage, int64(utf8.RuneCountInString(script))))
 	}
-	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(data)
+}
+
+func (s *appServer) handleSpeechChunks(w http.ResponseWriter, ctx context.Context, client *Client, model, voice, script string) {
+	chunks := splitSpeechChunks(script)
+	if len(chunks) == 0 {
+		http.Error(w, "text required", http.StatusBadRequest)
+		return
+	}
+	started := false
+	fail := func(err error) {
+		if !started {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		_ = writeSpeechFrame(w, &started, map[string]any{"type": "error", "message": err.Error()})
+	}
+	for i, chunk := range chunks {
+		if err := ctx.Err(); err != nil {
+			fail(err)
+			return
+		}
+		data, ct, err := client.Speak(ctx, model, voice, chunk)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if err := writeSpeechFrame(w, &started, map[string]any{
+			"type":       "chunk",
+			"index":      i,
+			"media_type": ct,
+			"data":       base64.StdEncoding.EncodeToString(data),
+		}); err != nil {
+			return
+		}
+		if client.Spend != nil {
+			client.accountUsage("speech", model, usageInfo{
+				Requests: 1, InputTokens: int64(utf8.RuneCountInString(chunk)),
+			})
+		}
+	}
+	_ = writeSpeechFrame(w, &started, map[string]any{"type": "done"})
 }

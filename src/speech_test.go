@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,47 @@ import (
 	"strings"
 	"testing"
 )
+
+type speechTestFrame struct {
+	Type      string `json:"type"`
+	Data      string `json:"data"`
+	Index     int    `json:"index"`
+	MediaType string `json:"media_type"`
+	Message   string `json:"message"`
+}
+
+func decodeSpeechFrames(t *testing.T, body []byte) []speechTestFrame {
+	t.Helper()
+	var frames []speechTestFrame
+	for _, line := range bytes.Split(bytes.TrimSpace(body), []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var frame speechTestFrame
+		if err := json.Unmarshal(line, &frame); err != nil {
+			t.Fatalf("speech frame %q: %v", line, err)
+		}
+		frames = append(frames, frame)
+	}
+	return frames
+}
+
+func speechFrameAudio(t *testing.T, frames []speechTestFrame) []byte {
+	t.Helper()
+	var out []byte
+	for _, frame := range frames {
+		if frame.Type != "chunk" && frame.Type != "audio" {
+			continue
+		}
+		b, err := base64.StdEncoding.DecodeString(frame.Data)
+		if err != nil {
+			t.Fatalf("speech frame data: %v", err)
+		}
+		out = append(out, b...)
+	}
+	return out
+}
 
 func TestSpeechEndpointUsesTextToSpeechPurpose(t *testing.T) {
 	audioBytes := []byte("ID3fake-tts-mp3-bytes")
@@ -59,10 +102,14 @@ func TestSpeechEndpointUsesTextToSpeechPurpose(t *testing.T) {
 	if gotModel != "speech-model" || gotInput != "hello world" || gotVoice != "coral" || gotFormat != "mp3" {
 		t.Fatalf("request = model %q input %q voice %q format %q", gotModel, gotInput, gotVoice, gotFormat)
 	}
-	if ct := rec.Header().Get("Content-Type"); ct != "audio/mpeg" {
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/x-ndjson") {
 		t.Fatalf("content-type %q", ct)
 	}
-	if !bytes.Equal(rec.Body.Bytes(), audioBytes) {
+	frames := decodeSpeechFrames(t, rec.Body.Bytes())
+	if len(frames) != 2 || frames[0].Type != "chunk" || frames[1].Type != "done" {
+		t.Fatalf("frames = %+v", frames)
+	}
+	if !bytes.Equal(speechFrameAudio(t, frames), audioBytes) {
 		t.Fatalf("audio bytes differ")
 	}
 }
@@ -341,5 +388,277 @@ func TestSpeechPurposeSettingsRoundTrip(t *testing.T) {
 	fc, err = readConfiguration(path)
 	if err != nil || fc.SpeechProviderID != "" || fc.SpeechModel != "" || fc.SpeechVoice != "" {
 		t.Fatalf("cleared speech %+v err %v", fc, err)
+	}
+}
+
+func TestSplitSpeechChunks(t *testing.T) {
+	parts := splitSpeechSentences("See V4.1 at src/speech.go. Next one.")
+	if len(parts) != 2 || parts[0] != "See V4.1 at src/speech.go." || parts[1] != "Next one." {
+		t.Fatalf("sentences = %#v", parts)
+	}
+	text := "DeepSeek V4.1 Flash 1214:floor\n\nWorkspace/Worktree " + strings.Repeat("and more text ", 20) + "Final sentence here."
+	chunks := splitSpeechChunks(text)
+	if len(chunks) < 2 || chunks[0] != "DeepSeek V4.1 Flash 1214:floor" {
+		t.Fatalf("chunks = %#v", chunks)
+	}
+	for _, chunk := range chunks {
+		if len([]rune(chunk)) > speechMaxChunkChars {
+			t.Fatalf("chunk too long (%d runes): %q", len([]rune(chunk)), chunk)
+		}
+	}
+	joined := strings.Join(chunks, " ")
+	if !strings.Contains(joined, "V4.1") || !strings.Contains(joined, "Final sentence here.") {
+		t.Fatalf("chunks lost text: %q", joined)
+	}
+}
+
+func TestSpeechEndpointStreamsSSE(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	chunk1 := []byte("ID3chunk-one")
+	chunk2 := []byte("chunk-two")
+	var got struct {
+		Model          string `json:"model"`
+		Input          string `json:"input"`
+		Voice          string `json:"voice"`
+		ResponseFormat string `json:"response_format"`
+		StreamFormat   string `json:"stream_format"`
+		OutputDelivery string `json:"output_delivery"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/audio/speech" {
+			http.NotFound(w, r)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("speech body: %v", err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		fmt.Fprintf(w, "data: {\"type\":\"speech.audio.delta\",\"audio\":%q}\n\n", base64.StdEncoding.EncodeToString(chunk1))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		fmt.Fprintf(w, "data: {\"type\":\"speech.audio.delta\",\"delta\":%q}\n\n", base64.StdEncoding.EncodeToString(chunk2))
+		fmt.Fprint(w, "data: {\"type\":\"speech.audio.done\",\"media_type\":\"audio/mpeg\",\"usage\":{\"input_characters\":11,\"cost\":0.01}}\n\n")
+	}))
+	defer srv.Close()
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	writeModelConfig(t, cfgPath, fileConfig{
+		ActiveModelProviderID: "p1",
+		ModelProviders: []modelProvider{{
+			ID: "p1", Name: "P1", BaseURL: srv.URL + "/v1", Kind: "openai",
+			APIKey: "k", ActiveModelID: "speech-model",
+			Models: []providerModel{{ID: "speech-model", Speaks: true, modelPriceFields: modelPriceFields{PromptPrice: "0.0001"}}},
+		}},
+	})
+	a := &Agent{Cfg: Config{
+		ConfigPath: cfgPath, SpeechModel: "speech-model", SpeechProviderID: "p1",
+		ThreadID: "20261226-120000-000000001",
+	}, Client: NewClient("k")}
+	a.Client.Spend = agentSpendHook(a)
+	prevSpend := spendConfigFile
+	spendConfigFile = cfgPath
+	t.Cleanup(func() { spendConfigFile = prevSpend })
+	app := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/speech", strings.NewReader(`{"text":"hello world","stream":true}`))
+	req.Header.Set("Authorization", "Bearer tok")
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("speech: %d %s", rec.Code, rec.Body.String())
+	}
+	if got.StreamFormat != "sse" || got.OutputDelivery != "stream" || got.ResponseFormat != "mp3" || got.Input != "hello world" {
+		t.Fatalf("stream request = %+v", got)
+	}
+	frames := decodeSpeechFrames(t, rec.Body.Bytes())
+	if len(frames) != 3 || frames[0].Type != "audio" || frames[1].Type != "audio" || frames[2].Type != "done" {
+		t.Fatalf("frames = %+v", frames)
+	}
+	if !bytes.Equal(speechFrameAudio(t, frames), append(append([]byte{}, chunk1...), chunk2...)) {
+		t.Fatalf("stream audio differs")
+	}
+	input, output, usd, priced := threadSpend(spendDir(), a.Cfg.ThreadID)
+	if !priced || input != 11 || output != 0 || math.Abs(usd-0.01) > 1e-12 {
+		t.Fatalf("chat spend = input %d output %d usd %v priced %v", input, output, usd, priced)
+	}
+}
+
+func TestSpeechEndpointRejectsNonStreamingProvider(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("ID3"))
+	}))
+	defer srv.Close()
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	writeModelConfig(t, cfgPath, fileConfig{
+		ActiveModelProviderID: "p1",
+		ModelProviders: []modelProvider{{
+			ID: "p1", Name: "P1", BaseURL: srv.URL + "/v1", Kind: "openai",
+			APIKey: "k", ActiveModelID: "speech-model",
+			Models: []providerModel{{ID: "speech-model", Speaks: true}},
+		}},
+	})
+	a := &Agent{Cfg: Config{
+		ConfigPath: cfgPath, SpeechModel: "speech-model", SpeechProviderID: "p1",
+	}, Client: NewClient("k")}
+	app := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
+	req := httptest.NewRequest(http.MethodPost, "/api/speech", strings.NewReader(`{"text":"hello","stream":true}`))
+	req.Header.Set("Authorization", "Bearer tok")
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "event stream") {
+		t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSpeechEndpointStreamErrorFrame(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"type\":\"speech.audio.delta\",\"audio\":%q}\n\n", base64.StdEncoding.EncodeToString([]byte("ID3")))
+		fmt.Fprint(w, "data: {\"type\":\"error\",\"error\":{\"message\":\"voice failed\"}}\n\n")
+	}))
+	defer srv.Close()
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	writeModelConfig(t, cfgPath, fileConfig{
+		ActiveModelProviderID: "p1",
+		ModelProviders: []modelProvider{{
+			ID: "p1", Name: "P1", BaseURL: srv.URL + "/v1", Kind: "openai",
+			APIKey: "k", ActiveModelID: "speech-model",
+			Models: []providerModel{{ID: "speech-model", Speaks: true}},
+		}},
+	})
+	a := &Agent{Cfg: Config{
+		ConfigPath: cfgPath, SpeechModel: "speech-model", SpeechProviderID: "p1",
+	}, Client: NewClient("k")}
+	app := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
+	req := httptest.NewRequest(http.MethodPost, "/api/speech", strings.NewReader(`{"text":"hello","stream":true}`))
+	req.Header.Set("Authorization", "Bearer tok")
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+	}
+	frames := decodeSpeechFrames(t, rec.Body.Bytes())
+	if len(frames) != 2 || frames[0].Type != "audio" || frames[1].Type != "error" || !strings.Contains(frames[1].Message, "voice failed") {
+		t.Fatalf("frames = %+v", frames)
+	}
+}
+
+func TestSpeechEndpointFallbackSplitsTextOnServer(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var inputs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Input string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("speech body: %v", err)
+		}
+		inputs = append(inputs, body.Input)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("AUDIO:" + body.Input))
+	}))
+	defer srv.Close()
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	writeModelConfig(t, cfgPath, fileConfig{
+		ActiveModelProviderID: "p1",
+		ModelProviders: []modelProvider{{
+			ID: "p1", Name: "P1", BaseURL: srv.URL + "/v1", Kind: "openai",
+			APIKey: "k", ActiveModelID: "speech-model",
+			Models: []providerModel{{ID: "speech-model", Speaks: true}},
+		}},
+	})
+	a := &Agent{Cfg: Config{
+		ConfigPath: cfgPath, SpeechModel: "speech-model", SpeechProviderID: "p1",
+	}, Client: NewClient("k")}
+	app := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
+	text := strings.Repeat("Workspace/Worktree ", 20) + "Final sentence."
+	req := httptest.NewRequest(http.MethodPost, "/api/speech", strings.NewReader(fmt.Sprintf(`{"text":%q,"stream":false}`, text)))
+	req.Header.Set("Authorization", "Bearer tok")
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("speech: %d %s", rec.Code, rec.Body.String())
+	}
+	wantChunks := splitSpeechChunks(text)
+	frames := decodeSpeechFrames(t, rec.Body.Bytes())
+	if len(wantChunks) < 2 || len(frames) != len(wantChunks)+1 || frames[len(frames)-1].Type != "done" {
+		t.Fatalf("chunks=%d frames=%+v", len(wantChunks), frames)
+	}
+	if strings.Join(inputs, "|") != strings.Join(wantChunks, "|") {
+		t.Fatalf("tts inputs = %#v want %#v", inputs, wantChunks)
+	}
+	for i, chunk := range wantChunks {
+		if frames[i].Type != "chunk" || frames[i].Index != i || string(speechFrameAudio(t, []speechTestFrame{frames[i]})) != "AUDIO:"+chunk {
+			t.Fatalf("chunk frame %d = %+v want input %q", i, frames[i], chunk)
+		}
+	}
+}
+
+func TestSpeechRewriteRunsOnceBeforeServerChunking(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rewrites := 0
+	var inputs []string
+	rewritten := strings.Repeat("Workspace oder Worktree. ", 10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/responses":
+			rewrites++
+			writeJSON(w, map[string]any{
+				"status": "completed",
+				"output": []map[string]any{{
+					"type":    "message",
+					"content": []map[string]any{{"type": "output_text", "text": rewritten}},
+				}},
+			})
+		case "/v1/audio/speech":
+			var body struct {
+				Input string `json:"input"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			inputs = append(inputs, body.Input)
+			w.Header().Set("Content-Type", "audio/mpeg")
+			_, _ = w.Write([]byte("ID3"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	writeModelConfig(t, cfgPath, fileConfig{
+		ActiveModelProviderID: "p1",
+		ModelProviders: []modelProvider{{
+			ID: "p1", Name: "P1", BaseURL: srv.URL + "/v1", Kind: "openai",
+			APIKey: "k", ActiveModelID: "chat-model",
+			Models: []providerModel{
+				{ID: "chat-model"},
+				{ID: "speech-model", Speaks: true},
+			},
+		}},
+	})
+	a := &Agent{Cfg: Config{
+		ConfigPath: cfgPath, Model: "chat-model", AuxiliaryModel: "chat-model",
+		SpeechModel: "speech-model", SpeechProviderID: "p1", SpeechRewrite: true,
+	}, Client: NewClient("k")}
+	app := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
+	req := httptest.NewRequest(http.MethodPost, "/api/speech", strings.NewReader(`{"text":"Workspace/Worktree","stream":false}`))
+	req.Header.Set("Authorization", "Bearer tok")
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("speech: %d %s", rec.Code, rec.Body.String())
+	}
+	wantChunks := splitSpeechChunks(rewritten)
+	if rewrites != 1 || len(wantChunks) < 2 || len(inputs) != len(wantChunks) {
+		t.Fatalf("rewrites=%d inputs=%d want %d chunks", rewrites, len(inputs), len(wantChunks))
+	}
+	for i, chunk := range wantChunks {
+		if inputs[i] != chunk {
+			t.Fatalf("tts input %d = %q want %q", i, inputs[i], chunk)
+		}
 	}
 }
