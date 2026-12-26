@@ -97,3 +97,26 @@ func countToolName(tools []map[string]any, name string) int {
 	}
 	return n
 }
+
+func TestRealtimeKeepsAgentToolsButPrefersDelegate(t *testing.T) {
+	a := &Agent{Cfg: Config{Web: true}}
+	live := realtimeToolList(a)
+	for _, name := range []string{"spawn_agent", "save_agent", "agent_instructions"} {
+		if !containsToolName(live, name) {
+			t.Fatalf("live tool list lost %s", name)
+		}
+		if !containsToolName(definitions(true, false), name) {
+			t.Fatalf("chat tool list lost %s", name)
+		}
+	}
+	if !containsToolName(live, "delegate") {
+		t.Fatal("live tool list lost delegate")
+	}
+	prompt := a.realtimeInstructions()
+	if !strings.Contains(prompt, "use delegate for a question or task that needs tools or research") {
+		t.Fatal("realtime prompt does not make delegate the default")
+	}
+	if !strings.Contains(prompt, "delegate is the default hand-off in a live call") || !strings.Contains(prompt, "Use spawn_agent only when the user explicitly asks") {
+		t.Fatal("realtime prompt does not explain delegate as default and spawn_agent as exception")
+	}
+}

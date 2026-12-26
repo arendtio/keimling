@@ -58,9 +58,15 @@ type appServer struct {
 	// shell agent.
 	realtimeThread string
 	realtimeAgent  *Agent
-	speakerMu      sync.Mutex
-	speaker        *speakerPipe
-	speakerDrop    bool
+	// realtimeToolCtx belongs to tool work started from the live call. Ending
+	// the call must not cancel it; only an explicit stop does.
+	realtimeToolCtx     context.Context
+	realtimeToolCancel  context.CancelFunc
+	realtimeToolActive  int
+	realtimeCloseAgents []*Agent
+	speakerMu           sync.Mutex
+	speaker             *speakerPipe
+	speakerDrop         bool
 	// liveDelegateMu serialises GPT-Live client delegations so two backend
 	// agent runs never write the same call journal at once.
 	liveDelegateMu sync.Mutex

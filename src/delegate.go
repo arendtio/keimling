@@ -134,26 +134,33 @@ func (a *Agent) delegateOnModel(ctx context.Context, model, effort string, args 
 // uses the image-analysis model when one is saved, otherwise the chat model, and only that call receives the bytes.
 // An explicit model selects a configured delegate model; generation models create a file instead of text.
 func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, error) {
+	answer, _, err := a.runDelegateRef(ctx, args)
+	return answer, err
+}
+
+// runDelegateRef is runDelegate plus a read-only transcript reference when the
+// delegate ran as a subagent (tools=all). It is empty otherwise.
+func (a *Agent) runDelegateRef(ctx context.Context, args DelegateArgs) (answer, ref string, err error) {
 	if a == nil || a.Client == nil {
-		return "", errors.New("no API client")
+		return "", "", errors.New("no API client")
 	}
 	modelArg := strings.TrimSpace(args.Model)
 	switch strings.TrimSpace(args.Tools) {
 	case "", "none":
 	case "all":
 		if strings.TrimSpace(args.Source) != "" || strings.TrimSpace(args.Image) != "" || strings.TrimSpace(args.Audio) != "" {
-			return "", errors.New("delegate with tools=all takes a task and context, not a source or media")
+			return "", "", errors.New("delegate with tools=all takes a task and context, not a source or media")
 		}
 		effort, err := delegateEffort(args.Profile)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if modelArg == "" {
 			return a.runDelegateAgent(ctx, args, effort, "", "")
 		}
 		p, m, err := a.delegateModel(modelArg)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		actualModel := strings.TrimSpace(m.ID)
 		if actualModel == "" {
@@ -161,15 +168,15 @@ func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, err
 		}
 		return a.runDelegateAgent(ctx, args, effort, actualModel, p.ID)
 	default:
-		return "", fmt.Errorf("delegate tools must be none or all, not %q", args.Tools)
+		return "", "", fmt.Errorf("delegate tools must be none or all, not %q", args.Tools)
 	}
 	if modelArg != "" {
 		if strings.TrimSpace(args.Source) != "" {
-			return "", errors.New("delegate with model takes no source")
+			return "", "", errors.New("delegate with model takes no source")
 		}
 		p, m, err := a.delegateModel(modelArg)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		// Use the configured id (including an OpenRouter variant such as :floor)
 		// for the provider call, not only the base id the caller typed.
@@ -179,62 +186,66 @@ func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, err
 		}
 		modality, err := generationModality(m, args.Modality)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if modality == "" && strings.TrimSpace(args.Voice) != "" {
 			if !m.FlagsSet {
-				return "", fmt.Errorf("model %q has no capability flags saved; enable audio generation in Settings", actualModel)
+				return "", "", fmt.Errorf("model %q has no capability flags saved; enable audio generation in Settings", actualModel)
 			}
-			return "", fmt.Errorf("voice requires a model that generates audio")
+			return "", "", fmt.Errorf("voice requires a model that generates audio")
 		}
 		if modality != "" {
-			return a.runDelegateGeneration(ctx, actualModel, p, m, modality, args)
+			out, err := a.runDelegateGeneration(ctx, actualModel, p, m, modality, args)
+			return out, "", err
 		}
 		effort, err := delegateEffort(args.Profile)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if strings.TrimSpace(args.Image) != "" && !m.nativeImages() {
-			return "", fmt.Errorf("model %q cannot see images", actualModel)
+			return "", "", fmt.Errorf("model %q cannot see images", actualModel)
 		}
 		if strings.TrimSpace(args.Audio) != "" && !m.nativeAudio() {
-			return "", fmt.Errorf("model %q does not hear audio", actualModel)
+			return "", "", fmt.Errorf("model %q does not hear audio", actualModel)
 		}
 		if strings.TrimSpace(args.Audio) != "" {
 			format, data, err := readDelegateAudio(args.Audio)
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			args.AudioFormat, args.AudioData = format, data
 		}
-		return a.delegateOnModel(ctx, actualModel, effort, args)
+		out, err := a.delegateOnModel(ctx, actualModel, effort, args)
+		return out, "", err
 	}
 	if modelArg == "" && (strings.TrimSpace(args.Modality) != "" || strings.TrimSpace(args.Voice) != "") {
-		return "", errors.New("delegate modality and voice require model set to a generation model")
+		return "", "", errors.New("delegate modality and voice require model set to a generation model")
 	}
 	if strings.TrimSpace(args.Source) != "" {
 		if strings.TrimSpace(args.Image) != "" || strings.TrimSpace(args.Audio) != "" {
-			return "", errors.New("delegate takes a data source or media, not both")
+			return "", "", errors.New("delegate takes a data source or media, not both")
 		}
-		return a.runDelegateSource(ctx, args)
+		out, err := a.runDelegateSource(ctx, args)
+		return out, "", err
 	}
 	if strings.TrimSpace(args.Audio) != "" {
 		format, data, err := readDelegateAudio(args.Audio)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		args.AudioFormat, args.AudioData = format, data
 	}
 	if strings.TrimSpace(args.Image) == "" {
 		_, effort, err := a.delegateProfile(args.Profile)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		return a.chatDelegate(ctx, effort, args, nil)
+		out, err := a.chatDelegate(ctx, effort, args, nil)
+		return out, "", err
 	}
 	img, err := readDelegateImage(args.Image)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	question, earlier := imageLookParts(a.History)
 	if strings.TrimSpace(question) == "" {
@@ -244,16 +255,16 @@ func (a *Agent) runDelegate(ctx context.Context, args DelegateArgs) (string, err
 	call.Task = question
 	call.Context = joinDelegateContext(earlier, args.Context)
 	if delegateHasSecret(call.Task) || delegateHasSecret(call.Context) {
-		return "", errors.New("potential secret in delegate context")
+		return "", "", errors.New("potential secret in delegate context")
 	}
-	var answer string
+	var out string
 	var callErr error
 	if err := a.withVisionEndpoint(func(model, reasoning string) {
-		answer, callErr = a.Client.Delegate(ctx, model, reasoning, call, &img)
+		out, callErr = a.Client.Delegate(ctx, model, reasoning, call, &img)
 	}); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return answer, callErr
+	return out, "", callErr
 }
 
 // imageLookParts returns the latest user question and the earlier conversation it may depend on.

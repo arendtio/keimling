@@ -134,3 +134,35 @@ func TestMigrateSearchOnce(t *testing.T) {
 		t.Fatal("choice restored")
 	}
 }
+
+func TestWebSearchSurfacesQueryAndForbidsSmuggling(t *testing.T) {
+	var sawRule bool
+	for _, tool := range definitions(true, false) {
+		if tool["name"] != "web_search" {
+			continue
+		}
+		desc, _ := tool["description"].(string)
+		sawRule = strings.Contains(desc, "Never put a guessed answer into the query")
+	}
+	if !sawRule {
+		t.Fatal("web_search description lacks the anti-smuggling rule")
+	}
+	if !strings.Contains(delegateAgentRules, "never put a guessed answer into the query") {
+		t.Fatal("delegate rules lack the anti-smuggling rule")
+	}
+	if !strings.Contains((&Agent{}).realtimeInstructions(), "Never put a guessed answer into a web_search query") {
+		t.Fatal("realtime instructions lack the anti-smuggling rule")
+	}
+	if got := toolCommandLabel("web_search", `{"query":"netflix kino 2026"}`); got != "web_search netflix kino 2026" {
+		t.Fatalf("label: %q", got)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"title":"List","url":"https://example.com/list","content":"snip"}]}`))
+	}))
+	defer srv.Close()
+	a := &Agent{Cfg: Config{Web: true, Search: searchConfig{Kind: "url", URL: srv.URL, APIKey: "k"}}}
+	out := a.webSearchText(context.Background(), "netflix theatrical list")
+	if !strings.HasPrefix(out, "Search query: netflix theatrical list\n\n") || !strings.Contains(out, "https://example.com/list") {
+		t.Fatalf("output: %q", out)
+	}
+}

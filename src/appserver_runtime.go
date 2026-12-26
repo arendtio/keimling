@@ -62,6 +62,14 @@ func (s *appServer) handleStop(w http.ResponseWriter, r *http.Request) {
 	}
 	on := s.realtimeOn
 	cancelCall := s.realtimeCancel
+	cancelWork := s.realtimeToolCancel
+	if on && cancelWork != nil {
+		// An explicit stop also cancels background tool work; ending the call
+		// alone does not.
+		ctx, next := context.WithCancel(context.Background())
+		s.realtimeToolCtx = ctx
+		s.realtimeToolCancel = next
+	}
 	s.mu.Unlock()
 	if on && cancelCall != nil {
 		cancelCall()
@@ -72,6 +80,9 @@ func (s *appServer) handleStop(w http.ResponseWriter, r *http.Request) {
 			s.realtimeCancel = next
 		}
 		s.mu.Unlock()
+		if cancelWork != nil {
+			cancelWork()
+		}
 		writeJSON(w, map[string]any{"ok": true, "stopped": true})
 		return
 	}

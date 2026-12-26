@@ -232,7 +232,7 @@ func (a *Agent) runParallelWave(ctx context.Context, message string, reader *buf
 	results := make([]string, len(items))
 	for i, item := range items {
 		if admits[i].Allowed && item.Name == "web_search" {
-			a.println("⌕ Searching web…")
+			a.println("⌕ Searching web: " + webSearchQuery(item.Arguments))
 		}
 	}
 	var wg sync.WaitGroup
@@ -301,6 +301,27 @@ func (a *Agent) runParallelWave(ctx context.Context, message string, reader *buf
 	return nil
 }
 
+func webSearchQuery(args string) string {
+	var q struct {
+		Query string `json:"query"`
+	}
+	if json.Unmarshal([]byte(args), &q) != nil {
+		return ""
+	}
+	return strings.TrimSpace(q.Query)
+}
+
+// webSearchText runs one web_search call and keeps the exact query in the
+// tool output so a smuggled guess cannot hide in the transcript.
+func (a *Agent) webSearchText(ctx context.Context, query string) string {
+	query = strings.TrimSpace(query)
+	answer, e := a.searchWeb(ctx, query)
+	if e != nil {
+		return "web search error: " + e.Error()
+	}
+	return "Search query: " + query + "\n\n" + answer
+}
+
 func (a *Agent) parallelToolBody(ctx context.Context, name, args string) string {
 	ctx = a.bindDirs(ctx)
 	switch name {
@@ -328,11 +349,7 @@ func (a *Agent) parallelToolBody(ctx context.Context, name, args string) string 
 		if !a.Cfg.Web || !a.Cfg.Search.enabled() {
 			return "web search is off"
 		}
-		answer, e := a.searchWeb(ctx, q.Query)
-		if e != nil {
-			return "web search error: " + e.Error()
-		}
-		return answer
+		return a.webSearchText(ctx, q.Query)
 	case "search_skills":
 		return a.searchSkillsTool(args)
 	case "preview_skill":
@@ -441,12 +458,8 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 		} else if !a.Cfg.Web || !a.Cfg.Search.enabled() {
 			return "web search is off", ""
 		}
-		a.println("⌕ Searching web…")
-		answer, e := a.searchWeb(ctx, args.Query)
-		if e != nil {
-			return "web search error: " + e.Error(), ""
-		}
-		return answer, ""
+		a.println("⌕ Searching web: " + strings.TrimSpace(args.Query))
+		return a.webSearchText(ctx, args.Query), ""
 	case "search_skills":
 		return a.searchSkillsTool(item.Arguments), ""
 	case "preview_skill":
@@ -556,9 +569,12 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 				label = "source"
 			}
 			a.printf("\033[35m◇ Delegate\033[0m · %s · %s\n", label, truncate(args.Task, 160))
-			answer, e := a.runDelegate(ctx, args)
+			answer, ref, e := a.runDelegateRef(ctx, args)
 			if e != nil {
 				return "delegate error: " + e.Error(), ""
+			}
+			if ref != "" {
+				answer = strings.TrimSpace(answer) + "\n\nDelegate transcript: " + ref + " (read-only; pass it as a source or read it like a chat)"
 			}
 			return answer, ""
 		}

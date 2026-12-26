@@ -8,10 +8,40 @@ import (
 )
 
 // chatRef is a read-only name for a chat: chat:<workspace>/<thread> for a
-// workspace thread, or agent:<instance-id> for an agent instance.
+// workspace thread, delegate:<id> for a delegate transcript, or
+// agent:<instance-id> for an agent instance.
 func chatRef(ref string) bool {
 	ref = strings.TrimSpace(ref)
-	return strings.HasPrefix(ref, "chat:") || strings.HasPrefix(ref, "agent:")
+	return strings.HasPrefix(ref, "chat:") || strings.HasPrefix(ref, "agent:") || strings.HasPrefix(ref, "delegate:")
+}
+
+func delegatesRoot() string {
+	return filepath.Join(dataHome(), "keimling", "delegates")
+}
+
+func delegateJournalPath(id string) string {
+	return filepath.Join(delegatesRoot(), id+".jsonl")
+}
+
+// delegateRefID parses delegate:<id>. Ids come from newStampedID, so anything
+// with a slash or dot is refused before it becomes a file path.
+func delegateRefID(ref string) (string, bool) {
+	ref = strings.TrimSpace(ref)
+	if !strings.HasPrefix(ref, "delegate:") {
+		return "", false
+	}
+	id := strings.TrimSpace(strings.TrimPrefix(ref, "delegate:"))
+	if id == "" {
+		return "", false
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+		default:
+			return "", false
+		}
+	}
+	return id, true
 }
 
 func agentRefID(ref string) (string, bool) {
@@ -25,6 +55,17 @@ func agentRefID(ref string) (string, bool) {
 
 func resolveChatJournal(ref string) (string, error) {
 	ref = strings.TrimSpace(ref)
+	if strings.HasPrefix(ref, "delegate:") {
+		id, ok := delegateRefID(ref)
+		if !ok {
+			return "", fmt.Errorf("delegate reference needs an id, like delegate:<id>")
+		}
+		path := delegateJournalPath(id)
+		if _, err := os.Stat(path); err != nil {
+			return "", fmt.Errorf("delegate %s has no journal", id)
+		}
+		return path, nil
+	}
 	if strings.HasPrefix(ref, "agent:") {
 		id, ok := agentRefID(ref)
 		if !ok {

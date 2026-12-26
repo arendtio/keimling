@@ -608,3 +608,50 @@ func TestDelegateAgentDoesNotEmitSubagentToolCards(t *testing.T) {
 		}
 	}
 }
+
+func TestDelegateTranscriptRefIsReadable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ANSWER: ok"}]}],"usage":{"input_tokens":3,"output_tokens":2}}`))
+	}))
+	defer srv.Close()
+	c := NewClient("settings-key")
+	c.BaseURL = "http://127.0.0.1:1/v1"
+	c.HTTP = srv.Client()
+	a := &Agent{
+		Client:  c,
+		Cfg:     Config{Mode: "yolo", Model: "chat-model", WorkspaceRoot: t.TempDir(), ThreadID: "test"},
+		runChat: &chatTarget{ProviderID: "active", Model: "active-chat-model", BaseURL: srv.URL, APIKey: "chat-key"},
+	}
+	answer, ref, err := a.runDelegateRef(context.Background(), DelegateArgs{Task: "say ok", Profile: "fast", Tools: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer != "ANSWER: ok" {
+		t.Fatalf("answer: %q", answer)
+	}
+	if !strings.HasPrefix(ref, "delegate:") {
+		t.Fatalf("ref: %q", ref)
+	}
+	path, err := resolveChatJournal(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), "ANSWER: ok") {
+		t.Fatalf("journal %q err %v", data, err)
+	}
+	if !chatRef(ref) {
+		t.Fatal("delegate ref not recognized")
+	}
+	if _, err := resolveChatJournal("delegate:../escape"); err == nil {
+		t.Fatal("bad delegate ref accepted")
+	}
+	if _, err := resolveChatJournal("delegate:missing-id"); err == nil {
+		t.Fatal("missing delegate journal accepted")
+	}
+	plain, plainRef, err := a.runDelegateRef(context.Background(), DelegateArgs{Task: "say ok", Profile: "fast"})
+	if err != nil || plain != "ANSWER: ok" || plainRef != "" {
+		t.Fatalf("plain delegate answer=%q ref=%q err=%v", plain, plainRef, err)
+	}
+}

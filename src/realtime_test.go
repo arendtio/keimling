@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -381,5 +382,138 @@ func TestRealtimeWakeDoesNotStartTheTextModel(t *testing.T) {
 	}
 	if len(a.History) != 1 {
 		t.Fatalf("history: %d", len(a.History))
+	}
+}
+
+func TestRealtimeCallEndKeepsBackgroundToolRunning(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	modelSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ANSWER: ok"}]}],"usage":{"input_tokens":3,"output_tokens":2}}`))
+	}))
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		modelSrv.Close()
+	}()
+	dir := t.TempDir()
+	j, err := OpenJournal(filepath.Join(dir, "s.jsonl"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	c := NewClient("k")
+	c.BaseURL = "http://127.0.0.1:1/v1"
+	c.HTTP = modelSrv.Client()
+	a := &Agent{
+		Client:  c,
+		Journal: j,
+		Cfg:     Config{Mode: "yolo", Model: "chat-model", WorkspaceRoot: dir, ThreadID: "t"},
+		runChat: &chatTarget{ProviderID: "active", Model: "chat-model", BaseURL: modelSrv.URL, APIKey: "k"},
+	}
+	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
+	srv.mu.Lock()
+	srv.realtimeOn = true
+	callCtx, callCancel := context.WithCancel(context.Background())
+	srv.realtimeCtx = callCtx
+	srv.realtimeCancel = callCancel
+	srv.mu.Unlock()
+	body := `{"name":"delegate","call_id":"c9","arguments":{"task":"say ok","context":"","profile":"fast","image":"","source":"","tools":"all","model":"","modality":"","voice":"","audio":""}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/realtime/tool", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		srv.handleRealtimeTool(rec, req)
+		close(done)
+	}()
+	<-started
+	srv.endRealtimeCall()
+	close(release)
+	// Drain the closed-channel release used by the deferred closer too.
+	<-done
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tool status %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "context canceled") || !strings.Contains(rec.Body.String(), "ANSWER: ok") {
+		t.Fatalf("tool result: %s", rec.Body.String())
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "s.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "ANSWER: ok") || !strings.Contains(string(data), `"call_id":"c9"`) {
+		t.Fatalf("journal: %s", data)
+	}
+}
+
+func TestRealtimeStopCancelsBackgroundTool(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	modelSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ANSWER: late"}]}],"usage":{"input_tokens":3,"output_tokens":2}}`))
+	}))
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		modelSrv.Close()
+	}()
+	dir := t.TempDir()
+	j, err := OpenJournal(filepath.Join(dir, "s.jsonl"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	c := NewClient("k")
+	c.BaseURL = "http://127.0.0.1:1/v1"
+	c.HTTP = modelSrv.Client()
+	a := &Agent{
+		Client:  c,
+		Journal: j,
+		Cfg:     Config{Mode: "yolo", Model: "chat-model", WorkspaceRoot: dir, ThreadID: "t"},
+		runChat: &chatTarget{ProviderID: "active", Model: "chat-model", BaseURL: modelSrv.URL, APIKey: "k"},
+	}
+	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
+	srv.mu.Lock()
+	srv.realtimeOn = true
+	callCtx, callCancel := context.WithCancel(context.Background())
+	srv.realtimeCtx = callCtx
+	srv.realtimeCancel = callCancel
+	srv.mu.Unlock()
+	body := `{"name":"delegate","call_id":"c10","arguments":{"task":"say ok","context":"","profile":"fast","image":"","source":"","tools":"all","model":"","modality":"","voice":"","audio":""}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/realtime/tool", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		srv.handleRealtimeTool(rec, req)
+		close(done)
+	}()
+	<-started
+	stopRec := httptest.NewRecorder()
+	stopReq := httptest.NewRequest(http.MethodPost, "/api/stop", nil)
+	srv.handleStop(stopRec, stopReq)
+	<-done
+	if stopRec.Code != http.StatusOK {
+		t.Fatalf("stop status %d %s", stopRec.Code, stopRec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "context canceled") {
+		t.Fatalf("tool result after stop: %s", rec.Body.String())
 	}
 }

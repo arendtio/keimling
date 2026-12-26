@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -20,7 +19,7 @@ func delegateStepLimit(maxSteps int) int {
 	return maxSteps
 }
 
-const delegateAgentRules = " You are a bounded subagent. Use the available tools to complete the task. You cannot call delegate or finish_task. Do not ask the user a question: when a tool is denied, report that and continue with what you can verify. Return one concise answer that names what you checked."
+const delegateAgentRules = " You are a bounded subagent. Use the available tools to complete the task. You cannot call delegate or finish_task. Do not ask the user a question: when a tool is denied, report that and continue with what you can verify. Return one concise answer that names what you checked. For web_search, never put a guessed answer into the query: no assumed numbers, prices, dates, or candidate names. Query only with terms from the task for primary sources or data, read the results, and filter or compute locally."
 
 func toolDefinitionName(t map[string]any) string {
 	name, _ := t["name"].(string)
@@ -70,30 +69,26 @@ func delegateEmit(parent func(kind, text string)) func(kind, text string) {
 // runDelegateAgent runs a nested agent loop with the caller's tools. Only the
 // final answer returns to the parent; the subagent keeps a temporary journal so
 // its tool results do not flood the parent transcript.
-func (a *Agent) runDelegateAgent(ctx context.Context, args DelegateArgs, effort, model, providerID string) (string, error) {
+func (a *Agent) runDelegateAgent(ctx context.Context, args DelegateArgs, effort, model, providerID string) (answer, ref string, err error) {
 	if a == nil || a.Client == nil {
-		return "", errors.New("no API client")
+		return "", "", errors.New("no API client")
 	}
 	task := strings.TrimSpace(args.Task)
 	if task == "" {
-		return "", errors.New("delegate task required")
+		return "", "", errors.New("delegate task required")
 	}
 	if c := strings.TrimSpace(args.Context); c != "" {
 		task = "Context:\n" + c + "\n\nTask:\n" + task
 	}
 
-	tmp, err := os.CreateTemp("", "keimling-delegate-*.jsonl")
-	if err != nil {
-		return "", err
-	}
-	path := tmp.Name()
-	_ = tmp.Close()
-	defer os.Remove(path)
+	id := newStampedID("delegate")
+	path := delegateJournalPath(id)
 	journal, err := OpenJournal(path, false)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer journal.Close()
+	ref = "delegate:" + id
 
 	client := a.Client
 	if model != "" {
@@ -124,7 +119,7 @@ func (a *Agent) runDelegateAgent(ctx context.Context, args DelegateArgs, effort,
 	sub.mcpSlots = a.mcpGate()
 	sub.mcpGateOnce.Do(func() {})
 	if err := sub.add(map[string]any{"role": "user", "content": task}); err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	extra := sub.chatExtraTools()
@@ -143,12 +138,12 @@ func (a *Agent) runDelegateAgent(ctx context.Context, args DelegateArgs, effort,
 			})
 		}
 		if responseErr != nil {
-			return "", responseErr
+			return "", "", responseErr
 		}
 		var items []Item
 		for _, raw := range resp.Output {
 			if err := sub.add(json.RawMessage(raw)); err != nil {
-				return "", err
+				return "", "", err
 			}
 			var item Item
 			if json.Unmarshal(raw, &item) != nil {
@@ -165,15 +160,15 @@ func (a *Agent) runDelegateAgent(ctx context.Context, args DelegateArgs, effort,
 		}
 		if len(items) == 0 {
 			if strings.TrimSpace(last) == "" {
-				return "", errors.New("delegate returned no answer")
+				return "", "", errors.New("delegate returned no answer")
 			}
-			return strings.TrimSpace(last), nil
+			return strings.TrimSpace(last), ref, nil
 		}
 		if err := sub.runFunctionCalls(ctx, "", nil, items); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
-	return "", fmt.Errorf("delegate reached its step limit (%d)", steps)
+	return "", "", fmt.Errorf("delegate reached its step limit (%d)", steps)
 }
 
 func itemOutputText(item Item) string {

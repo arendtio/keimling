@@ -430,6 +430,14 @@ func toolCommandLabel(name, args string) string {
 			return strings.TrimSpace(a.Text)
 		}
 	}
+	if name == "web_search" {
+		var a struct {
+			Query string `json:"query"`
+		}
+		if json.Unmarshal([]byte(args), &a) == nil && strings.TrimSpace(a.Query) != "" {
+			return "web_search " + strings.TrimSpace(a.Query)
+		}
+	}
 	if name == "list_agents" {
 		return "list_agents"
 	}
