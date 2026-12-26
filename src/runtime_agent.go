@@ -222,6 +222,9 @@ func openRuntimeAgent(configPath, workspaceID, agentInstanceID string) (*Agent, 
 		return nil, nil, err
 	}
 	a.LastTaskMessage, a.ResumeAvailable = pendingTask(sessPath)
+	// Mark the start synchronously before the worker serves its first wake, so
+	// nothing reads an empty MCP list while the goroutine is still launching.
+	a.ensureMCP().beginStart()
 	go a.startMCP(sessionCtx)
 	return a, cancel, nil
 }

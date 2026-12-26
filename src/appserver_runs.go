@@ -204,6 +204,12 @@ func (s *appServer) acceptAgentText(text, from, kind, view string) (queued bool,
 		}
 		run := s.agent.Cfg.ThreadID
 		if view != "" && view != run {
+			if s.startupWaiting() {
+				if err := enqueueThreadItem(s.agent.Cfg.WorkspaceID, view, AgentQueueItem{Text: text, From: from, Kind: kind}); err != nil {
+					return false, err
+				}
+				return true, nil
+			}
 			if s.threadBusy(view) {
 				return s.steerThread(view, text)
 			}
@@ -228,6 +234,14 @@ func (s *appServer) acceptAgentText(text, from, kind, view string) (queued bool,
 	}
 	// Durable wake queue for agent instances (alarms / multi-agent).
 	if inst == "" {
+		// A workspace chat also keeps its text while the worker still waits for
+		// the MCP servers, instead of rejecting it as busy.
+		if s.startupWaiting() && strings.TrimSpace(s.agent.Cfg.WorkspaceID) != "" {
+			if err := enqueueThreadItem(s.agent.Cfg.WorkspaceID, chat, AgentQueueItem{Text: text, From: from, Kind: kind}); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
 		return false, fmt.Errorf("agent busy")
 	}
 	if err := enqueueAgentMessage(inst, text, from, kind); err != nil {
@@ -406,6 +420,10 @@ func (s *appServer) broadcastWakeMessage(text, threadID string) {
 // startAgentRunWake starts a run of the shell agent for a queued wake. It
 // reports the watch it handled once that run ends.
 func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueueItem) bool {
+	if s.startupWaiting() {
+		s.setStartupNote(mcpStartupNote)
+		return false
+	}
 	preload := func() {
 		// Lazy MCP tools do not survive a restart. A resumed thread gets back
 		// the ones it used before, so its plan does not hit a missing tool.
@@ -738,6 +756,11 @@ func (s *appServer) pumpAgentWakes() {
 	if s.agent == nil {
 		return
 	}
+	if s.startupWaiting() {
+		s.setStartupNote(mcpStartupNote)
+		return
+	}
+	s.setStartupNote("")
 	s.mu.Lock()
 	hold := s.forkHold
 	s.mu.Unlock()

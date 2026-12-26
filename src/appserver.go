@@ -36,8 +36,11 @@ type appServer struct {
 	mu sync.Mutex
 	// runs holds every live run, keyed by chat. The shell chat is one of them;
 	// there is no separate "busy" flag that only the shell run could set.
-	runs                  map[string]*Run
-	forkHold              bool // keeps the wake pump off between a forced stop and its fork
+	runs     map[string]*Run
+	forkHold bool // keeps the wake pump off between a forced stop and its fork
+	// startupNote is set while the worker holds the wake pump back for the
+	// initial MCP connect. Clients show it and clear it by the same SSE event.
+	startupNote           string
 	skillCandidates       []SkillCandidate
 	skillPreviews         *skillPreviewHub
 	pendingProviders      []modelProvider
@@ -807,7 +810,43 @@ func withThreadID(id, text string) string {
 	return string(b)
 }
 
+const mcpStartupNote = "Starting up: waiting for MCP servers…"
+
+// startupWaiting reports whether the initial MCP connect pass is still running.
+func (s *appServer) startupWaiting() bool {
+	return s != nil && s.agent != nil && s.agent.MCP != nil && !s.agent.MCP.startupReady()
+}
+
+func (s *appServer) startupNoteText() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.startupNote
+}
+
+// setStartupNote updates the startup banner state and tells connected clients
+// only when it changes.
+func (s *appServer) setStartupNote(note string) {
+	note = strings.TrimSpace(note)
+	s.mu.Lock()
+	if s.startupNote == note {
+		s.mu.Unlock()
+		return
+	}
+	s.startupNote = note
+	s.mu.Unlock()
+	if s.hub != nil {
+		s.hub.Broadcast("startup", map[string]any{"active": note != "", "text": note})
+	}
+}
+
 func (s *appServer) agentWakeLoop() {
+	// Wake processing waits for the MCP servers, but the HTTP server and the UI
+	// are already up: only this goroutine waits.
+	if s.startupWaiting() {
+		s.setStartupNote(mcpStartupNote)
+		s.agent.MCP.awaitStartup()
+		s.setStartupNote("")
+	}
 	s.pumpAgentWakes()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()

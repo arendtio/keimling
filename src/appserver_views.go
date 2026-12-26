@@ -142,6 +142,7 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 		"context_limit":         limit,
 		"voice_model":           s.agent.Cfg.VoiceModel,
 		"realtime_ready":        s.realtimeReady(),
+		"startup":               s.startupNoteText(),
 		"realtime_call":         s.realtimeCallOpen(),
 		"needs_provider":        !s.agent.Cfg.HasModelProvider,
 		"workspace_id":          s.agent.Cfg.WorkspaceID,

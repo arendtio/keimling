@@ -89,6 +89,9 @@ type MCPManager struct {
 	// that begins right after a restart waits for the servers instead of
 	// reading an empty tool list.
 	startDone chan struct{}
+	// startReady is true after the initial connect pass ended, success or
+	// failure. The wake pump stays off until then.
+	startReady bool
 	// retry holds the next reconnect attempt of a failed server. Guarded by mu.
 	retry map[string]mcpRetry
 }
@@ -920,6 +923,7 @@ func (m *MCPManager) beginStart() {
 	m.mu.Lock()
 	if m.startDone == nil {
 		m.startDone = make(chan struct{})
+		m.startReady = false
 	}
 	m.mu.Unlock()
 }
@@ -933,7 +937,37 @@ func (m *MCPManager) finishStart() {
 		close(m.startDone)
 		m.startDone = nil
 	}
+	m.startReady = true
 	m.mu.Unlock()
+}
+
+// startupReady reports whether the initial connect pass has finished. A manager
+// that never started one is ready.
+func (m *MCPManager) startupReady() bool {
+	if m == nil {
+		return true
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.startReady || m.startDone == nil
+}
+
+// awaitStartup blocks until the initial connect pass has finished. Callers run
+// it off the HTTP path, never for a client request.
+func (m *MCPManager) awaitStartup() {
+	if m == nil {
+		return
+	}
+	for {
+		m.mu.RLock()
+		if m.startReady || m.startDone == nil {
+			m.mu.RUnlock()
+			return
+		}
+		done := m.startDone
+		m.mu.RUnlock()
+		<-done
+	}
 }
 
 // waitStart blocks while a connect runs, at most timeout. A caller that finds
@@ -944,8 +978,9 @@ func (m *MCPManager) waitStart(timeout time.Duration) {
 	}
 	m.mu.RLock()
 	done := m.startDone
+	ready := m.startReady
 	m.mu.RUnlock()
-	if done == nil {
+	if ready || done == nil {
 		return
 	}
 	select {
