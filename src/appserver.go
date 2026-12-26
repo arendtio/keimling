@@ -672,6 +672,7 @@ type agentSettings struct {
 	MaxSteps                   *int            `json:"max_steps,omitempty"`
 	MCPParallel                *int            `json:"mcp_parallel,omitempty"`
 	ContextLimit               *int            `json:"context_limit,omitempty"`
+	Timezone                   *string         `json:"timezone,omitempty"`
 	VoiceModel                 string          `json:"voice_model,omitempty"`
 	AuxiliaryModel             *string         `json:"auxiliary_model,omitempty"`
 	DecisionModel              *string         `json:"decision_model,omitempty"`

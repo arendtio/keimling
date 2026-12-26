@@ -6,6 +6,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 )
 
 // agentTool is one row in the instance tool grant.
@@ -582,7 +583,38 @@ func (a *Agent) volatileInstructions() string {
 	if jobs := strings.TrimSpace(a.runningJobsNotice()); jobs != "" {
 		parts = append(parts, jobs)
 	}
+	if clock := strings.TrimSpace(a.timePrompt()); clock != "" {
+		parts = append(parts, clock)
+	}
 	return strings.Join(parts, "\n\n")
+}
+
+// timePrompt gives the model the configured local time and how to report times:
+// localized wall-clock time with its numeric offset, never UTC plus an offset.
+func (a *Agent) timePrompt() string {
+	if a == nil {
+		return ""
+	}
+	loc := a.Cfg.reportLocation()
+	now := time.Now().In(loc)
+	name := strings.TrimSpace(a.Cfg.Timezone)
+	if name == "" {
+		if loc != time.Local {
+			name = loc.String()
+		} else if abbr, _ := now.Zone(); abbr != "" {
+			name = abbr
+		}
+	}
+	zone := name
+	if abbr, _ := now.Zone(); abbr != "" && !strings.Contains(zone, abbr) {
+		if zone == "" {
+			zone = abbr
+		} else {
+			zone += ", " + abbr
+		}
+	}
+	stamp := now.Format(time.RFC3339)
+	return fmt.Sprintf("Current local time: %s (%s). Report every time as local wall-clock time in this timezone with its numeric offset, for example %s; do not report UTC plus an offset. Name the timezone or UTC offset whenever you state a time.", stamp, zone, stamp)
 }
 
 // mcpStatusNotice reports how the connected MCP servers or their tools changed

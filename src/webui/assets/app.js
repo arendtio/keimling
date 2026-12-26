@@ -301,6 +301,7 @@
   var threadAutopilotSaved = "";
   var threadAutopilotUndoText = "";
   var setMaxSteps = document.getElementById("set-max-steps");
+  var setTimezone = document.getElementById("set-timezone");
   var setPictureQuality = document.getElementById("set-picture-quality");
   var setPictureQualityValue = document.getElementById("set-picture-quality-value");
   var setScreenAuto = document.getElementById("set-screen-auto");
@@ -2804,6 +2805,7 @@
     if (setScreenKeep) setScreenKeep.checked = !!j.screen_keep_frames;
     applySafetyPause(j.safety_pause_seconds != null ? j.safety_pause_seconds : 2);
     setMaxSteps.value = j.max_steps != null ? j.max_steps : 200;
+    if (setTimezone) setTimezone.value = j.timezone || "";
     if (setMCPParallel) setMCPParallel.value = j.mcp_parallel != null ? j.mcp_parallel : 10;
     if (setContextLimit) setContextLimit.value = j.context_limit != null ? j.context_limit : 128000;
     idleSoundOn = !!j.idle_sound;
@@ -2988,6 +2990,7 @@
       mode: setMode.value,
       autopilot: setAutopilot.checked,
       max_steps: parseInt(setMaxSteps.value, 10),
+      timezone: setTimezone ? setTimezone.value : "",
       picture_quality: pictureQuality,
       screen_auto_frame: !!(setScreenAuto && setScreenAuto.checked),
       screen_keep_frames: !!(setScreenKeep && setScreenKeep.checked),
