@@ -7309,6 +7309,7 @@
   function chatFileRef(ref, markdown) {
     if (!ref || /^(?:#|\/\/|www\.|[a-z][\w+.-]*:\/\/|(?:https?|ftps?|mailto|tel|data|javascript|file|blob|sms):)/i.test(ref) ||
         /^\/(?:api\/|assets\/|files\/|events$)/.test(ref) || /[?\r\n]/.test(ref)) return null;
+    if (!markdown && /^(?:\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?|\d{1,2}:\d{2}(?::\d{2})?)$/.test(ref)) return null;
     var drive = /^[a-z]:[\\/]/i.test(ref) ? ref.slice(0, 2) : "";
     var fragment = /^(.*)#(L[^#]*)$/i.exec(ref);
     var parts = fragment || /^([^:]+):(.*)$/.exec(ref.slice(drive.length));
@@ -7329,6 +7330,7 @@
     var first = range && Number(range[1]);
     var last = range && Number(range[2] || range[1]);
     if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 1 || first > last) {
+      if (!markdown) return null;
       return { path: path, error: "Invalid line range." };
     }
     return { path: path, first: first, last: last };
@@ -7347,7 +7349,7 @@
     while ((match = pattern.exec(text))) {
       var explicit = match[1] !== undefined;
       if (explicit && !plain) continue;
-      var ref = explicit ? match[2] : match[4].replace(/[.,;!?]+$/, "");
+      var ref = explicit ? match[2] : match[4].replace(/[.,;!?:]+$/, "");
       var start = match.index + (match[3] || "").length;
       var label = explicit ? match[1] : ref;
       var file = chatFileRef(ref, explicit);

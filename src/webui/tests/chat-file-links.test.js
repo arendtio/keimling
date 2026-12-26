@@ -93,3 +93,17 @@ test("file selection fetches the whole text using chat auth and marks the inclus
   ctx.resetFilePreview();
   assert.equal(ctx.filePreviewStatus.textContent, "Select a file link in the chat.");
 });
+
+test("timestamps and prose with slashes or trailing colons are not file links", () => {
+  const ctx = fixture();
+  const html = ctx.linkChatFileText("Health ok um 2026-12-26T20:01:12Z\n\nFehler/Abort:\n\nTests/Docs:", false);
+  assert.deepEqual(filesIn(html), []);
+  assert.equal(ctx.chatFileRef("2026-12-26T20:01:12Z", false), null);
+  assert.equal(ctx.chatFileRef("Fehler/Abort:", false), null);
+  assert.equal(ctx.chatFileRef("Tests/Docs:", false), null);
+  const good = ctx.linkChatFileText("See src/main.go:12 and src/main.go#L9.", false);
+  assert.deepEqual(filesIn(good), [
+    { path: "src/main.go", first: 12, last: 12 },
+    { path: "src/main.go", first: 9, last: 9 },
+  ]);
+});
