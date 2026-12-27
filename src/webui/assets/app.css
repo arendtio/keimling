@@ -1301,6 +1301,7 @@ button.wide { width: 100%; max-width: 100%; }
 }
 .thread-list {
   display: grid;
+  grid-auto-rows: max-content;
   gap: 0.2rem;
   overflow-x: hidden;
   overflow-y: auto;
@@ -1661,7 +1662,9 @@ button.wide { width: 100%; max-width: 100%; }
 .switch-spinner {
   position: fixed;
   top: 50%;
-  left: 50%;
+  /* Center of the chat column; the shell grid owns --sidebar and --artifact-width,
+     so resizing either sidebar moves the spinner along. */
+  left: calc((var(--sidebar) + 100%) / 2);
   transform: translate(-50%, -50%);
   z-index: 80;
   display: flex;
@@ -1676,6 +1679,9 @@ button.wide { width: 100%; max-width: 100%; }
   font-size: 0.82rem;
   font-weight: 600;
   pointer-events: none;
+}
+.shell.artifact-open:not(.artifact-overlay) .switch-spinner {
+  left: calc((var(--sidebar) + 100% - var(--artifact-width)) / 2);
 }
 .shell.chat-switching .thread {
   visibility: hidden;
@@ -3664,6 +3670,7 @@ body.media-overlay-open { overflow: hidden; }
 @media (max-width: 840px) {
   .shell { grid-template-columns: 1fr; }
   .shell.artifact-open:not(.artifact-overlay) { grid-template-columns: 1fr; }
+  .switch-spinner { left: 50%; }
   .main {
     margin: 0;
     min-height: 100dvh;

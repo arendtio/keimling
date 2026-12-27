@@ -4790,20 +4790,6 @@
 
   var chatSwitchSpinnerSeq = 0;
   var chatSwitchSpinnerTimer = 0;
-  function centerChatSwitchSpinner() {
-    if (typeof chatSwitchSpinner === "undefined" || !chatSwitchSpinner) return;
-    var target = document.getElementById("thread") || document.querySelector(".main");
-    if (!target || !target.getBoundingClientRect) {
-      chatSwitchSpinner.style.left = "";
-      return;
-    }
-    var rect = target.getBoundingClientRect();
-    if (!rect || !(rect.width > 0)) {
-      chatSwitchSpinner.style.left = "";
-      return;
-    }
-    chatSwitchSpinner.style.left = (rect.left + rect.width / 2) + "px";
-  }
   function beginChatSwitch() {
     var seq = ++chatSwitchSpinnerSeq;
     if (typeof shellEl !== "undefined" && shellEl) shellEl.classList.add("chat-switching");
@@ -4814,7 +4800,6 @@
         chatSwitchSpinnerTimer = 0;
         if (seq !== chatSwitchSpinnerSeq) return;
         if (typeof chatSwitchSpinner === "undefined" || !chatSwitchSpinner) return;
-        centerChatSwitchSpinner();
         chatSwitchSpinner.hidden = false;
       }, 100);
     }
