@@ -345,6 +345,7 @@
   var setImageInput = document.getElementById("set-image-input");
   var setSpeechModel = document.getElementById("set-speech-model");
   var setSpeechVoice = document.getElementById("set-speech-voice");
+  var setSpeechSpeed = document.getElementById("set-speech-speed");
   var setSpeechRewrite = document.getElementById("set-speech-rewrite");
   var setImageGenerationModel = document.getElementById("set-image-generation-model");
   var setVideoGenerationModel = document.getElementById("set-video-generation-model");
@@ -548,6 +549,7 @@
   var readAloudURL = "";
   var readAloudResolve = null;
   var readAloudAbort = null;
+  var speechPlaybackRate = 1;
   var voiceStatus = document.getElementById("voice-status");
 
   var es = null;
@@ -2773,6 +2775,9 @@
     var speech = (j.speech_provider_id && j.speech_model) ? j.speech_provider_id + "\n" + j.speech_model : "";
     fillCapabilitySelect(setSpeechModel, speech, function (m) { return !!m.speaks; });
     fillSpeechVoices(j.speech_voice || "");
+    if (setSpeechSpeed) setSpeechSpeed.value = (j.speech_speed && j.speech_speed > 0) ? String(j.speech_speed) : "";
+    speechPlaybackRate = (j.speech_speed && j.speech_speed > 0) ? j.speech_speed : 1;
+    applySpeechPlaybackRate(readAloudAudio);
     if (setSpeechRewrite) setSpeechRewrite.checked = j.speech_rewrite !== false;
     var imageGen = (j.image_generation_provider_id && j.image_generation_model) ? j.image_generation_provider_id + "\n" + j.image_generation_model : "";
     fillCapabilitySelect(setImageGenerationModel, imageGen, function (m) { return !!m.generates_images; });
@@ -3023,6 +3028,14 @@
     var imageGen = purposePair(setImageGenerationModel && setImageGenerationModel.value);
     var videoGen = purposePair(setVideoGenerationModel && setVideoGenerationModel.value);
     var audioGen = purposePair(setAudioGenerationModel && setAudioGenerationModel.value);
+    var speechSpeed = 0;
+    if (setSpeechSpeed && String(setSpeechSpeed.value).trim() !== "") {
+      speechSpeed = parseFloat(setSpeechSpeed.value);
+      if (!isFinite(speechSpeed) || speechSpeed < 0.25 || speechSpeed > 4) {
+        if (status) status.textContent = "Speed must be empty or between 0.25 and 4.";
+        return;
+      }
+    }
     if (status) status.textContent = "Saving purposes…";
     putSettings({
       auxiliary_model: auxiliaryModelPayload(),
@@ -3035,6 +3048,7 @@
       speech_model: speech.model,
       speech_provider_id: speech.provider,
       speech_voice: setSpeechVoice ? setSpeechVoice.value : "",
+      speech_speed: speechSpeed,
       speech_rewrite: !!(setSpeechRewrite && setSpeechRewrite.checked),
       image_generation_model: imageGen.model,
       image_generation_provider_id: imageGen.provider,
@@ -13694,6 +13708,14 @@
     if (state) state.textContent = readAloud ? "On" : "Off";
     paintComposerMore();
   }
+  function applySpeechPlaybackRate(audio) {
+    if (!audio) return;
+    var rate = speechPlaybackRate > 0 ? speechPlaybackRate : 1;
+    try { audio.preservesPitch = true; } catch (e) {}
+    try { audio.mozPreservesPitch = true; } catch (e) {}
+    try { audio.webkitPreservesPitch = true; } catch (e) {}
+    audio.playbackRate = rate;
+  }
   function playReadAloudBlob(blob, gen) {
     return new Promise(function (resolve) {
       if (!readAloud || gen !== readAloudGeneration) {
@@ -13702,6 +13724,7 @@
       }
       var url = URL.createObjectURL(blob);
       var audio = new Audio(url);
+      applySpeechPlaybackRate(audio);
       readAloudAudio = audio;
       readAloudURL = url;
       readAloudResolve = resolve;
@@ -13871,6 +13894,7 @@
       var media = new MediaSource();
       var url = URL.createObjectURL(media);
       var audio = new Audio();
+      applySpeechPlaybackRate(audio);
       audio.preload = "auto";
       audio.src = url;
       readAloudAudio = audio;

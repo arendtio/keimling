@@ -321,3 +321,13 @@ Text to speech is the dedicated purpose for reading assistant messages aloud. It
 - **Fit criterion:** With rewrite on, an assistant message containing "Workspace/Worktree" and a model name is rewritten once by the auxiliary model before the speech request, which receives the rewritten text; the rewrite is recorded as a `speech_rewrite` ledger call under the chat thread. With rewrite off, the original text is sent to the speech request. A failing rewrite returns an error from `/api/speech` instead of speaking the original text.
 - **Priority:** shall
 - **Status:** confirmed
+
+## REQ-PM-17 Speech playback speed setting
+
+- **Bin:** explicit requirement
+- **Statement:** Settings shall offer a Text-to-speech speed field (`speech_speed`) that controls how fast read-aloud audio plays. Empty or `0` shall play at normal speed; a set value shall be applied in the browser as `playbackRate` with pitch preservation enabled on both blob-chunk and MediaSource stream playback, not sent as a provider parameter. Values shall be rejected unless they are 0 or between 0.25 and 4, and clearing the speech provider shall reset the speed.
+- **Origin:** User, 2026-12-27 (paraphrase: add a speed parameter in Keimling's settings for TTS, after checking ElevenLabs/OpenRouter voice speed support).
+- **Rationale:** Listening speed is a user preference and providers expose it as a request parameter; keeping it in Settings avoids editing config files or prompt text.
+- **Fit criterion:** Saving `speech_speed` persists it in the config and appears in the settings snapshot; read-aloud sets the HTML audio element's `playbackRate` to the configured value (or 1 when unset) with `preservesPitch` on for both blob and stream playback; `/api/speech` requests carry no `speed` field; invalid values are rejected with an error; clearing the speech provider clears the speed.
+- **Priority:** shall
+- **Status:** confirmed

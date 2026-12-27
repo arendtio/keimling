@@ -696,6 +696,7 @@ type agentSettings struct {
 	SpeechModel                *string         `json:"speech_model,omitempty"`
 	SpeechProviderID           *string         `json:"speech_provider_id,omitempty"`
 	SpeechVoice                *string         `json:"speech_voice,omitempty"`
+	SpeechSpeed                *float64        `json:"speech_speed,omitempty"`
 	SpeechRewrite              *bool           `json:"speech_rewrite,omitempty"`
 	ImageGenerationModel       *string         `json:"image_generation_model,omitempty"`
 	ImageGenerationProviderID  *string         `json:"image_generation_provider_id,omitempty"`

@@ -49,6 +49,8 @@ type Config struct {
 	timezoneLoc *time.Location
 	// SpeechModel is the text-to-speech purpose used to read assistant messages aloud.
 	SpeechModel, SpeechProviderID, SpeechVoice string
+	// SpeechSpeed is the playback speed multiplier for synthesized speech; 0 uses the model default.
+	SpeechSpeed float64
 	// SpeechRewrite rewrites assistant text for natural speech with the side-task model before synthesis.
 	SpeechRewrite bool
 	// Generation purposes select the saved model used by generate_image,
@@ -182,6 +184,7 @@ type fileConfig struct {
 	SpeechModel             string                     `json:"speech_model,omitempty"`
 	SpeechProviderID        string                     `json:"speech_provider_id,omitempty"`
 	SpeechVoice             string                     `json:"speech_voice,omitempty"`
+	SpeechSpeed             float64                    `json:"speech_speed,omitempty"`
 	SpeechRewrite           *bool                      `json:"speech_rewrite,omitempty"`
 	ImageGenerationModel    string                     `json:"image_generation_model,omitempty"`
 	ImageGenerationProvider string                     `json:"image_generation_provider_id,omitempty"`
@@ -760,6 +763,7 @@ func main() {
 	a.Cfg.SpeechModel = strings.TrimSpace(fc.SpeechModel)
 	a.Cfg.SpeechProviderID = strings.TrimSpace(fc.SpeechProviderID)
 	a.Cfg.SpeechVoice = strings.TrimSpace(fc.SpeechVoice)
+	a.Cfg.SpeechSpeed = fc.SpeechSpeed
 	a.Cfg.SpeechRewrite = fc.SpeechRewrite == nil || *fc.SpeechRewrite
 	a.Cfg.ImageGenerationModel = strings.TrimSpace(fc.ImageGenerationModel)
 	a.Cfg.ImageGenerationProviderID = strings.TrimSpace(fc.ImageGenerationProvider)
