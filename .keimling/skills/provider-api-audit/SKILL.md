@@ -79,51 +79,30 @@ not print the key or its value.
      new verified date, run `make check`, and report checks/results. Do not commit,
      push, or merge unless the user asks.
 
-## OpenRouter audit checklist
+## Provider checklists
 
-OpenRouter has several model and provider-specific sources; check them separately
-and record whether a key was needed.
+Every supported provider kind has its own checklist inside this skill. Read the
+matching checklist with `read_skill_file("provider-api-audit", "checklists/<kind>.md")`
+before auditing, and combine it with the common workflow above and
+`docs/provider-support-matrix.md`.
 
-- Models: `GET /api/v1/models` (text only), `GET /api/v1/models?output_modalities=all`
-  (all modalities; check modality-specific results too).
-- Key-filtered catalog: `GET /api/v1/models/user` (Bearer key required).
-- Realtime alpha catalog: `GET /api/alpha/realtime/models` and
-  `GET /api/alpha/realtime/models/{author}/{slug}` (Bearer key required). Check
-  the V2 typed modality/endpoint shape, event schema, delegation modes, voices,
-  and pricing units. The Realtime API is **alpha** and can change without notice.
-- Single-model and provider-endpoint lookups:
-  `GET /api/v1/model/{author}/{slug}`,
-  `GET /api/v1/models/{author}/{slug}/endpoints`.
-- Dedicated catalogs: `/api/v1/audio/speech/models` (+ single),
-  `/api/v1/audio/transcriptions/models` (+ single), `/api/v1/images/models`
-  (+ `/endpoints`), `/api/v1/videos/models`, `/api/v1/embeddings/models`,
-  `/api/v1/rerank/models`. Compare their fields with the all-modalities list;
-  IDs may already be present while typed parameters are richer.
-- Supporting metadata: `/api/v1/models/count`, `/api/v1/endpoints/zdr`,
-  `/api/v1/providers`, `/api/v1/models?use_rss=true`, and server-side query
-  filters (`q`, `supported_parameters`, `limit`, `offset`, `sort`).
-- Realtime transport: verify whether it is still WebSocket-only at
-  `wss://openrouter.ai/api/alpha/realtime?model=…`, authentication header,
-  session schema (`session.update` vs `session.start`), transcription/turn
-  detection rules, GPT-Live behavior, and whether WebRTC/client-secret endpoints
-  exist. Check current proxy behavior in `src/realtime.go`, `src/realtime_ws.go`,
-  `src/live.go`, and tests.
-- Budget: `GET /api/v1/key` (chat key) and `GET /api/v1/credits` (management key).
-- Media routing quirks: OpenRouter image/audio/video paths and catalog endpoint
-  metadata (`src/generation.go`).
+| Provider kind | Checklist file |
+| --- | --- |
+| `openai` | `checklists/openai.md` |
+| `openrouter` | `checklists/openrouter.md` |
+| `litellm` | `checklists/litellm.md` |
+| `opencode` | `checklists/opencode.md` |
+| `local` | `checklists/local.md` |
 
-## Other provider checklist
+`auto` is a pseudo-kind resolved by `detectProviderKind`; audit it under the
+resolved provider kind. If a provider kind has no checklist yet, report that gap
+before editing anything and add the checklist only after approval.
 
-- **OpenAI-compatible (`openai` / `local`):** `/models` shape, Responses vs Chat
-  Completions vs Messages/Gemini base-URL routing, realtime WebRTC client-secret
-  flow, GPT-Live `/live/sessions`, media/speech paths, missing budget endpoints or
-  clear unsupported state.
-- **LiteLLM:** `/models`, optional `/model_group/info` and `/model/info` (check
-  401/403/404 behavior and field names), `/key/info` budget, proxy realtime routes,
-  and whether model/info overlaps model_group info.
-- **opencode:** `/models`, Go catalog `/inference/go/v1/models`, model `api` map and
-  base URLs, `/v1/usage` meters, skipped LiteLLM probes, family paths under
-  `/inference/...`.
+Each checklist covers provider detection/base URLs, external sources, catalog and
+prefill, chat/stream/tools, media/speech/transcription, realtime/live, budget,
+error handling, code/tests to inspect, and the patch verification steps. Keep
+provider-specific facts in the checklist and the summary table in
+`docs/provider-support-matrix.md` in sync.
 
 ## Report template
 

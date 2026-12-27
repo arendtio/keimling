@@ -134,6 +134,9 @@ support.
 
 ## Updating this matrix
 
+Per-provider audit checklists live in the `provider-api-audit` skill under
+`.keimling/skills/provider-api-audit/checklists/<kind>.md`.
+
 1. Keep **implemented** statements tied to code paths and tests; add a test for any
    newly implemented behavior and a counter-case for the prior behavior.
 2. Mark external claims with the URL and the UTC timestamp when checked. Treat docs
