@@ -23,26 +23,17 @@ test("chat switches show a delayed spinner only after 100ms", () => {
   assert.match(app, /window\.setTimeout\(function \(\) \{[\s\S]*?chatSwitchSpinner\.hidden = false;\s*\}, 100\);/);
   assert.match(app, /beginChatSwitch\(\)/);
   assert.match(app, /endChatSwitch\(switchSeq\)/);
-  assert.match(css, /\.switch-spinner\s*\{[^}]*top:\s*50%;[^}]*left:\s*50%;[^}]*transform:\s*translate\(-50%,\s*-50%\)/s);
+  assert.match(css, /\.switch-spinner\s*\{[^}]*top:\s*50%;[^}]*transform:\s*translate\(-50%,\s*-50%\)/s);
   assert.match(css, /\.shell\.chat-switching \.thread\s*\{[^}]*visibility:\s*hidden/s);
   assert.match(app, /classList\.add\("chat-switching"\)/);
 });
 
-test("chat switch spinner centers on the chat column, not the viewport", () => {
-  const start = app.indexOf("  function centerChatSwitchSpinner()");
-  const end = app.indexOf("  function beginChatSwitch()", start);
-  assert.ok(start >= 0 && end > start, "centerChatSwitchSpinner must exist");
-  const spinner = { style: {}, hidden: true };
-  const context = {
-    chatSwitchSpinner: spinner,
-    document: {
-      getElementById(id) { return id === "thread" ? { getBoundingClientRect() { return { left: 336, width: 800 }; } } : null; },
-      querySelector() { return null; },
-    },
-  };
-  vm.runInNewContext(app.slice(start, end) + "\ncenterChatSwitchSpinner();", context);
-  assert.equal(spinner.style.left, "736px");
-  assert.match(app, /centerChatSwitchSpinner\(\);\s*\n\s*chatSwitchSpinner\.hidden = false;/);
+test("chat switch spinner centers on the chat column via CSS, not a one-shot measurement", () => {
+  assert.doesNotMatch(app, /centerChatSwitchSpinner/);
+  assert.doesNotMatch(app, /chatSwitchSpinner\.style\.left/);
+  assert.match(css, /\.switch-spinner\s*\{[^}]*left:\s*calc\(\(var\(--sidebar\) \+ 100%\) \/ 2\)/s);
+  assert.match(css, /\.shell\.artifact-open:not\(\.artifact-overlay\) \.switch-spinner\s*\{[^}]*left:\s*calc\(\(var\(--sidebar\) \+ 100% - var\(--artifact-width\)\) \/ 2\)/s);
+  assert.match(css, /@media \(max-width: 840px\)\s*\{[\s\S]*?\.switch-spinner\s*\{\s*left:\s*50%;\s*\}/);
 });
 
 test("sidebar logo stops growing at its default size", () => {
@@ -58,6 +49,10 @@ test("the overview logo button has no button background", () => {
 test("thread list caps at twelve and a half rows and scrolls inline", () => {
   assert.match(css, /\.threads-block \.thread-list\s*\{[^}]*max-height:\s*calc\(12\.5 \* 2\.272rem \+ 12 \* 0\.2rem\)/s);
   assert.match(css, /\.thread-list\s*\{[^}]*overflow-y:\s*auto/s);
+});
+
+test("thread list rows keep their content height inside the capped list", () => {
+  assert.match(css, /\.thread-list\s*\{[^}]*grid-auto-rows:\s*max-content/s);
 });
 
 test("watch messages collapse to their first line by default", () => {
