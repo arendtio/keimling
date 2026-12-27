@@ -442,21 +442,28 @@ func (s *appServer) applySettings(body agentSettings) error {
 		} else if strings.TrimSpace(cfg.RealtimeModel) == "" {
 			return fmt.Errorf("choose a realtime model")
 		}
-		voice, err := normalizeRealtimeVoice(body.RealtimeVoice)
+		providerKind := ""
+		if id != "" {
+			if p := modelProviderByID(s.pendingProviders, id); p != nil {
+				providerKind = detectProviderKind(p.BaseURL, p.Kind)
+			} else {
+				fc, err := readConfiguration(cfg.ConfigPath)
+				if err != nil {
+					return err
+				}
+				fc.ensureModelProviders()
+				p := modelProviderByID(fc.ModelProviders, id)
+				if p == nil {
+					return fmt.Errorf("realtime provider is not configured")
+				}
+				providerKind = detectProviderKind(p.BaseURL, p.Kind)
+			}
+		}
+		voice, err := normalizeRealtimeVoiceFor(body.RealtimeVoice, providerKind)
 		if err != nil {
 			return err
 		}
 		cfg.RealtimeVoice = voice
-		if id != "" && modelProviderByID(s.pendingProviders, id) == nil {
-			fc, err := readConfiguration(cfg.ConfigPath)
-			if err != nil {
-				return err
-			}
-			fc.ensureModelProviders()
-			if modelProviderByID(fc.ModelProviders, id) == nil {
-				return fmt.Errorf("realtime provider is not configured")
-			}
-		}
 	}
 	if body.SearchKind != nil {
 		kind := strings.TrimSpace(*body.SearchKind)

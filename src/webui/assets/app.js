@@ -361,6 +361,7 @@
   var setRealtimeProvider = document.getElementById("set-realtime-provider");
   var setRealtimeModel = document.getElementById("set-realtime-model");
   var setRealtimeVoice = document.getElementById("set-realtime-voice");
+  var setRealtimeVoiceList = document.getElementById("set-realtime-voice-list");
   var setSearchKind = document.getElementById("set-search-kind");
   var setSearchURL = document.getElementById("set-search-url");
   var setSearchModel = document.getElementById("set-search-model");
@@ -2753,6 +2754,38 @@
     });
   }
 
+  var defaultRealtimeVoices = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
+
+  function fillRealtimeVoices(wanted) {
+    if (!setRealtimeVoice) return;
+    var pair = purposePair(setRealtimeModel && setRealtimeModel.value);
+    var voices = [];
+    if (pair.provider && pair.model) {
+      var p = providerByID(pair.provider);
+      if (p) {
+        for (var i = 0; i < (p.models || []).length; i++) {
+          var m = p.models[i];
+          if (m && m.id === pair.model && Array.isArray(m.voices)) {
+            voices = m.voices.slice();
+            break;
+          }
+        }
+      }
+    }
+    if (!voices.length) voices = defaultRealtimeVoices.slice();
+    if (setRealtimeVoiceList) {
+      setRealtimeVoiceList.innerHTML = "";
+      voices.forEach(function (v) {
+        v = String(v || "").trim();
+        if (!v) return;
+        var opt = document.createElement("option");
+        opt.value = v;
+        setRealtimeVoiceList.appendChild(opt);
+      });
+    }
+    setRealtimeVoice.value = wanted || setRealtimeVoice.value || "marin";
+  }
+
   function fillPurposeChoices(j) {
     j = j || {};
     var main = "";
@@ -2789,6 +2822,7 @@
     fillCapabilitySelect(setVoiceModel, voice, function (m) { return !!m.transcribes; });
     var live = (j.realtime_provider_id && j.realtime_model) ? j.realtime_provider_id + "\n" + j.realtime_model : "";
     fillCapabilitySelect(setRealtimeModel, live, function (m) { return !!m.realtime; });
+    fillRealtimeVoices(setRealtimeVoice ? setRealtimeVoice.value : "");
   }
 
   function purposePair(value) {
@@ -9766,6 +9800,7 @@
   var purposeSave = document.getElementById("set-purposes-save");
   if (purposeSave) purposeSave.addEventListener("click", savePurposes);
   if (setSpeechModel) setSpeechModel.addEventListener("change", function () { fillSpeechVoices(""); });
+  if (setRealtimeModel) setRealtimeModel.addEventListener("change", function () { fillRealtimeVoices(setRealtimeVoice ? setRealtimeVoice.value : ""); });
   var behaviourSave = document.getElementById("set-behaviour-save");
   if (behaviourSave) behaviourSave.addEventListener("click", saveAgentSettings);
   if (setIdleNotify) setIdleNotify.addEventListener("change", function () {
@@ -15629,6 +15664,13 @@
           if (gen !== callGen) return;
           callSetup = setup;
           rtLastCallSetup = setup;
+          var forceSocket = setup.transport === "websocket";
+          if (forceSocket && typeof WebSocket !== "function") throw new Error("WebSocket is unavailable.");
+          if (forceSocket) {
+            if (!callSpeakEl) primeCallSpeaker();
+            rtLog("provider requires websocket transport");
+            return openCallSocket(setup, gen);
+          }
           if (socketMode) return openCallSocket(setup, gen);
           return openCallPeer(setup, gen).catch(function (err) {
             if (gen !== callGen) return;
@@ -15935,9 +15977,13 @@
       return;
     }
     if (!callConfigured) rtLog("call setup model=" + (setup.model || "?") + " voice=" + (setup.voice || "?") + " transcription=" + (setup.transcription_model || "?") + " tools=" + ((setup.tools || []).length) + " history=" + ((setup.history || []).length));
+    var transcription = { model: setup.transcription_model || "gpt-4o-mini-transcribe" };
+    if (setup.transcription === "builtin") transcription = {};
+    else if (setup.transcription === "off") transcription = null;
+    else if (setup.transcription === "model") transcription = { model: setup.transcription_model || "gpt-4o-mini-transcribe" };
     var audioIn = {
-      transcription: { model: setup.transcription_model || "gpt-4o-mini-transcribe" },
-      turn_detection: { type: "semantic_vad", eagerness: "medium", interrupt_response: true, create_response: true },
+      transcription: transcription,
+      turn_detection: setup.turn_detection || { type: "semantic_vad", eagerness: "medium", interrupt_response: true, create_response: true },
     };
     var audioOut = { voice: setup.voice || "marin" };
     if (callTransport === "ws") {

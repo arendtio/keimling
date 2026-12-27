@@ -17,7 +17,11 @@ import (
 // model handles the spoken conversation and delegates work to the client
 // backend, which is Keimling's normal agent loop.
 func isLiveModel(model string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "gpt-live")
+	model = strings.ToLower(strings.TrimSpace(model))
+	if i := strings.LastIndex(model, "/"); i >= 0 {
+		model = model[i+1:]
+	}
+	return strings.HasPrefix(model, "gpt-live")
 }
 
 func (a *Agent) liveConversationInstructions() string {
@@ -73,10 +77,13 @@ func liveSessionInput(history []map[string]string) []map[string]any {
 // the result back with session.commentary.append.
 func (a *Agent) liveSessionConfig(ep realtimeEndpoint, webrtc bool) map[string]any {
 	cfg := map[string]any{
-		"model":            ep.Model,
 		"instructions":     a.liveConversationInstructions(),
 		"speech_eagerness": "medium",
 		"delegation":       map[string]any{"type": "client"},
+	}
+	if ep.Kind != "openrouter" {
+		// OpenRouter selects the model in the WebSocket query string.
+		cfg["model"] = ep.Model
 	}
 	audio := map[string]any{
 		"output": map[string]any{"voice": ep.Voice},

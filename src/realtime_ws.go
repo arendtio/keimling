@@ -44,6 +44,40 @@ func realtimeWebSocketURL(base, model string) (string, error) {
 	return u.String(), nil
 }
 
+func openRouterRealtimeURL(base, model string) (string, error) {
+	raw, err := openRouterAlphaURL(base, "/api/alpha/realtime")
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		u.Scheme = "wss"
+	case "http":
+		u.Scheme = "ws"
+	default:
+		return "", fmt.Errorf("realtime websocket needs an http or https provider")
+	}
+	q := u.Query()
+	q.Set("model", model)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func realtimeUpstreamWebSocketURL(base string, ep realtimeEndpoint) (string, error) {
+	switch {
+	case ep.Kind == "openrouter":
+		return openRouterRealtimeURL(base, ep.Model)
+	case ep.Live:
+		return liveWebSocketURL(base)
+	default:
+		return realtimeWebSocketURL(base, ep.Model)
+	}
+}
+
 func (s *appServer) handleRealtimeWS(w http.ResponseWriter, r *http.Request) {
 	if s.agent == nil {
 		http.Error(w, "no agent", http.StatusServiceUnavailable)
@@ -75,11 +109,7 @@ func (s *appServer) handleRealtimeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var wsURL string
-	if ep.Live {
-		wsURL, err = liveWebSocketURL(c.BaseURL)
-	} else {
-		wsURL, err = realtimeWebSocketURL(c.BaseURL, ep.Model)
-	}
+	wsURL, err = realtimeUpstreamWebSocketURL(c.BaseURL, ep)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return

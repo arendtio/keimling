@@ -284,7 +284,7 @@ button.brand-logo-btn:focus-visible {
   font-size: 0.82rem;
   color: inherit;
 }
-.purpose-row select { width: 100%; min-width: 0; }
+.purpose-row select, .purpose-row input { width: 100%; min-width: 0; }
 .purpose-info {
   width: 1.25rem;
   height: 1.25rem;

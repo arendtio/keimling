@@ -35,7 +35,11 @@ remote catalogs.
   edit form — catalogs are not persisted wholesale. An OpenRouter request asks
   for every output kind (`output_modalities=all`), the same list as the site's
   "all models" view. The bare OpenRouter list is text only and leaves out
-  speech, transcription, image, and the other kinds. Suggestions belong to the
+  speech, transcription, image, and the other kinds. OpenRouter realtime alpha
+  models are not in that list; the prefill also reads
+  `GET /api/alpha/realtime/models` with the provider key and merges those
+  models, leaving their per-minute prices out of the token price fields.
+  Suggestions belong to the
   provider selected in the model form; switching provider shows that
   provider’s last fetch, or none. OpenAI’s `/models` list has no modality
   filter and no capability fields. The request uses the URL

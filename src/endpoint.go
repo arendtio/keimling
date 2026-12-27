@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -13,6 +15,27 @@ func (c *Client) endpoint(path string) string {
 		base = defaultBaseURL
 	}
 	return base + "/" + strings.TrimLeft(path, "/")
+}
+
+// openRouterAlphaURL maps an OpenRouter /api/v1 base to its alpha HTTP API
+// path, such as /api/alpha/realtime/models. OpenRouter serves realtime outside
+// /api/v1.
+func openRouterAlphaURL(base, path string) (string, error) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return "", fmt.Errorf("provider has no URL")
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("provider URL is invalid")
+	}
+	u.Path = path
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String(), nil
 }
 
 // openCodeSessionHost reports a host that wants x-opencode-session.
