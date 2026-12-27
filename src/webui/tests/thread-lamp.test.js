@@ -39,9 +39,13 @@ function makeList(threads, running) {
     get childElementCount() { return this.children.length; }
   }
   const list = new El("div");
+  const showAllBtn = new El("button");
+  const hint = new El("p");
   const context = {
     threadListEl: list,
     threadSearchEl: { value: "" },
+    threadShowAllEl: showAllBtn,
+    threadListHintEl: hint,
     threadsCache: threads,
     threadsShowAll: false,
     threadsSearchActive: false,
@@ -55,6 +59,9 @@ function makeList(threads, running) {
   };
   vm.runInNewContext(code, context);
   context.renderThreadListFromCache();
+  list.context = context;
+  list.showAllBtn = showAllBtn;
+  list.hint = hint;
   return list;
 }
 
@@ -80,4 +87,27 @@ test("every running thread shows green, not only the shell thread", () => {
   const list = makeList(rows, ["newer", "older"]);
   assert.equal(lampOf(list, "newer").className, "thread-status running");
   assert.equal(lampOf(list, "older").className, "thread-status running");
+});
+
+test("show all keeps the toggle outside the list rows", () => {
+  const many = Array.from({ length: 14 }, (_, i) => ({ id: "t" + i, title: "Thread " + i }));
+  const list = makeList(many, []);
+  assert.equal(list.children.length, 12);
+  assert.equal(list.showAllBtn.hidden, false);
+  assert.equal(list.showAllBtn.textContent, "Show all (14)");
+  assert.equal(list.hint.hidden, false);
+  assert.ok(list.children.every((c) => c.className === "thread-item"));
+
+  list.context.threadsShowAll = true;
+  list.context.renderThreadListFromCache();
+  assert.equal(list.children.length, 14);
+  assert.equal(list.showAllBtn.hidden, false);
+  assert.equal(list.showAllBtn.textContent, "Show recent only");
+  assert.equal(list.hint.hidden, true);
+});
+
+test("few threads hide the show all controls", () => {
+  const list = makeList(rows, []);
+  assert.equal(list.showAllBtn.hidden, true);
+  assert.equal(list.hint.hidden, true);
 });

@@ -175,6 +175,8 @@
   var workspaceDialog = document.getElementById("workspace-dialog");
   var threadListEl = document.getElementById("thread-list");
   var threadSearchEl = document.getElementById("thread-search");
+  var threadShowAllEl = document.getElementById("thread-show-all");
+  var threadListHintEl = document.getElementById("thread-list-hint");
   var chaptersToggle = document.getElementById("chapters-toggle");
   var chaptersFlyout = document.getElementById("chapters-flyout");
   var sidebarToggle = document.getElementById("sidebar-toggle");
@@ -4664,6 +4666,28 @@
 
   var threadListDrawn = "";
 
+  function renderThreadListControls(query, hasThreads) {
+    var hasToggle = hasThreads && !query && threadsCache.length > THREAD_RECENT_LIMIT;
+    if (threadShowAllEl) {
+      threadShowAllEl.hidden = !hasToggle;
+      if (hasToggle) {
+        threadShowAllEl.textContent = threadsShowAll
+          ? "Show recent only"
+          : "Show all (" + threadsCache.length + ")";
+      }
+    }
+    if (threadListHintEl) {
+      var hint = "";
+      if (hasToggle && !threadsShowAll) {
+        hint = "Showing " + THREAD_RECENT_LIMIT + " recent · search title & content";
+      } else if (hasThreads && query) {
+        hint = threadsCache.length + " match" + (threadsCache.length === 1 ? "" : "es") + " in titles & content";
+      }
+      threadListHintEl.hidden = !hint;
+      threadListHintEl.textContent = hint;
+    }
+  }
+
   function renderThreadListFromCache() {
     renderSideChatRef();
     if (!threadListEl) return;
@@ -4678,6 +4702,7 @@
     threadListDrawn = sig;
     threadListEl.innerHTML = "";
     if (!threadsCache.length) {
+      renderThreadListControls(query, false);
       var empty = document.createElement("p");
       empty.className = "hint";
       empty.textContent = query ? "No matching threads" : "No threads yet";
@@ -4685,6 +4710,7 @@
       return;
     }
     if (!threads.length) {
+      renderThreadListControls(query, false);
       var none = document.createElement("p");
       none.className = "hint";
       none.textContent = "No threads to show";
@@ -4733,30 +4759,7 @@
       row.appendChild(del);
       threadListEl.appendChild(row);
     });
-    if (!query && threadsCache.length > THREAD_RECENT_LIMIT) {
-      var toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "ghost wide thread-show-all";
-      toggle.textContent = threadsShowAll
-        ? "Show recent only"
-        : "Show all (" + threadsCache.length + ")";
-      toggle.addEventListener("click", function () {
-        threadsShowAll = !threadsShowAll;
-        renderThreadListFromCache();
-      });
-      threadListEl.appendChild(toggle);
-      if (!threadsShowAll) {
-        var hint = document.createElement("p");
-        hint.className = "hint thread-list-hint";
-        hint.textContent = "Showing " + THREAD_RECENT_LIMIT + " recent · search title & content";
-        threadListEl.appendChild(hint);
-      }
-    } else if (query) {
-      var sh = document.createElement("p");
-      sh.className = "hint thread-list-hint";
-      sh.textContent = threadsCache.length + " match" + (threadsCache.length === 1 ? "" : "es") + " in titles & content";
-      threadListEl.appendChild(sh);
-    }
+    renderThreadListControls(query, true);
   }
 
   function renderThreadList(payload) {
@@ -13543,6 +13546,12 @@
       scheduleThreadSearch();
     });
     threadSearchEl.placeholder = "Search titles & content…";
+  }
+  if (threadShowAllEl) {
+    threadShowAllEl.addEventListener("click", function () {
+      threadsShowAll = !threadsShowAll;
+      renderThreadListFromCache();
+    });
   }
   if (workspaceToggle) {
     workspaceToggle.addEventListener("click", function () {

@@ -793,6 +793,7 @@ button.wide { width: 100%; max-width: 100%; }
   overflow-y: auto;
 }
 .threads-block {
+  --thread-row-h: 2.272rem;
   flex: 0 0 auto;
   min-height: 0;
   display: flex;
@@ -1385,15 +1386,21 @@ button.wide { width: 100%; max-width: 100%; }
   background: color-mix(in srgb, var(--danger) 12%, var(--panel-2));
 }
 .threads-block .thread-list {
-  /* 12.5 thread rows, so the 13th is cut off instead of growing the sidebar */
-  max-height: calc(12.5 * 2.272rem + 12 * 0.2rem);
+  /* 12.5 thread rows, so the 13th is visibly cut off instead of growing the sidebar */
+  max-height: calc(12.5 * var(--thread-row-h) + 12 * 0.2rem);
+}
+.threads-block .thread-item {
+  height: var(--thread-row-h);
+}
+.threads-block .thread-open {
+  height: 100%;
 }
 .thread-list-hint {
-  margin: 0.15rem 0 0;
+  margin: 0;
   font-size: 0.75rem;
 }
 .thread-show-all {
-  margin-top: 0.25rem;
+  margin: 0;
   padding: 0.35rem 0.55rem;
   font-size: 0.78rem;
   font-weight: 600;

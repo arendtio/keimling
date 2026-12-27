@@ -47,8 +47,16 @@ test("the overview logo button has no button background", () => {
 });
 
 test("thread list caps at twelve and a half rows and scrolls inline", () => {
-  assert.match(css, /\.threads-block \.thread-list\s*\{[^}]*max-height:\s*calc\(12\.5 \* 2\.272rem \+ 12 \* 0\.2rem\)/s);
+  assert.match(css, /\.threads-block\s*\{[^}]*--thread-row-h:\s*2\.272rem/s);
+  assert.match(css, /\.threads-block \.thread-list\s*\{[^}]*max-height:\s*calc\(12\.5 \* var\(--thread-row-h\) \+ 12 \* 0\.2rem\)/s);
+  assert.match(css, /\.threads-block \.thread-item\s*\{[^}]*height:\s*var\(--thread-row-h\)/s);
+  assert.match(css, /\.threads-block \.thread-open\s*\{[^}]*height:\s*100%/s);
   assert.match(css, /\.thread-list\s*\{[^}]*overflow-y:\s*auto/s);
+});
+
+test("thread list controls sit outside the scrollable list", () => {
+  assert.match(html, /id="thread-show-all"[\s\S]*?id="thread-list-hint"[\s\S]*?<nav id="thread-list"/);
+  assert.doesNotMatch(app, /threadListEl\.appendChild\((toggle|hint|sh)\)/);
 });
 
 test("thread list rows keep their content height inside the capped list", () => {
