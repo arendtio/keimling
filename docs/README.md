@@ -20,6 +20,7 @@ was previously called *tinyagent*.
 | [model-trace.md](model-trace.md) | Recording the exact model request: switch, match expression, reading a chat's dump |
 | [cli-parity.md](cli-parity.md) | Web-UI vs CLI feature parity: per-feature matrix, gaps, ambiguities |
 | [agents-as-files.md](agents-as-files.md) | Agent definitions in `.agents/`: file format, precedence, mode override, export |
+| [provider-support-matrix.md](provider-support-matrix.md) | Provider/API-family support matrix, OpenRouter gaps, and audit maintenance rules |
 
 ## Related documents
 
