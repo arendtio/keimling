@@ -222,7 +222,12 @@ to it.
   their names; Settings shows a warning and the delegate error names the missing
   flags so the user can set them there.
 - Text to speech: catalog voice metadata and default voice are saved on speech
-  models; Settings shows the Text-to-speech voice choice and sends `speech_voice`.
+  models; Settings shows the Text-to-speech voice choice and sends `speech_voice`
+  plus an optional `speech_speed` multiplier (0 plays at normal speed). The
+  browser applies the multiplier as `playbackRate` with pitch preserved
+  (`preservesPitch`) to both blob-chunk and MediaSource stream playback, so it
+  works with models that do not accept a provider speed parameter (for example
+  ElevenLabs v4). The provider request does not carry a `speed` field.
   `/api/speech` resolves configured voice -> model default -> first catalog voice
   -> fallback, and records `speech` ledger records under the calling chat's
   thread using spoken characters and prompt price. When `speech_rewrite` is on

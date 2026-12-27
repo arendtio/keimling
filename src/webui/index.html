@@ -344,6 +344,10 @@
             <div class="purpose-label"><label for="set-speech-voice">Text to speech voice</label><button type="button" class="purpose-info" title="Voice used for read aloud. Empty uses the selected model's default voice." aria-label="Voice used for read aloud. Empty uses the selected model's default voice.">i</button></div>
             <select id="set-speech-voice"><option value="">Model default</option></select>
           </div>
+          <div class="purpose-row">
+            <div class="purpose-label"><label for="set-speech-speed">Text to speech speed</label><button type="button" class="purpose-info" title="Playback speed multiplier for read aloud, applied by the browser with pitch preserved. Empty or 0 plays at normal speed; values above about 2 may sound artificial." aria-label="Playback speed multiplier for read aloud. Empty or 0 plays at normal speed.">i</button></div>
+            <input id="set-speech-speed" type="number" min="0.25" max="4" step="0.05" placeholder="Model default">
+          </div>
         </div>
         <label class="check"><input id="set-speech-rewrite" type="checkbox" checked> Rewrite text for speech</label>
         <p class="hint">When on, the side-task model rewrites each spoken chunk into natural speech before synthesis, so technical names, paths and symbols are pronounced clearly. Off sends the text unchanged.</p>

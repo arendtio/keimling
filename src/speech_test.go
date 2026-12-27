@@ -57,6 +57,7 @@ func speechFrameAudio(t *testing.T, frames []speechTestFrame) []byte {
 func TestSpeechEndpointUsesTextToSpeechPurpose(t *testing.T) {
 	audioBytes := []byte("ID3fake-tts-mp3-bytes")
 	var gotModel, gotInput, gotVoice, gotFormat string
+	var gotSpeed *float64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/audio/speech" {
 			t.Errorf("path %s", r.URL.Path)
@@ -64,15 +65,17 @@ func TestSpeechEndpointUsesTextToSpeechPurpose(t *testing.T) {
 			return
 		}
 		var body struct {
-			Model          string `json:"model"`
-			Input          string `json:"input"`
-			Voice          string `json:"voice"`
-			ResponseFormat string `json:"response_format"`
+			Model          string   `json:"model"`
+			Input          string   `json:"input"`
+			Voice          string   `json:"voice"`
+			ResponseFormat string   `json:"response_format"`
+			Speed          *float64 `json:"speed"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Errorf("body: %v", err)
 		}
 		gotModel, gotInput, gotVoice, gotFormat = body.Model, body.Input, body.Voice, body.ResponseFormat
+		gotSpeed = body.Speed
 		w.Header().Set("Content-Type", "audio/mpeg")
 		_, _ = w.Write(audioBytes)
 	}))
@@ -88,7 +91,7 @@ func TestSpeechEndpointUsesTextToSpeechPurpose(t *testing.T) {
 		}},
 	})
 	a := &Agent{Cfg: Config{
-		ConfigPath: cfgPath, SpeechModel: "speech-model", SpeechProviderID: "p1",
+		ConfigPath: cfgPath, SpeechModel: "speech-model", SpeechProviderID: "p1", SpeechSpeed: 1.1,
 	}, Client: NewClient("k")}
 	app := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
 
@@ -101,6 +104,9 @@ func TestSpeechEndpointUsesTextToSpeechPurpose(t *testing.T) {
 	}
 	if gotModel != "speech-model" || gotInput != "hello world" || gotVoice != "coral" || gotFormat != "mp3" {
 		t.Fatalf("request = model %q input %q voice %q format %q", gotModel, gotInput, gotVoice, gotFormat)
+	}
+	if gotSpeed != nil {
+		t.Fatalf("provider speed must stay off; the browser applies playbackRate: %v", *gotSpeed)
 	}
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/x-ndjson") {
 		t.Fatalf("content-type %q", ct)
@@ -343,21 +349,42 @@ func TestSpeechPurposeSettingsRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	a := &Agent{Cfg: Config{Model: "chat-model", Mode: "auto", ConfigPath: path}}
 	s := &appServer{agent: a}
-	model, provider, voice := "speech-model", "p1", "sarah"
-	if err := s.applySettings(agentSettings{SpeechModel: &model, SpeechProviderID: &provider, SpeechVoice: &voice}); err != nil {
+	model, provider, voice, speed := "speech-model", "p1", "sarah", 1.15
+	if err := s.applySettings(agentSettings{SpeechModel: &model, SpeechProviderID: &provider, SpeechVoice: &voice, SpeechSpeed: &speed}); err != nil {
 		t.Fatal(err)
 	}
 	fc, err := readConfiguration(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fc.SpeechModel != model || fc.SpeechProviderID != provider || fc.SpeechVoice != voice ||
-		a.Cfg.SpeechModel != model || a.Cfg.SpeechProviderID != provider || a.Cfg.SpeechVoice != voice {
+	if fc.SpeechModel != model || fc.SpeechProviderID != provider || fc.SpeechVoice != voice || fc.SpeechSpeed != speed ||
+		a.Cfg.SpeechModel != model || a.Cfg.SpeechProviderID != provider || a.Cfg.SpeechVoice != voice || a.Cfg.SpeechSpeed != speed {
 		t.Fatalf("saved config %+v agent %+v", fc, a.Cfg)
 	}
 	snap := s.settingsSnapshot()
-	if snap["speech_model"] != model || snap["speech_provider_id"] != provider || snap["speech_voice"] != voice {
-		t.Fatalf("snapshot speech %v/%v/%v", snap["speech_model"], snap["speech_provider_id"], snap["speech_voice"])
+	if snap["speech_model"] != model || snap["speech_provider_id"] != provider || snap["speech_voice"] != voice || snap["speech_speed"] != speed {
+		t.Fatalf("snapshot speech %v/%v/%v/%v", snap["speech_model"], snap["speech_provider_id"], snap["speech_voice"], snap["speech_speed"])
+	}
+	low, high := 0.1, 4.5
+	if err := s.applySettings(agentSettings{SpeechSpeed: &low}); err == nil {
+		t.Fatal("speech speed below 0.25 accepted")
+	}
+	if err := s.applySettings(agentSettings{SpeechSpeed: &high}); err == nil {
+		t.Fatal("speech speed above 4 accepted")
+	}
+	if a.Cfg.SpeechSpeed != speed {
+		t.Fatalf("invalid speed changed value to %v", a.Cfg.SpeechSpeed)
+	}
+	zero := 0.0
+	if err := s.applySettings(agentSettings{SpeechSpeed: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	if fc, err = readConfiguration(path); err != nil || fc.SpeechSpeed != 0 || a.Cfg.SpeechSpeed != 0 {
+		t.Fatalf("speed reset %+v err %v agent=%v", fc, err, a.Cfg.SpeechSpeed)
+	}
+	speed = 1.05
+	if err := s.applySettings(agentSettings{SpeechSpeed: &speed}); err != nil {
+		t.Fatal(err)
 	}
 	rewrite := false
 	if err := s.applySettings(agentSettings{SpeechRewrite: &rewrite}); err != nil {
@@ -386,7 +413,7 @@ func TestSpeechPurposeSettingsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	fc, err = readConfiguration(path)
-	if err != nil || fc.SpeechProviderID != "" || fc.SpeechModel != "" || fc.SpeechVoice != "" {
+	if err != nil || fc.SpeechProviderID != "" || fc.SpeechModel != "" || fc.SpeechVoice != "" || fc.SpeechSpeed != 0 || a.Cfg.SpeechSpeed != 0 {
 		t.Fatalf("cleared speech %+v err %v", fc, err)
 	}
 }
@@ -417,12 +444,13 @@ func TestSpeechEndpointStreamsSSE(t *testing.T) {
 	chunk1 := []byte("ID3chunk-one")
 	chunk2 := []byte("chunk-two")
 	var got struct {
-		Model          string `json:"model"`
-		Input          string `json:"input"`
-		Voice          string `json:"voice"`
-		ResponseFormat string `json:"response_format"`
-		StreamFormat   string `json:"stream_format"`
-		OutputDelivery string `json:"output_delivery"`
+		Model          string   `json:"model"`
+		Input          string   `json:"input"`
+		Voice          string   `json:"voice"`
+		ResponseFormat string   `json:"response_format"`
+		StreamFormat   string   `json:"stream_format"`
+		OutputDelivery string   `json:"output_delivery"`
+		Speed          *float64 `json:"speed"`
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/audio/speech" {
@@ -453,7 +481,7 @@ func TestSpeechEndpointStreamsSSE(t *testing.T) {
 		}},
 	})
 	a := &Agent{Cfg: Config{
-		ConfigPath: cfgPath, SpeechModel: "speech-model", SpeechProviderID: "p1",
+		ConfigPath: cfgPath, SpeechModel: "speech-model", SpeechProviderID: "p1", SpeechSpeed: 1.2,
 		ThreadID: "20261226-120000-000000001",
 	}, Client: NewClient("k")}
 	a.Client.Spend = agentSpendHook(a)
@@ -471,6 +499,9 @@ func TestSpeechEndpointStreamsSSE(t *testing.T) {
 	}
 	if got.StreamFormat != "sse" || got.OutputDelivery != "stream" || got.ResponseFormat != "mp3" || got.Input != "hello world" {
 		t.Fatalf("stream request = %+v", got)
+	}
+	if got.Speed != nil {
+		t.Fatalf("stream provider speed must stay off: %v", *got.Speed)
 	}
 	frames := decodeSpeechFrames(t, rec.Body.Bytes())
 	if len(frames) != 3 || frames[0].Type != "audio" || frames[1].Type != "audio" || frames[2].Type != "done" {

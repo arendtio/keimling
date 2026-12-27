@@ -116,3 +116,12 @@ test("read aloud uses streaming with a server chunk fallback", () => {
   assert.doesNotMatch(app, /function speechChunks\(/);
   assert.match(app, /pending\.abort\(\)/);
 });
+
+test("text to speech speed is a client playback rate with pitch preserved", () => {
+  assert.match(html, /id="set-speech-speed"[^>]*type="number"/);
+  assert.match(app, /speech_speed: speechSpeed/);
+  assert.match(app, /function applySpeechPlaybackRate\(audio\)/);
+  assert.match(app, /audio\.preservesPitch = true/);
+  assert.match(app, /audio\.playbackRate = rate/);
+  assert.match(app, /applySpeechPlaybackRate\(audio\)/);
+});

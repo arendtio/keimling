@@ -72,6 +72,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"speech_model":                  s.agent.Cfg.SpeechModel,
 		"speech_provider_id":            s.agent.Cfg.SpeechProviderID,
 		"speech_voice":                  s.agent.Cfg.SpeechVoice,
+		"speech_speed":                  s.agent.Cfg.SpeechSpeed,
 		"speech_rewrite":                s.agent.Cfg.SpeechRewrite,
 		"image_generation_model":        s.agent.Cfg.ImageGenerationModel,
 		"image_generation_provider_id":  s.agent.Cfg.ImageGenerationProviderID,
@@ -345,12 +346,22 @@ func (s *appServer) applySettings(body agentSettings) error {
 	if cfg.SpeechProviderID == "" {
 		cfg.SpeechModel = ""
 		cfg.SpeechVoice = ""
+		cfg.SpeechSpeed = 0
 	} else {
 		if body.SpeechModel != nil {
 			cfg.SpeechModel = strings.TrimSpace(*body.SpeechModel)
 		}
 		if body.SpeechVoice != nil {
 			cfg.SpeechVoice = strings.TrimSpace(*body.SpeechVoice)
+		}
+	}
+	if body.SpeechSpeed != nil {
+		v := *body.SpeechSpeed
+		if v < 0 || v > 4 || (v > 0 && v < 0.25) {
+			return fmt.Errorf("speech_speed must be 0 or between 0.25 and 4")
+		}
+		if cfg.SpeechProviderID != "" {
+			cfg.SpeechSpeed = v
 		}
 	}
 	if body.SpeechRewrite != nil {
@@ -912,6 +923,7 @@ func (s *appServer) persistAgentConfig(writeProviderKey, writeOpenAIKey, writeAu
 		fc.SpeechModel = cfg.SpeechModel
 		fc.SpeechProviderID = cfg.SpeechProviderID
 		fc.SpeechVoice = cfg.SpeechVoice
+		fc.SpeechSpeed = cfg.SpeechSpeed
 		speechRewrite := cfg.SpeechRewrite
 		fc.SpeechRewrite = &speechRewrite
 		fc.ImageGenerationModel = cfg.ImageGenerationModel
