@@ -386,6 +386,8 @@ func TestOpenRouterCatalogSkipsLiteLLMRoutes(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":[{"id":"acme/fast","context_length":200000,"pricing":{"prompt":"0.000001","completion":"0.000002"},"architecture":{"input_modalities":["text","image"],"output_modalities":["speech"]}},{"id":"acme/chat","architecture":{"output_modalities":["text"]}}]}`))
 		case "/v1/audio/speech/models":
 			_, _ = w.Write([]byte(`{"data":[]}`))
+		case "/api/alpha/realtime/models":
+			_, _ = w.Write([]byte(`{"data":[]}`))
 		default:
 			t.Fatalf("path %s", r.URL.Path)
 		}
@@ -403,6 +405,58 @@ func TestOpenRouterCatalogSkipsLiteLLMRoutes(t *testing.T) {
 	}
 	if got[1].Outputs != "" {
 		t.Fatalf("text output label %q", got[1].Outputs)
+	}
+}
+
+func TestOpenRouterRealtimeCatalogMergesV2Models(t *testing.T) {
+	var auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"acme/chat","architecture":{"output_modalities":["text"]}}]}`))
+		case "/v1/audio/speech/models":
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		case "/api/alpha/realtime/models":
+			auth = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte(`{"data":[
+				{"id":"elevenlabs/realtime-v1-max","name":"ElevenLabs: Realtime v1 Max","pricing":{"prompt":"0.08","completion":"0"},
+				 "input_modalities":[{"type":"audio","supported_inputs":{"formats":{"type":"enum","values":["audio/pcm"]}}},{"type":"text"}],
+				 "output_modalities":[{"type":"audio","supported_parameters":{"voice":{"type":"enum","values":["rachel","adam"]}}}],
+				 "endpoints":[{"provider_slug":"elevenlabs","protocol":"openai_realtime","event_schema":"openai_realtime","delegation_modes":["client"]}]},
+				{"id":"elevenlabs/scribe-v3","input_modalities":[{"type":"audio"}],"output_modalities":[{"type":"transcription"}],"endpoints":[]}
+			]}`))
+		default:
+			t.Fatalf("path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	got, err := fetchProviderModelCatalog(context.Background(), srv.URL+"/v1", "tok", "openrouter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth != "Bearer tok" {
+		t.Fatalf("realtime catalog auth %q", auth)
+	}
+	if len(got) != 3 {
+		t.Fatalf("models %#v", got)
+	}
+	var rt, stt *catalogModel
+	for i := range got {
+		switch got[i].ID {
+		case "elevenlabs/realtime-v1-max":
+			rt = &got[i]
+		case "elevenlabs/scribe-v3":
+			stt = &got[i]
+		}
+	}
+	if rt == nil {
+		t.Fatal("realtime model missing")
+	}
+	if !rt.Realtime || !rt.HearsAudio || !rt.GeneratesAudio || rt.PromptPrice != "" || rt.CompletionPrice != "" || rt.DefaultVoice != "rachel" || strings.Join(rt.Voices, ",") != "rachel,adam" || len(rt.Endpoints) != 1 || rt.Endpoints[0] != "/api/alpha/realtime" {
+		t.Fatalf("realtime model %#v", rt)
+	}
+	if stt == nil || stt.Realtime || !stt.Transcribes {
+		t.Fatalf("stt model %#v", stt)
 	}
 }
 

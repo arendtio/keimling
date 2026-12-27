@@ -44,6 +44,22 @@ func TestRealtimeWebSocketURL(t *testing.T) {
 	if err != nil || local != "ws://127.0.0.1:9/v1/realtime?model=m" {
 		t.Fatalf("%q %v", local, err)
 	}
+	orURL, err := openRouterRealtimeURL("https://openrouter.ai/api/v1", "elevenlabs/realtime-v1-max")
+	if err != nil || orURL != "wss://openrouter.ai/api/alpha/realtime?model=elevenlabs%2Frealtime-v1-max" {
+		t.Fatalf("openrouter %q %v", orURL, err)
+	}
+	localOR, err := openRouterRealtimeURL("http://127.0.0.1:9/v1/", "m")
+	if err != nil || localOR != "ws://127.0.0.1:9/api/alpha/realtime?model=m" {
+		t.Fatalf("openrouter local %q %v", localOR, err)
+	}
+	chosen, err := realtimeUpstreamWebSocketURL("https://api.openai.com/v1", realtimeEndpoint{Model: "gpt-live-1.2", Live: true})
+	if err != nil || chosen != "wss://api.openai.com/v1/live/sessions" {
+		t.Fatalf("openai live %q %v", chosen, err)
+	}
+	chosen, err = realtimeUpstreamWebSocketURL("https://openrouter.ai/api/v1", realtimeEndpoint{Model: "openai/gpt-live-1.2", Kind: "openrouter", Live: true})
+	if err != nil || chosen != "wss://openrouter.ai/api/alpha/realtime?model=openai%2Fgpt-live-1.2" {
+		t.Fatalf("openrouter live %q %v", chosen, err)
+	}
 }
 
 func TestRealtimeWebSocketProxiesText(t *testing.T) {

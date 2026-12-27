@@ -53,6 +53,11 @@ func fetchProviderModelCatalog(ctx context.Context, baseURL, apiKey, kind string
 	kindName := detectProviderKind(baseURL, kind)
 	models, err := fetchOpenAIModelList(ctx, baseURL, apiKey, openAIModelsPath(baseURL, kind))
 	if kindName == "openrouter" && err == nil {
+		// Realtime alpha models live in their own catalog outside /api/v1.
+		// The request needs the key; a refusal leaves the regular list intact.
+		if realtimeModels, rtErr := fetchOpenRouterRealtimeModels(ctx, baseURL, apiKey); rtErr == nil && len(realtimeModels) > 0 {
+			models = mergeCatalogModels(models, realtimeModels)
+		}
 		voices := fetchOpenRouterSpeechVoices(ctx, baseURL, apiKey)
 		for i := range models {
 			if len(models[i].Voices) > 0 {
@@ -227,6 +232,140 @@ func parseOpenRouterSpeechVoices(b []byte) map[string][]string {
 	return out
 }
 
+// fetchOpenRouterRealtimeModels reads the realtime alpha catalog. It is served
+// outside /api/v1 and requires the provider API key.
+func fetchOpenRouterRealtimeModels(ctx context.Context, baseURL, apiKey string) ([]catalogModel, error) {
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, nil
+	}
+	endpoint, err := openRouterAlphaURL(baseURL, "/api/alpha/realtime/models")
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiKey)
+	c.BaseURL = baseURL
+	c.HTTP = &http.Client{Timeout: 20 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	c.authorize(req)
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("realtime model catalog: %w", err)
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("realtime model catalog HTTP %d: %s", res.StatusCode, truncate(string(b), 240))
+	}
+	models, err := parseModelCatalog(b)
+	if err != nil {
+		return nil, err
+	}
+	voices := parseOpenRouterSpeechVoices(b)
+	for i := range models {
+		id := strings.TrimSpace(models[i].ID)
+		vs := voices[id]
+		if len(vs) == 0 {
+			vs = voices[stripModelVariant(id)]
+		}
+		if len(vs) > 0 {
+			models[i].Voices = append([]string(nil), vs...)
+			if models[i].DefaultVoice == "" {
+				models[i].DefaultVoice = vs[0]
+			}
+		}
+		models[i].Endpoints = []string{"/api/alpha/realtime"}
+		if models[i].HearsAudio && (models[i].GeneratesAudio || models[i].Speaks) {
+			models[i].Realtime = true
+		}
+		// OpenRouter bills realtime alpha per minute, not per token. Clearing
+		// token prices avoids showing a per-minute price as USD per million.
+		models[i].modelPriceFields = modelPriceFields{}
+		models[i].PricingTiers = nil
+	}
+	return models, nil
+}
+
+func catalogModalityList(raw json.RawMessage) []string {
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		item = bytes.TrimSpace(item)
+		if len(item) == 0 || string(item) == "null" {
+			continue
+		}
+		if item[0] == '"' {
+			var s string
+			if json.Unmarshal(item, &s) == nil {
+				if s = strings.TrimSpace(s); s != "" {
+					out = append(out, s)
+				}
+			}
+			continue
+		}
+		var obj struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(item, &obj) == nil {
+			if s := strings.TrimSpace(obj.Type); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+func catalogEndpointPaths(raw json.RawMessage) []string {
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return nil
+	}
+	var out []string
+	for _, item := range items {
+		item = bytes.TrimSpace(item)
+		if len(item) == 0 || string(item) == "null" {
+			continue
+		}
+		if item[0] == '"' {
+			var s string
+			if json.Unmarshal(item, &s) == nil {
+				if s = strings.TrimSpace(s); s != "" {
+					out = append(out, s)
+				}
+			}
+			continue
+		}
+		var obj struct {
+			Path     string `json:"path"`
+			Endpoint string `json:"endpoint"`
+			URL      string `json:"url"`
+		}
+		if json.Unmarshal(item, &obj) != nil {
+			continue
+		}
+		for _, s := range []string{obj.Path, obj.Endpoint, obj.URL} {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func catalogRawPresent(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s != "" && s != "null"
+}
+
 func parseModelCatalog(b []byte) ([]catalogModel, error) {
 	var doc struct {
 		Data []json.RawMessage `json:"data"`
@@ -312,8 +451,9 @@ func parseModelCatalog(b []byte) ([]catalogModel, error) {
 				InputModalities  []string `json:"input_modalities"`
 				OutputModalities []string `json:"output_modalities"`
 			} `json:"architecture"`
-			InputModalities []string `json:"input_modalities"`
-			Endpoints       []string `json:"endpoints"`
+			InputModalities  json.RawMessage `json:"input_modalities"`
+			OutputModalities json.RawMessage `json:"output_modalities"`
+			Endpoints        json.RawMessage `json:"endpoints"`
 		}
 		if err := json.Unmarshal(raw, &row); err != nil {
 			continue
@@ -368,24 +508,23 @@ func parseModelCatalog(b []byte) ([]catalogModel, error) {
 			m.AudioOutputPrice = catalogPricePerToken(c.OutputAudio.Price)
 			m.InternalReasoningPrice = catalogPricePerToken(c.Reasoning.Price)
 		}
-		inputs := row.InputModalities
+		inputs := catalogModalityList(row.InputModalities)
+		outputs := catalogModalityList(row.OutputModalities)
 		modality := ""
 		if row.Architecture != nil {
 			inputs = append(inputs, row.Architecture.InputModalities...)
+			outputs = append(outputs, row.Architecture.OutputModalities...)
 			modality = row.Architecture.Modality
 		}
-		outputs := []string(nil)
-		if row.Architecture != nil {
-			outputs = row.Architecture.OutputModalities
-			m.Outputs = catalogOutputs(outputs)
-		}
-		endpoints := row.Endpoints
+		endpoints := catalogEndpointPaths(row.Endpoints)
 		if len(endpoints) > 0 {
 			m.Endpoints = append([]string(nil), endpoints...)
 		}
 		if row.Modalities != nil {
 			inputs = append(inputs, row.Modalities.Input...)
 			outputs = append(outputs, row.Modalities.Output...)
+		}
+		if len(outputs) > 0 {
 			m.Outputs = catalogOutputs(outputs)
 		}
 		if base := catalogAPIBase(row.API); base != "" {
@@ -413,7 +552,8 @@ func parseModelCatalog(b []byte) ([]catalogModel, error) {
 				m.GoMonthly = "$" + strconv.FormatFloat(v, 'g', -1, 64) + "/mo"
 			}
 		}
-		m.CapabilitiesKnown = row.Architecture != nil || len(endpoints) > 0 || row.Modalities != nil
+		m.CapabilitiesKnown = row.Architecture != nil || row.Modalities != nil || len(endpoints) > 0 ||
+			catalogRawPresent(row.InputModalities) || catalogRawPresent(row.OutputModalities) || catalogRawPresent(row.Endpoints)
 		m.SeesImages, m.HearsAudio, m.Transcribes, m.Speaks, m.Realtime = catalogCapabilities(inputs, modality, outputs, endpoints)
 		out = append(out, m)
 	}

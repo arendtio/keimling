@@ -349,7 +349,7 @@ func TestRealtimeSafeToolKeepsMCPAndFillsArrayItems(t *testing.T) {
 	}
 }
 
-func TestRealtimeOpenRouterIsRefused(t *testing.T) {
+func TestRealtimeOpenRouterUsesWebSocket(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
 	raw, _ := json.Marshal(fileConfig{ModelProviders: []modelProvider{{
@@ -358,10 +358,81 @@ func TestRealtimeOpenRouterIsRefused(t *testing.T) {
 	if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a := &Agent{Cfg: Config{ConfigPath: cfgPath, RealtimeProviderID: "or", RealtimeModel: "openai/gpt-realtime"}}
-	_, _, err := a.realtimeClient()
-	if err == nil || !strings.Contains(err.Error(), "OpenRouter") {
+	a := &Agent{Cfg: Config{ConfigPath: cfgPath, RealtimeProviderID: "or", RealtimeModel: "elevenlabs/realtime-v1-max", RealtimeVoice: "VoiceIdAbC"}}
+	c, ep, err := a.realtimeClient()
+	if err != nil {
 		t.Fatal(err)
+	}
+	if c.BaseURL != "https://openrouter.ai/api/v1" || ep.Kind != "openrouter" || ep.Model != "elevenlabs/realtime-v1-max" || ep.Voice != "VoiceIdAbC" || ep.Live {
+		t.Fatalf("client=%#v endpoint=%#v", c, ep)
+	}
+	if got := realtimeTransport(ep); got != "websocket" {
+		t.Fatalf("transport %q", got)
+	}
+	if mode, model := realtimeTranscriptionConfig(ep); mode != "builtin" || model != "" {
+		t.Fatalf("transcription %q %q", mode, model)
+	}
+	openai := realtimeEndpoint{Model: "openai/gpt-realtime-2.1", Kind: "openrouter"}
+	if mode, model := realtimeTranscriptionConfig(openai); mode != "model" || model != "gpt-transcribe" {
+		t.Fatalf("openai transcription %q %q", mode, model)
+	}
+}
+
+func TestRealtimeVoiceValidationKeepsOpenAIList(t *testing.T) {
+	if _, err := normalizeRealtimeVoiceFor("custom", "openai"); err == nil {
+		t.Fatal("custom voice accepted for OpenAI")
+	}
+	if got, err := normalizeRealtimeVoiceFor("Coral", "openai"); err != nil || got != "coral" {
+		t.Fatalf("openai voice %q %v", got, err)
+	}
+	if got, err := normalizeRealtimeVoiceFor("VoiceIdAbC", "openrouter"); err != nil || got != "VoiceIdAbC" {
+		t.Fatalf("openrouter voice %q %v", got, err)
+	}
+}
+
+func TestRealtimeSessionOpenRouterUsesWebSocket(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	raw, _ := json.Marshal(fileConfig{ModelProviders: []modelProvider{{
+		ID: "or", Name: "OpenRouter", BaseURL: "http://127.0.0.1:1/v1", APIKey: "k", Kind: "openrouter",
+	}}})
+	if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j, err := OpenJournal(filepath.Join(dir, "s.jsonl"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	a := &Agent{Cfg: Config{ConfigPath: cfgPath, Mode: "ask", RealtimeProviderID: "or", RealtimeModel: "elevenlabs/realtime-v1-max", RealtimeVoice: "marin"}, Journal: j}
+	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/realtime/session", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("session: %d %s", rec.Code, rec.Body.String())
+	}
+	var setup struct {
+		Transport          string         `json:"transport"`
+		Transcription      string         `json:"transcription"`
+		TranscriptionModel string         `json:"transcription_model"`
+		TurnDetection      map[string]any `json:"turn_detection"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &setup); err != nil {
+		t.Fatal(err)
+	}
+	if setup.Transport != "websocket" || setup.Transcription != "builtin" || setup.TranscriptionModel != "" || setup.TurnDetection["type"] != "server_vad" {
+		t.Fatalf("setup %#v", setup)
+	}
+
+	sdp := httptest.NewRequest(http.MethodPost, "/api/realtime/sdp", strings.NewReader(`{"sdp":"v=0"}`))
+	sdp.Header.Set("Authorization", "Bearer tok")
+	sdpRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(sdpRec, sdp)
+	if sdpRec.Code != http.StatusConflict || !strings.Contains(sdpRec.Body.String(), "WebSocket") {
+		t.Fatalf("sdp: %d %s", sdpRec.Code, sdpRec.Body.String())
 	}
 }
 

@@ -48,7 +48,7 @@ func newLiveTestAgent(t *testing.T, cfgPath string) *Agent {
 }
 
 func TestGPTLiveModelDetectionAndURL(t *testing.T) {
-	if !isLiveModel("gpt-live-1.2") || isLiveModel("gpt-realtime-2.1") {
+	if !isLiveModel("gpt-live-1.2") || !isLiveModel("openai/gpt-live-1.2") || isLiveModel("gpt-realtime-2.1") || isLiveModel("openai/gpt-realtime-2.1") {
 		t.Fatal("live model detection")
 	}
 	got, err := liveWebSocketURL("https://api.openai.com/v1")
@@ -117,6 +117,11 @@ func TestGPTLiveSessionConfigUsesClientDelegation(t *testing.T) {
 	}
 	if out, _ := rAudio["output"].(map[string]any); out["voice"] != "marin" {
 		t.Fatalf("webrtc audio %#v", rAudio)
+	}
+
+	openRouter := a.liveSessionConfig(realtimeEndpoint{Model: "openai/gpt-live-1.2", Voice: "marin", Kind: "openrouter", Live: true}, false)
+	if _, ok := openRouter["model"]; ok {
+		t.Fatalf("OpenRouter selects the model in the query string: %#v", openRouter)
 	}
 }
 

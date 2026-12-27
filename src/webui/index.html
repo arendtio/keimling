@@ -355,23 +355,13 @@
         <p class="settings-section-title">Live call</p>
         <div class="purpose-grid">
           <div class="purpose-row">
-            <div class="purpose-label"><label for="set-realtime-model">Model</label><button type="button" class="purpose-info" title="A voice conversation on a provider that speaks the Realtime API. OpenAI and a LiteLLM proxy do. Record still only saves a message." aria-label="A voice conversation on a provider that speaks the Realtime API. OpenAI and a LiteLLM proxy do. Record still only saves a message.">i</button></div>
+            <div class="purpose-label"><label for="set-realtime-model">Model</label><button type="button" class="purpose-info" title="A voice conversation on a provider that speaks the Realtime API. OpenAI and LiteLLM use WebRTC; OpenRouter Realtime alpha uses WebSocket. Record still only saves a message." aria-label="A voice conversation on a provider that speaks the Realtime API. OpenAI and LiteLLM use WebRTC; OpenRouter Realtime alpha uses WebSocket. Record still only saves a message.">i</button></div>
             <select id="set-realtime-model"><option value="">Off</option></select>
           </div>
           <div class="purpose-row">
-            <div class="purpose-label"><label for="set-realtime-voice">Voice</label><button type="button" class="purpose-info" title="Voice used for the live call." aria-label="Voice used for the live call.">i</button></div>
-            <select id="set-realtime-voice">
-              <option value="marin">marin</option>
-              <option value="cedar">cedar</option>
-              <option value="alloy">alloy</option>
-              <option value="ash">ash</option>
-              <option value="ballad">ballad</option>
-              <option value="coral">coral</option>
-              <option value="echo">echo</option>
-              <option value="sage">sage</option>
-              <option value="shimmer">shimmer</option>
-              <option value="verse">verse</option>
-            </select>
+            <div class="purpose-label"><label for="set-realtime-voice">Voice</label><button type="button" class="purpose-info" title="Voice used for the live call. Pick a suggestion or enter the model's voice name." aria-label="Voice used for the live call. Pick a suggestion or enter the model's voice name.">i</button></div>
+            <input id="set-realtime-voice" list="set-realtime-voice-list" autocomplete="off" placeholder="marin">
+            <datalist id="set-realtime-voice-list"></datalist>
           </div>
         </div>
         <div class="skills-row">

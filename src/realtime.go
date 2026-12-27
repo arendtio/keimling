@@ -23,10 +23,21 @@ var realtimeVoices = map[string]bool{
 }
 
 func normalizeRealtimeVoice(v string) (string, error) {
-	v = strings.ToLower(strings.TrimSpace(v))
+	return normalizeRealtimeVoiceFor(v, "")
+}
+
+func normalizeRealtimeVoiceFor(v, kind string) (string, error) {
+	v = strings.TrimSpace(v)
 	if v == "" {
 		return "marin", nil
 	}
+	if strings.EqualFold(strings.TrimSpace(kind), "openrouter") {
+		if len(v) > 128 || strings.ContainsAny(v, "\r\n\t") {
+			return "", fmt.Errorf("invalid realtime voice")
+		}
+		return v, nil
+	}
+	v = strings.ToLower(v)
 	if !realtimeVoices[v] {
 		return "", fmt.Errorf("voice must be alloy, ash, ballad, coral, echo, sage, shimmer, verse, marin, or cedar")
 	}
@@ -174,10 +185,6 @@ func (a *Agent) realtimeClient() (*Client, realtimeEndpoint, error) {
 	if id == "" || model == "" {
 		return nil, ep, fmt.Errorf("live call is off")
 	}
-	voice, err := normalizeRealtimeVoice(a.Cfg.RealtimeVoice)
-	if err != nil {
-		return nil, ep, err
-	}
 	fc, err := readConfiguration(a.Cfg.ConfigPath)
 	if err != nil {
 		return nil, ep, err
@@ -191,8 +198,9 @@ func (a *Agent) realtimeClient() (*Client, realtimeEndpoint, error) {
 		return nil, ep, fmt.Errorf("realtime provider has no URL")
 	}
 	kind := detectProviderKind(p.BaseURL, p.Kind)
-	if kind == "openrouter" {
-		return nil, ep, fmt.Errorf("OpenRouter does not offer a realtime call")
+	voice, err := normalizeRealtimeVoiceFor(a.Cfg.RealtimeVoice, kind)
+	if err != nil {
+		return nil, ep, err
 	}
 	if strings.TrimSpace(p.APIKey) == "" {
 		return nil, ep, fmt.Errorf("realtime provider has no API key")
@@ -585,6 +593,39 @@ func (s *appServer) realtimeReady() bool {
 	return err == nil
 }
 
+// realtimeTranscriptionConfig selects the caller-transcription shape for the
+// provider. OpenRouter forwards the GA object to providers with different
+// rules: OpenAI wants gpt-transcribe, ElevenLabs and others want {}, and some
+// models refuse non-null transcription.
+func realtimeTranscriptionConfig(ep realtimeEndpoint) (mode, model string) {
+	if ep.Kind != "openrouter" {
+		return "model", realtimeTranscriptionModel
+	}
+	id := strings.ToLower(strings.TrimSpace(ep.Model))
+	if i := strings.LastIndex(id, "/"); i >= 0 {
+		id = id[i+1:]
+	}
+	switch {
+	case strings.HasPrefix(id, "gpt-realtime"):
+		return "model", "gpt-transcribe"
+	case strings.HasPrefix(id, "realtime-v1"), strings.HasPrefix(id, "grok-voice"),
+		strings.HasPrefix(id, "gemini-live"), strings.HasPrefix(id, "muse"):
+		return "builtin", ""
+	case strings.HasPrefix(id, "qwen"), strings.HasPrefix(id, "azure"),
+		strings.HasPrefix(id, "fish"), strings.HasPrefix(id, "voxtral"):
+		return "off", ""
+	default:
+		return "builtin", ""
+	}
+}
+
+func realtimeTransport(ep realtimeEndpoint) string {
+	if ep.Kind == "openrouter" {
+		return "websocket"
+	}
+	return "webrtc"
+}
+
 func (s *appServer) handleRealtimeSession(w http.ResponseWriter, r *http.Request) {
 	if !requirePost(w, r) {
 		return
@@ -629,14 +670,22 @@ func (s *appServer) handleRealtimeSession(w http.ResponseWriter, r *http.Request
 	s.mu.Unlock()
 	tools := realtimeToolList(callAgent)
 	history := realtimeSeedFrom(callAgent.modelInput())
+	transcriptionMode, transcriptionModel := realtimeTranscriptionConfig(ep)
 	resp := map[string]any{
 		"model":               ep.Model,
 		"voice":               ep.Voice,
-		"transcription_model": realtimeTranscriptionModel,
+		"transcription":       transcriptionMode,
+		"transcription_model": transcriptionModel,
+		"transport":           realtimeTransport(ep),
 		"instructions":        callAgent.realtimeInstructions(),
 		"tools":               tools,
 		"history":             history,
 		"live":                ep.Live,
+	}
+	if ep.Kind == "openrouter" {
+		// ElevenLabs maps server_vad to its semantic turn detection; OpenAI's
+		// endpoint accepts it too. Direct OpenAI keeps semantic_vad below.
+		resp["turn_detection"] = map[string]any{"type": "server_vad"}
 	}
 	if ep.Live {
 		// GPT-Live uses client delegation: the live model handles speech and
@@ -684,6 +733,10 @@ func (s *appServer) handleRealtimeSDP(w http.ResponseWriter, r *http.Request) {
 	c, ep, err := callAgent.realtimeClient()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if ep.Kind == "openrouter" {
+		http.Error(w, "OpenRouter realtime uses WebSocket", http.StatusConflict)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
