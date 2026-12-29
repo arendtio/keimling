@@ -469,6 +469,18 @@ func (s *appServer) takeActiveWakes(a *Agent) []string {
 	return out
 }
 
+// preloadMCPForRun restores the MCP tools this chat used before on the agent
+// that carries the run. A fresh run agent has an empty loaded set, so the
+// shell agent's set would not reach the model request.
+func preloadMCPForRun(a *Agent) {
+	if a == nil {
+		return
+	}
+	if note := a.preloadMCPTools(); note != "" {
+		a.println(note)
+	}
+}
+
 // startAgentRunWake starts a run of the shell agent for a queued wake. It
 // reports the watch it handled once that run ends.
 func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueueItem) bool {
@@ -476,21 +488,12 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 		s.setStartupNote(mcpStartupNote)
 		return false
 	}
-	preload := func() {
-		// Lazy MCP tools do not survive a restart. A resumed thread gets back
-		// the ones it used before, so its plan does not hit a missing tool.
-		if s.agent != nil {
-			if note := s.agent.preloadMCPTools(); note != "" {
-				s.agent.println(note)
-			}
-		}
-	}
 	if s.realtimeCallOpen() {
 		s.mu.Lock()
 		callThread := s.realtimeThread
 		s.mu.Unlock()
 		if callThread == "" || callThread == threadID {
-			preload()
+			preloadMCPForRun(s.realtimeCallAgent())
 			if s.injectRealtimeWake(text, threadID) {
 				s.finishThreadWake(ws, threadID, item)
 				return true
@@ -524,7 +527,7 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 
 	go func() {
 		markThreadRun(s.runMarkerPlace(ws, threadID, agent))
-		preload()
+		preloadMCPForRun(agent)
 		finished := false
 		defer func() {
 			agent.wakeWatchID = ""
@@ -739,6 +742,7 @@ func (s *appServer) startForkedRunWake(threadID, text, ws string, item AgentQueu
 			s.hub.Broadcast("status", map[string]string{"state": "idle", "thread_id": threadID})
 			s.settleThreadWake(ws, threadID, item, finished)
 		}()
+		preloadMCPForRun(b)
 		err := b.Run(ctx, text, bufio.NewReader(strings.NewReader("")))
 		if err != nil && ctx.Err() != nil {
 			_ = b.repairInterruptedCalls()
