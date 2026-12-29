@@ -493,6 +493,7 @@ func (c *Client) Delegate(ctx context.Context, model, effort string, a DelegateA
 	if effort != "" {
 		payload["reasoning"] = map[string]any{"effort": effort}
 	}
+	c.pinOpenRouterProvider(payload)
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return "", err

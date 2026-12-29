@@ -22,12 +22,14 @@ test("modelPayload keeps generation and delegate flags", () => {
   vm.runInContext(codeOf("modelPayload"), context);
   const row = context.modelPayload({
     id: "m",
+    openrouter_provider: "groq",
     generates_images: true,
     generates_audio: true,
     delegate: false,
     flags_set: true,
     endpoints: ["/api/v1/chat/completions"],
   });
+  assert.equal(row.openrouter_provider, "groq");
   assert.equal(row.generates_images, true);
   assert.equal(row.generates_video, false);
   assert.equal(row.generates_audio, true);

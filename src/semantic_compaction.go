@@ -64,7 +64,13 @@ func (c *Client) compactionAsk(ctx context.Context, model, instructions, input s
 		return c.oneShot(ctx, model, instructions, input)
 	}
 	outputCeiling = compactionOutputCeiling(input, outputCeiling)
-	payload, _ := json.Marshal(map[string]any{"model": model, "store": false, "instructions": instructions, "input": []map[string]any{{"role": "user", "content": input}}, "max_output_tokens": outputCeiling})
+	buildPayload := func() []byte {
+		p := map[string]any{"model": model, "store": false, "instructions": instructions, "input": []map[string]any{{"role": "user", "content": input}}, "max_output_tokens": outputCeiling}
+		c.pinOpenRouterProvider(p)
+		b, _ := json.Marshal(p)
+		return b
+	}
+	payload := buildPayload()
 	overall, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
 	client := *c.HTTP
@@ -109,7 +115,7 @@ func (c *Client) compactionAsk(ctx context.Context, model, instructions, input s
 		if parsed.Status != "completed" {
 			if parsed.Status == "incomplete" && bytes.Contains(parsed.Incomplete, []byte("max_output_tokens")) && attempt < 2 {
 				outputCeiling = min(131072, outputCeiling*2)
-				payload, _ = json.Marshal(map[string]any{"model": model, "store": false, "instructions": instructions, "input": []map[string]any{{"role": "user", "content": input}}, "max_output_tokens": outputCeiling})
+				payload = buildPayload()
 				continue
 			}
 			return "", fmt.Errorf("compaction response status=%s incomplete_details=%s", parsed.Status, string(parsed.Incomplete))
@@ -130,7 +136,7 @@ func (c *Client) compactionAsk(ctx context.Context, model, instructions, input s
 		if out == "" {
 			if attempt < 2 {
 				outputCeiling = min(131072, outputCeiling*2)
-				payload, _ = json.Marshal(map[string]any{"model": model, "store": false, "instructions": instructions, "input": []map[string]any{{"role": "user", "content": input}}, "max_output_tokens": outputCeiling})
+				payload = buildPayload()
 				continue
 			}
 			return "", fmt.Errorf("compaction response had no output text (after 3 attempts)")

@@ -11,16 +11,17 @@ import (
 // Text/tool delegates follow it. An image delegate uses the vision model when
 // configured, otherwise this chat model.
 type chatTarget struct {
-	ProviderID   string
-	Model        string
-	Label        string
-	Reasoning    string
-	ContextLimit int
-	BaseURL      string
-	APIKey       string
-	Custom       bool
-	SeeImages    bool
-	HearAudio    bool
+	ProviderID         string
+	Model              string
+	Label              string
+	Reasoning          string
+	ContextLimit       int
+	BaseURL            string
+	APIKey             string
+	OpenRouterProvider string
+	Custom             bool
+	SeeImages          bool
+	HearAudio          bool
 }
 
 func (a *Agent) beginRunChat() {
@@ -288,6 +289,7 @@ func chatTargetFrom(p *modelProvider, m *providerModel, globalLimit int, globalR
 	if u := strings.TrimSpace(m.BaseURL); u != "" {
 		t.BaseURL = u
 	}
+	t.OpenRouterProvider = strings.TrimSpace(m.OpenRouterProvider)
 	if r := strings.TrimSpace(m.Reasoning); r != "" {
 		t.Reasoning = r
 	}
@@ -511,6 +513,7 @@ func (a *Agent) modelClientFor(modelID, preferProvider string) *Client {
 	if k := strings.TrimSpace(p.APIKey); k != "" {
 		c.APIKey = k
 	}
+	c.OpenRouterProvider = strings.TrimSpace(m.OpenRouterProvider)
 	return &c
 }
 
@@ -549,7 +552,7 @@ func (a *Agent) withChatEndpoint(fn func(model, reasoning string)) {
 		fn(model, reasoning)
 		return
 	}
-	prevURL, prevKey, prevSession := a.Client.BaseURL, a.Client.APIKey, a.Client.SessionID
+	prevURL, prevKey, prevSession, prevPin := a.Client.BaseURL, a.Client.APIKey, a.Client.SessionID, a.Client.OpenRouterProvider
 	if u := strings.TrimSpace(t.BaseURL); u != "" {
 		a.Client.BaseURL = u
 	}
@@ -557,10 +560,12 @@ func (a *Agent) withChatEndpoint(fn func(model, reasoning string)) {
 		a.Client.APIKey = t.APIKey
 	}
 	a.Client.SessionID = a.chatSessionID()
+	a.Client.OpenRouterProvider = t.OpenRouterProvider
 	defer func() {
 		a.Client.BaseURL = prevURL
 		a.Client.APIKey = prevKey
 		a.Client.SessionID = prevSession
+		a.Client.OpenRouterProvider = prevPin
 	}()
 	fn(model, reasoning)
 }
@@ -599,7 +604,7 @@ func (a *Agent) withVisionEndpoint(fn func(model, reasoning string)) error {
 		fn(m.ID, reasoning)
 		return nil
 	}
-	prevURL, prevKey := a.Client.BaseURL, a.Client.APIKey
+	prevURL, prevKey, prevPin := a.Client.BaseURL, a.Client.APIKey, a.Client.OpenRouterProvider
 	base := strings.TrimSpace(p.BaseURL)
 	if u := strings.TrimSpace(m.BaseURL); u != "" {
 		base = u
@@ -608,9 +613,11 @@ func (a *Agent) withVisionEndpoint(fn func(model, reasoning string)) error {
 		a.Client.BaseURL = base
 	}
 	a.Client.APIKey = strings.TrimSpace(p.APIKey)
+	a.Client.OpenRouterProvider = strings.TrimSpace(m.OpenRouterProvider)
 	defer func() {
 		a.Client.BaseURL = prevURL
 		a.Client.APIKey = prevKey
+		a.Client.OpenRouterProvider = prevPin
 	}()
 	fn(m.ID, reasoning)
 	return nil

@@ -707,6 +707,7 @@ func generateImage(ctx context.Context, c *Client, kind, base, model, prompt str
 			"modalities": []string{"image", "text"},
 			"usage":      map[string]any{"include": true},
 		}
+		c.pinOpenRouterProvider(body)
 		raw, header, chatErr := generationRequest(ctx, c, http.MethodPost, generationURL(base, "/chat/completions"), body, true)
 		if chatErr == nil {
 			ct := ""
