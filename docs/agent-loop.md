@@ -207,7 +207,11 @@ message wakes the chat it names, whether or not any client shows that chat
 so the run and the transcript show a peer message and not user text. A chat
 that is already running stores the message for the run in flight; when that run
 ends, one run carries every message stored meanwhile, each in the same
-`[From <name>] <body>` form, so nothing waits for the user to type. A live
+`[From <name>] <body>` form, so nothing waits for the user to type. Queued
+watches and job-finish wakes are not held until the run ends: `Agent.Run` pulls
+them through the `TakeWakes` hook after the current model round and adds them to
+the transcript before the next request, while the transcript still shows their
+role (`[Watch]`, peer message, and so on). A live
 realtime call keeps its own delivery, and stored messages wait for it to end.
 One peer message wakes a chat at most once until the human writes in that chat,
 so two agents cannot answer each other forever; the brake is per chat, and a

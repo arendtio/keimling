@@ -134,6 +134,9 @@ func newAppServer(opts appServerOpts) *appServer {
 		if base := strings.TrimSpace(s.agent.Cfg.PublicURL); base != "" {
 			s.agent.Shares.SetPublicBase(base)
 		}
+		s.agent.TakeWakes = func() []string {
+			return s.takeActiveWakes(s.agent)
+		}
 		s.agent.Emit = func(kind, text string) {
 			switch kind {
 			case "status":
