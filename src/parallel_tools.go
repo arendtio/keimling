@@ -75,7 +75,7 @@ func (a *Agent) beginToolCalls(ctx context.Context, reader *bufio.Reader, items 
 		}
 		if !a.instanceToolGranted(item.Name) {
 			msg := "not granted to this agent"
-			if item.Name != "finish_task" && item.Name != "update_plan" {
+			if item.Name != "finish_task" && item.Name != "update_plan" && item.Name != "replace_plan" {
 				a.presentToolStart(item.Name, item.Arguments)
 			}
 			if err := a.add(map[string]any{"type": "function_call_output", "call_id": item.CallID, "output": msg, "ok": false}); err != nil {
@@ -85,7 +85,7 @@ func (a *Agent) beginToolCalls(ctx context.Context, reader *bufio.Reader, items 
 			admits[i] = toolAdmit{Finished: true}
 			continue
 		}
-		if item.Name != "finish_task" && item.Name != "update_plan" {
+		if item.Name != "finish_task" && item.Name != "update_plan" && item.Name != "replace_plan" {
 			a.presentToolStart(item.Name, item.Arguments)
 		}
 		a.applyDefinitionApproval()
@@ -401,21 +401,10 @@ func (a *Agent) handleFunctionCall(ctx context.Context, message string, reader *
 func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message string, item Item) (result, rawExec string) {
 	ctx = a.bindDirs(ctx)
 	switch item.Name {
+	case "replace_plan":
+		return a.runReplacePlanTool(item.Arguments), ""
 	case "update_plan":
-		var p struct {
-			Steps []PlanStep `json:"steps"`
-		}
-		if e := decodeArgs(item.Arguments, &p); e != nil {
-			return e.Error(), ""
-		} else if len(p.Steps) > 20 {
-			return "plan too long", ""
-		}
-		a.Plan = p.Steps
-		a.TaskActive = true
-		a.ensureCharter().SyncPlan(p.Steps)
-		_ = a.persistCharter()
-		a.print(renderPlan(a.Plan))
-		return "plan updated", ""
+		return a.runUpdatePlanTool(item.Arguments), ""
 	case "finish_task":
 		var f struct {
 			Status  string `json:"status"`
@@ -427,14 +416,9 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 			return "invalid status", ""
 		}
 		if f.Status == "done" {
-			// A plan is not finished because one step is. refuse the end while
-			// steps are open, so the list stays the truth.
-			open := make([]string, 0, len(a.Plan))
-			for _, step := range a.Plan {
-				if strings.TrimSpace(step.Status) != "done" {
-					open = append(open, step.Step)
-				}
-			}
+			// A plan is not finished because one step is. Refuse the end while
+			// any task is open, so the plan stays the truth.
+			open := planOpenNodes(a.currentPlan())
 			if len(open) > 0 {
 				return "finish_task error: " + strconv.Itoa(len(open)) + " plan steps are not done (" + strings.Join(open, "; ") + "). Finish them, update the plan, or report blocked", ""
 			}
@@ -688,6 +672,18 @@ func (a *Agent) recordToolResultWithFinding(ctx context.Context, item Item, resu
 		a.presentToolResult(item.Name, toolCmd, item.Arguments, result, "", toolOK, false)
 	}
 	modelOut := truncate(result, 32<<10)
+	if item.Name == "replace_plan" || item.Name == "update_plan" {
+		a.planIdleCalls = 0
+	} else if allowed && item.Name != "finish_task" {
+		a.planIdleCalls++
+		if nudge := planNudgeFor(a, toolOK, a.planIdleCalls); nudge != "" {
+			if strings.TrimSpace(modelOut) != "" {
+				modelOut += "\n\n"
+			}
+			modelOut += nudge
+			a.planIdleCalls = 0
+		}
+	}
 	outItem := map[string]any{"type": "function_call_output", "call_id": item.CallID, "output": modelOut, "ok": toolOK}
 	if result != modelOut {
 		outItem["display"] = result

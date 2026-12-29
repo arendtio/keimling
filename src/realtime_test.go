@@ -301,11 +301,11 @@ func TestRealtimeCallUsesEphemeralSecretAndStaysIdle(t *testing.T) {
 		t.Fatalf("transcript: %#v", view)
 	}
 
-	tool := httptest.NewRequest(http.MethodPost, "/api/realtime/tool", strings.NewReader(`{"name":"update_plan","call_id":"c1","arguments":{"steps":[{"step":"look","status":"pending"}]}}`))
+	tool := httptest.NewRequest(http.MethodPost, "/api/realtime/tool", strings.NewReader(`{"name":"replace_plan","call_id":"c1","arguments":{"reason":"","steps":[{"step":"look","status":"pending"}]}}`))
 	tool.Header.Set("Authorization", "Bearer tok")
 	toolRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(toolRec, tool)
-	if toolRec.Code != http.StatusOK || !strings.Contains(toolRec.Body.String(), "plan updated") {
+	if toolRec.Code != http.StatusOK || !strings.Contains(toolRec.Body.String(), "plan replaced") {
 		t.Fatalf("tool: %d %s", toolRec.Code, toolRec.Body.String())
 	}
 	if srv.shellBusy() {

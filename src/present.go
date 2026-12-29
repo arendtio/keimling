@@ -133,7 +133,7 @@ func (a *Agent) streamExec(ctx context.Context) context.Context {
 
 // quietTool has no card of its own: its effect is the plan or the finish line.
 func quietTool(name string) bool {
-	return name == "finish_task" || name == "update_plan"
+	return name == "finish_task" || name == "update_plan" || name == "replace_plan"
 }
 
 // presentToolResult publishes tool output to GUI and CLI.

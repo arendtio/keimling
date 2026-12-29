@@ -9,7 +9,7 @@ import (
 // toolPurpose classifies tools for the cheap post-tool retain prompt.
 func toolPurpose(name string) string {
 	switch strings.TrimSpace(name) {
-	case "exec", "edit_file", "write_file", "apply_patch", "update_plan", "finish_task", "share_file", "show_artifact":
+	case "exec", "edit_file", "write_file", "apply_patch", "replace_plan", "update_plan", "finish_task", "share_file", "show_artifact":
 		return "mutate"
 	default:
 		return "query"
@@ -22,7 +22,7 @@ func shouldRetainTool(name, result string) bool {
 		return false
 	}
 	switch name {
-	case "update_plan", "finish_task":
+	case "replace_plan", "update_plan", "finish_task":
 		return false // handled directly on the charter
 	case "search_history", "read_history":
 		return false // archival navigation; findings belong in charter from real work

@@ -3,7 +3,7 @@
 ## Tool surface
 
 Keimling deliberately ships few, language-agnostic tools: `exec`, `read_file`,
-`edit_file`, `write_file`, `update_plan`, `finish_task`, `search_history`,
+`edit_file`, `write_file`, `replace_plan`, `update_plan`, `finish_task`, `search_history`,
 `read_history`, `delegate`, `job_status`, `job_stop`, and optionally `web_search`.
 
 `exec` runs shell commands for the operating system and shell named in the instructions. `interactive=true` always takes the interactive path; the command text does not turn that flag off. Non-interactive commands run in the foreground for up to 30 seconds; one still running then moves to a background job for up to its `timeout_seconds` (default 120, no upper limit). The tool result names the `background_job` id, output so far and a finish watch that wakes the chat when the job ends with its final status and output; the model should end the turn and wait for that wake rather than poll `job_status`. `job_status` (optional wait up to 30 seconds) and `job_stop` remain for on-demand checks and cancellation, and later requests list still-running jobs. Background job output keeps credential redaction. The agent is expected to state the specific question
@@ -98,10 +98,14 @@ Deletes go through `exec`.
 
 ## Plans and completion
 
-`update_plan` keeps a short checkpoint plan with `pending`, `in_progress`, and
-`done` steps. `finish_task` ends an autonomous task with `done` or `blocked`
-and a concise summary; `blocked` must state the exact question a human has to
-answer.
+`replace_plan` creates or explicitly replaces a hierarchical plan (tasks with stable IDs and
+`pending`, `in_progress`, `done`, `blocked`, or `dropped` statuses). Replacing an existing plan
+requires a reason and archives the previous plan; a task can be expanded into subtasks while
+working. `update_plan` advances it incrementally (`start`, `complete`, `block`, `drop`,
+`expand`), with one active leaf at a time and no full-list rewrite. Nudges after failures or long
+stretches without plan updates remind the model to use the plan as its reference. `finish_task`
+ends an autonomous task with `done` or `blocked` and a concise summary; `blocked` must state the
+exact question a human has to answer, and `done` is refused while plan tasks are open.
 
 ## Deliberately excluded
 

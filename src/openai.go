@@ -50,6 +50,9 @@ type Client struct {
 	// SessionID identifies one conversation to providers that route per
 	// session, such as opencode.ai.
 	SessionID string
+	// OpenRouterProvider pins requests on an OpenRouter endpoint to one
+	// upstream provider slug (provider.only, no fallbacks).
+	OpenRouterProvider string
 	// ScriptReply, when set, answers instead of the HTTP API. Tests use it.
 	ScriptReply func(ctx context.Context, instructions string, history []json.RawMessage) (Response, error)
 	// offeredToolNames is the tool list of the last scripted reply. Tests read it.
@@ -213,7 +216,8 @@ func definitions(web, filterOutput bool, extra ...[]map[string]any) []map[string
 		toolDef("generate_audio", "Generate an audio file from a prompt using the configured audio generation model. Optional image and audio paths are reference inputs when the model supports them. Returns the saved file path under generated/.", map[string]any{"prompt": str("What to generate"), "image": str("Path of one reference picture, or an empty string."), "audio": str("Path of one reference audio file, or an empty string."), "voice": str("Optional provider-specific voice, or an empty string.")}, "prompt", "image", "audio", "voice"),
 	)
 	tools = append(tools,
-		toolDef("update_plan", "For multi-step tasks create or update a concise checkpoint plan, using pending/in_progress/done statuses. Use this to keep working autonomously.", map[string]any{"steps": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"step": str("Milestone"), "status": str("pending, in_progress, or done")}, "required": []string{"step", "status"}, "additionalProperties": false}}}, "steps"),
+		toolDef("replace_plan", "Create the initial hierarchical plan, or explicitly replace an existing plan when the situation changed. Replacing an existing plan requires a reason; the previous plan is archived in the charter. Steps use statuses pending, in_progress, done, blocked, or dropped, and a task can later be broken down further with update_plan op=expand while working on it.", map[string]any{"reason": str("Why the plan is replaced; required for an existing plan, empty for the initial plan"), "steps": map[string]any{"type": "array", "items": planStepSchema(planMaxDepth)}}, "reason", "steps"),
+		toolDef("update_plan", "Advance a hierarchical plan incrementally by stable task id (for example 1 or 1.1). Ops: start (one active leaf at a time), complete, block, drop, or expand (add subtasks to a task, using tasks with step and status; empty tasks for the other ops). A task can be broken down into subtasks while working on it. Do not rewrite the whole plan to report progress.", map[string]any{"op": str("start, complete, block, drop, or expand"), "id": str("Task id from the plan, for example 1 or 1.1"), "tasks": map[string]any{"type": "array", "description": "Subtasks for op=expand; empty array for other ops", "items": planStepSchema(1)}}, "op", "id", "tasks"),
 		toolDef("finish_task", "Explicitly end an autonomous task only when verified complete (done) or blocked and user guidance is required (blocked). This call ends the run, so its summary is the last thing the user sees: start with the answer to the user's original request (the result it asked for), then the report of what changed, the artifact path or commit, what you verified, and what stays open. A finished plan is not an answer. blocked needs one precise question.", map[string]any{"status": str("done or blocked"), "summary": str("The answer to the user's original request, then the closing report for done (what changed, artifact, verification, open points), or one precise question for blocked")}, "status", "summary"),
 	)
 	tools = append(tools, defineAgentTools()...)
@@ -255,7 +259,7 @@ func sharedWorkInstructions() string {
 		"A result that shows [Filtered] lost the exact matches: ask for the matches themselves (for example rg -n with raw output and a line limit) instead of repeating the search with new wording. " +
 		"Never send a message that only announces waiting for a tool result or restates a plan step. " +
 		"For a bug, run a failing check first, then make the smallest fix, then run that check again. Do not weaken or delete a test to make it pass. Claim a check passed only when its tool output says so. Do not repeat an approach that failed without new tool output. Take a reversible default instead of asking. Ask only when two readings would produce different or irreversible results. " +
-		"For a complex multi-step request, call update_plan with three to seven user-visible milestones, carry out the steps, and verify before finish_task(done). Update the plan only when a step changes status or a failure forces a new plan, not after every tool call. One-step or one-file work needs no plan. A finished plan is not an answer: finish_task ends the run, so its summary answers the user's last request with the actual result before the work report. If blocked, call finish_task(blocked) with one concrete question. A turn that ends so a watch can wake this chat is a scheduled continuation, not an intermediate message: set the watch and end the turn instead of sleeping or polling. Keep the plan current. " +
+		"For a complex multi-step request, call replace_plan with a hierarchical plan and carry out the steps, then verify before finish_task(done). The number of top-level tasks is up to you; a task can be broken down into subtasks with update_plan op=expand while you work on it. Advance tasks incrementally with update_plan: start one task at a time, complete it when done, and keep the plan as your reference when something unexpected happens — reread the goal and active task, then either continue, adjust subtasks, or call replace_plan with a reason (the old plan is archived). Do not rewrite the whole plan to report progress. One-step or short work needs no plan. A finished plan is not an answer: finish_task ends the run, so its summary answers the user's last request with the actual result before the work report. If blocked, call finish_task(blocked) with one concrete question. A turn that ends so a watch can wake this chat is a scheduled continuation, not an intermediate message: set the watch and end the turn instead of sleeping or polling. Keep the plan current. " +
 		"Durable context is the project charter plus a short recent tail. Chapter bookmarks are UI-only. The charter is an index onto the journal, not a replacement for it: a charter line should point at its source (path:line, event id, or section id) so the original stays one hop away. When a fact matters and its source is not already in context, search the journal and read the original events instead of restating them from memory; when you update the charter, prefer a pointer over a fresh summary. Compressing at write time guesses the future question; a verbatim event answers it. " +
 		"When <agent_skills> lists a matching skill, call activate_skill before improvising. read_skill_file(name, path) reads a file inside that skill. path must not include skills/ or the skill name. " +
 		"Autopilot messages come from an AI, not the human, and are not permission. Use delegate sparingly for a bounded second opinion on context you provide. Set tools=all only when the task needs tool calls; it then uses your granted tools and approvals. Never send secrets to a delegate. A delegate cannot approve an action. " +
@@ -328,6 +332,7 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 	reqBody["reasoning"] = map[string]any{"effort": reasoning, "summary": "detailed"}
 	if isOpenRouter(c.BaseURL) {
 		delete(reqBody, "include")
+		c.pinOpenRouterProvider(reqBody)
 	} else if documentsPromptCacheKey(c.BaseURL) {
 		reqBody["prompt_cache_key"] = promptCacheKey(model, instructions)
 	}
@@ -417,6 +422,17 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 	}
 	return Response{}, lastErr
 
+}
+
+// pinOpenRouterProvider adds OpenRouter's provider routing object so a pinned
+// model stays on its chosen upstream instead of falling back to another.
+func (c *Client) pinOpenRouterProvider(body map[string]any) {
+	if c == nil || !isOpenRouter(c.BaseURL) {
+		return
+	}
+	if slug := strings.TrimSpace(c.OpenRouterProvider); slug != "" {
+		body["provider"] = map[string]any{"only": []string{slug}, "allow_fallbacks": false}
+	}
 }
 
 // promptCacheKey pins a request to the cache entry of its static prefix, so the
@@ -608,6 +624,7 @@ func (c *Client) Summarize(ctx context.Context, model, source string, targetToke
 		return c.oneShot(ctx, model, instructions, question)
 	}
 	payload := map[string]any{"model": model, "store": false, "instructions": instructions, "input": []map[string]any{{"role": "user", "content": question}}, "max_output_tokens": targetTokens * 2}
+	c.pinOpenRouterProvider(payload)
 	b, _ := json.Marshal(payload)
 	overallCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
@@ -720,6 +737,7 @@ func (c *Client) FilterOutput(ctx context.Context, model, task, command, focus, 
 		return c.oneShot(ctx, model, instructions, question)
 	}
 	payload := map[string]any{"model": model, "store": false, "instructions": instructions, "input": []map[string]any{{"role": "user", "content": question}}, "max_output_tokens": 512}
+	c.pinOpenRouterProvider(payload)
 	data, _ := json.Marshal(payload)
 	req, e := http.NewRequestWithContext(ctx, "POST", c.endpoint("responses"), bytes.NewReader(data))
 	if e != nil {

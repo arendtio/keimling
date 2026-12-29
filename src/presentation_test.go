@@ -15,7 +15,7 @@ func TestRenderExecEscapes(t *testing.T) {
 	}
 }
 func TestRenderPlanAndFinish(t *testing.T) {
-	p := renderPlan([]PlanStep{{Step: "Inspect", Status: "done"}, {Step: "Test", Status: "in_progress"}})
+	p := renderPlan([]PlanStep{{ID: "1", Step: "Inspect", Status: "done"}, {ID: "2", Step: "Test", Status: "in_progress"}}, "2")
 	if !strings.Contains(p, "1/2 complete") || !strings.Contains(p, "✓") || !strings.Contains(p, "◉") {
 		t.Fatal(p)
 	}

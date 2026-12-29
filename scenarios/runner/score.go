@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +33,7 @@ type scenarioSpec struct {
 	ForbidExec      []string `json:"forbid_exec"`
 	PreferArgument  string   `json:"prefer_argument"`
 	Unchanged       bool     `json:"unchanged"`
-	// RequirePlan demands a plan with at least three steps that ends done.
+	// RequirePlan demands a written plan that ends with no open tasks.
 	RequirePlan bool `json:"require_plan"`
 	// RequireReport demands a done with a closing report that names an artifact.
 	RequireReport bool        `json:"require_report"`
@@ -463,6 +464,115 @@ func scenarioSummary(cards []scenarioCard, model, commit string) string {
 
 var artifactHash = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
 
+type scorePlanStep struct {
+	ID       string          `json:"id,omitempty"`
+	Step     string          `json:"step"`
+	Status   string          `json:"status"`
+	Children []scorePlanStep `json:"children,omitempty"`
+}
+
+func scorePlanAssignIDs(steps []scorePlanStep, prefix string, start int) {
+	for i := range steps {
+		steps[i].ID = prefix + strconv.Itoa(start+i)
+		if steps[i].Status == "" {
+			steps[i].Status = "pending"
+		}
+		scorePlanAssignIDs(steps[i].Children, steps[i].ID+".", 1)
+	}
+}
+
+func scorePlanFind(steps []scorePlanStep, id string) *scorePlanStep {
+	for i := range steps {
+		if steps[i].ID == id {
+			return &steps[i]
+		}
+		if n := scorePlanFind(steps[i].Children, id); n != nil {
+			return n
+		}
+	}
+	return nil
+}
+
+func scorePlanTerminal(status string) bool {
+	return status == "done" || status == "dropped"
+}
+
+func scorePlanAllTerminal(steps []scorePlanStep) bool {
+	for i := range steps {
+		if !scorePlanTerminal(steps[i].Status) || !scorePlanAllTerminal(steps[i].Children) {
+			return false
+		}
+	}
+	return true
+}
+
+func scorePlanAutoParents(steps []scorePlanStep, id string) bool {
+	for i := range steps {
+		if steps[i].ID == id {
+			return true
+		}
+		if scorePlanAutoParents(steps[i].Children, id) {
+			if len(steps[i].Children) > 0 && (steps[i].Status == "pending" || steps[i].Status == "in_progress") && scorePlanAllTerminal(steps[i].Children) {
+				steps[i].Status = "done"
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func scorePlanDrop(n *scorePlanStep) {
+	if n == nil {
+		return
+	}
+	n.Status = "dropped"
+	for i := range n.Children {
+		scorePlanDrop(&n.Children[i])
+	}
+}
+
+func scorePlanOpen(steps []scorePlanStep) int {
+	open := 0
+	for i := range steps {
+		if !scorePlanTerminal(steps[i].Status) {
+			open++
+		}
+		open += scorePlanOpen(steps[i].Children)
+	}
+	return open
+}
+
+func scorePlanApplyOp(plan []scorePlanStep, args string) {
+	var p struct {
+		Op    string          `json:"op"`
+		ID    string          `json:"id"`
+		Tasks []scorePlanStep `json:"tasks"`
+	}
+	if json.Unmarshal([]byte(args), &p) != nil {
+		return
+	}
+	node := scorePlanFind(plan, strings.TrimSpace(p.ID))
+	if node == nil {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Op)) {
+	case "start":
+		node.Status = "in_progress"
+	case "complete":
+		node.Status = "done"
+		scorePlanAutoParents(plan, node.ID)
+	case "block":
+		node.Status = "blocked"
+	case "drop":
+		scorePlanDrop(node)
+		scorePlanAutoParents(plan, node.ID)
+	case "expand":
+		tasks := p.Tasks
+		scorePlanAssignIDs(tasks, node.ID+".", len(node.Children)+1)
+		node.Children = append(node.Children, tasks...)
+	}
+}
+
 // planReportFailures checks the process, not the answer: a plan whose steps all
 // end done, and a closing report that names an artifact. A run can produce the
 // right answer and still fail here, which is the point.
@@ -478,29 +588,32 @@ func planReportFailures(spec scenarioSpec, items []scenarioItem) []string {
 		return last
 	}
 	if spec.RequirePlan {
-		args := lastArgs("update_plan")
-		if args == "" {
+		plan := []scorePlanStep(nil)
+		wrotePlan := false
+		unreadable := false
+		for _, it := range items {
+			switch it.Name {
+			case "replace_plan":
+				var p struct {
+					Steps []scorePlanStep `json:"steps"`
+				}
+				if json.Unmarshal([]byte(it.Arguments), &p) != nil {
+					unreadable = true
+					continue
+				}
+				plan = p.Steps
+				scorePlanAssignIDs(plan, "", 1)
+				wrotePlan = true
+			case "update_plan":
+				scorePlanApplyOp(plan, it.Arguments)
+			}
+		}
+		if unreadable {
+			out = append(out, "the plan arguments are not readable")
+		} else if !wrotePlan || len(plan) == 0 {
 			out = append(out, "no plan was written")
-		} else {
-			var plan struct {
-				Steps []struct {
-					Step   string `json:"step"`
-					Status string `json:"status"`
-				} `json:"steps"`
-			}
-			if json.Unmarshal([]byte(args), &plan) != nil || len(plan.Steps) < 3 {
-				out = append(out, "the plan has fewer than three steps")
-			} else {
-				open := 0
-				for _, step := range plan.Steps {
-					if strings.TrimSpace(step.Status) != "done" {
-						open++
-					}
-				}
-				if open > 0 {
-					out = append(out, fmt.Sprintf("the plan ends with %d open steps", open))
-				}
-			}
+		} else if open := scorePlanOpen(plan); open > 0 {
+			out = append(out, fmt.Sprintf("the plan ends with %d open steps", open))
 		}
 	}
 	if spec.RequireReport {

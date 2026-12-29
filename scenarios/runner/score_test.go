@@ -500,15 +500,26 @@ func out(text string) string {
 
 func TestPlanReportFailuresDemandAFinishedPlanAndAReport(t *testing.T) {
 	spec := scenarioSpec{RequirePlan: true, RequireReport: true}
-	plan := `{"steps":[{"step":"read the notes","status":"done"},{"step":"write codes.txt","status":"done"},{"step":"write report.md","status":"done"}]}`
+	plan := `{"reason":"","steps":[{"step":"read the notes","status":"pending"},{"step":"write codes.txt","status":"pending"},{"step":"write report.md","status":"pending"}]}`
 	report := `{"status":"done","summary":"Zwei Dateien geschrieben: summary/codes.txt und summary/report.md, Codes A-17, B-42, G-09 geprueft, nichts offen."}`
-	items := []scenarioItem{{Name: "update_plan", Arguments: plan}, {Name: "finish_task", Arguments: report}}
+	items := []scenarioItem{
+		{Name: "replace_plan", Arguments: plan},
+		{Name: "update_plan", Arguments: `{"op":"start","id":"1","tasks":[]}`},
+		{Name: "update_plan", Arguments: `{"op":"complete","id":"1","tasks":[]}`},
+		{Name: "update_plan", Arguments: `{"op":"start","id":"2","tasks":[]}`},
+		{Name: "update_plan", Arguments: `{"op":"complete","id":"2","tasks":[]}`},
+		{Name: "update_plan", Arguments: `{"op":"start","id":"3","tasks":[]}`},
+		{Name: "update_plan", Arguments: `{"op":"complete","id":"3","tasks":[]}`},
+		{Name: "finish_task", Arguments: report},
+	}
 	if failures := planReportFailures(spec, items); len(failures) != 0 {
 		t.Fatalf("a finished plan with a report must pass: %v", failures)
 	}
 
 	open := []scenarioItem{
-		{Name: "update_plan", Arguments: `{"steps":[{"step":"read the notes","status":"done"},{"step":"write codes.txt","status":"pending"},{"step":"write report.md","status":"pending"}]}`},
+		{Name: "replace_plan", Arguments: plan},
+		{Name: "update_plan", Arguments: `{"op":"start","id":"1","tasks":[]}`},
+		{Name: "update_plan", Arguments: `{"op":"complete","id":"1","tasks":[]}`},
 		{Name: "finish_task", Arguments: report},
 	}
 	failures := planReportFailures(spec, open)
@@ -516,8 +527,13 @@ func TestPlanReportFailuresDemandAFinishedPlanAndAReport(t *testing.T) {
 		t.Fatalf("open steps: %v", failures)
 	}
 
+	if failures := planReportFailures(spec, []scenarioItem{{Name: "finish_task", Arguments: report}}); len(failures) != 1 || !strings.Contains(failures[0], "no plan") {
+		t.Fatalf("missing plan: %v", failures)
+	}
+
+	donePlan := `{"reason":"","steps":[{"step":"read the notes","status":"done"},{"step":"write codes.txt","status":"done"},{"step":"write report.md","status":"done"}]}`
 	noReport := []scenarioItem{
-		{Name: "update_plan", Arguments: plan},
+		{Name: "replace_plan", Arguments: donePlan},
 		{Name: "finish_task", Arguments: `{"status":"done","summary":"done"}`},
 	}
 	failures = planReportFailures(spec, noReport)

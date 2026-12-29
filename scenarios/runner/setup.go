@@ -433,7 +433,7 @@ func (p *prepared) writeAgentInstance() error {
 	}
 	if err := writeJSON(filepath.Join(agents, recipeID+".json"), map[string]any{
 		"id": recipeID, "name": "Watch Agent", "instructions": "Run the scenario task.",
-		"tools":      []string{"create_watch", "list_watches", "cancel_watch", "exec", "read_file", "data_processing", "update_plan", "finish_task", "find_tools"},
+		"tools":      []string{"create_watch", "list_watches", "cancel_watch", "exec", "read_file", "data_processing", "replace_plan", "update_plan", "finish_task", "find_tools"},
 		"updated_at": now,
 	}); err != nil {
 		return err

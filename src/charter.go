@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const charterVersion = 1
+const charterVersion = 2
 const charterRecentCap = 24
 const charterFindingsCap = 40
 const charterQuestionsCap = 12
@@ -16,19 +16,24 @@ const charterConstraintsCap = 12
 
 // Charter is the durable structured model context (JSON source of truth).
 type Charter struct {
-	Version       int           `json:"version"`
-	Goal          string        `json:"goal,omitempty"`
-	Plan          []CharterStep `json:"plan,omitempty"`
-	Position      int           `json:"position,omitempty"` // 1-based active step; 0 = unset
-	Findings      []string      `json:"findings,omitempty"`
-	OpenQuestions []string      `json:"open_questions,omitempty"`
-	Constraints   []string      `json:"constraints,omitempty"`
-	Recent        []string      `json:"recent,omitempty"` // short notes not yet folded into fields
+	Version       int            `json:"version"`
+	Goal          string         `json:"goal,omitempty"`
+	Plan          []PlanStep     `json:"plan,omitempty"`
+	ActiveID      string         `json:"active_id,omitempty"`
+	PlanRevision  int            `json:"plan_revision,omitempty"`
+	PlanHistory   []PlanRevision `json:"plan_history,omitempty"`
+	Findings      []string       `json:"findings,omitempty"`
+	OpenQuestions []string       `json:"open_questions,omitempty"`
+	Constraints   []string       `json:"constraints,omitempty"`
+	Recent        []string       `json:"recent,omitempty"` // short notes not yet folded into fields
 }
 
-type CharterStep struct {
-	Step   string `json:"step"`
-	Status string `json:"status"` // pending | in_progress | done
+// PlanRevision is the archived plan before an explicit replace_plan call.
+type PlanRevision struct {
+	Revision int        `json:"revision"`
+	Reason   string     `json:"reason,omitempty"`
+	Plan     []PlanStep `json:"plan,omitempty"`
+	ActiveID string     `json:"active_id,omitempty"`
 }
 
 func charterPath(sessionPath string) string {
@@ -51,6 +56,7 @@ func loadCharter(sessionPath string) (*Charter, error) {
 	if c.Version == 0 {
 		c.Version = charterVersion
 	}
+	c.normalize()
 	return &c, nil
 }
 
@@ -79,6 +85,21 @@ func saveCharter(sessionPath string, c *Charter) error {
 	return nil
 }
 
+func (c *Charter) normalize() {
+	if c == nil {
+		return
+	}
+	c.Plan = normalizeStoredPlan(c.Plan)
+	for i := range c.PlanHistory {
+		c.PlanHistory[i].Plan = normalizeStoredPlan(c.PlanHistory[i].Plan)
+	}
+	if len(c.Plan) > 0 && c.PlanRevision == 0 {
+		c.PlanRevision = 1
+	}
+	c.ActiveID = strings.TrimSpace(c.ActiveID)
+	c.clamp()
+}
+
 func (c *Charter) clamp() {
 	if c == nil {
 		return
@@ -95,11 +116,17 @@ func (c *Charter) clamp() {
 	if len(c.Recent) > charterRecentCap {
 		c.Recent = c.Recent[len(c.Recent)-charterRecentCap:]
 	}
-	if c.Position < 0 {
-		c.Position = 0
+	if len(c.PlanHistory) > planHistoryCap {
+		c.PlanHistory = c.PlanHistory[len(c.PlanHistory)-planHistoryCap:]
 	}
-	if c.Position > len(c.Plan) {
-		c.Position = len(c.Plan)
+	if c.ActiveID != "" {
+		n := planFind(c.Plan, c.ActiveID)
+		if n == nil || len(n.Children) > 0 || planTerminal(n.Status) {
+			c.ActiveID = ""
+		}
+	}
+	if c.ActiveID == "" {
+		c.ActiveID = planDefaultActiveID(c.Plan)
 	}
 }
 
@@ -109,37 +136,38 @@ func (c *Charter) Empty() bool {
 	}
 	return strings.TrimSpace(c.Goal) == "" &&
 		len(c.Plan) == 0 &&
+		len(c.PlanHistory) == 0 &&
 		len(c.Findings) == 0 &&
 		len(c.OpenQuestions) == 0 &&
 		len(c.Constraints) == 0 &&
 		len(c.Recent) == 0
 }
 
-func (c *Charter) SyncPlan(steps []PlanStep) {
+// ReplacePlan archives the previous plan with the reason and installs a new one.
+// It returns the new revision number. Initial plans start at revision 1.
+func (c *Charter) ReplacePlan(plan []PlanStep, activeID, reason string) int {
 	if c == nil {
-		return
+		return 0
 	}
-	c.Plan = make([]CharterStep, 0, len(steps))
-	pos := 0
-	for i, s := range steps {
-		st := strings.ToLower(strings.TrimSpace(s.Status))
-		if st != "pending" && st != "in_progress" && st != "done" {
-			st = "pending"
+	if len(c.Plan) > 0 || c.PlanRevision > 0 {
+		rev := c.PlanRevision
+		if rev == 0 {
+			rev = 1
 		}
-		c.Plan = append(c.Plan, CharterStep{Step: strings.TrimSpace(s.Step), Status: st})
-		if st == "in_progress" {
-			pos = i + 1
-		}
+		c.PlanHistory = append(c.PlanHistory, PlanRevision{
+			Revision: rev,
+			Reason:   strings.TrimSpace(reason),
+			Plan:     clonePlanSteps(c.Plan),
+			ActiveID: c.ActiveID,
+		})
+		c.PlanRevision = rev + 1
+	} else {
+		c.PlanRevision = 1
 	}
-	if pos == 0 {
-		for i, s := range c.Plan {
-			if s.Status != "done" {
-				pos = i + 1
-				break
-			}
-		}
-	}
-	c.Position = pos
+	c.Plan = clonePlanSteps(plan)
+	c.ActiveID = strings.TrimSpace(activeID)
+	c.clamp()
+	return c.PlanRevision
 }
 
 func (c *Charter) AppendFinding(note string) {
@@ -169,6 +197,19 @@ func (c *Charter) AppendRecent(note string) {
 	c.clamp()
 }
 
+func writePlanMarkdown(b *strings.Builder, nodes []PlanStep, activeID string, depth int) {
+	for i := range nodes {
+		n := nodes[i]
+		indent := strings.Repeat("  ", depth)
+		mark := "- "
+		if activeID != "" && n.ID == activeID {
+			mark = "→ "
+		}
+		fmt.Fprintf(b, "%s%s[%s] %s %s\n", indent, mark, n.Status, n.ID, n.Step)
+		writePlanMarkdown(b, n.Children, activeID, depth+1)
+	}
+}
+
 // RenderMarkdown is the model- and GUI-facing view of the charter.
 func (c *Charter) RenderMarkdown() string {
 	if c == nil || c.Empty() {
@@ -183,16 +224,22 @@ func (c *Charter) RenderMarkdown() string {
 	}
 	if len(c.Plan) > 0 {
 		b.WriteString("\n## Plan\n")
-		for i, s := range c.Plan {
-			mark := "- "
-			if c.Position == i+1 {
-				mark = "→ "
-			}
-			fmt.Fprintf(&b, "%s[%s] %s\n", mark, s.Status, s.Step)
+		writePlanMarkdown(&b, c.Plan, c.ActiveID, 0)
+		if n := planFind(c.Plan, c.ActiveID); n != nil {
+			fmt.Fprintf(&b, "\nActive task: %s %s\n", n.ID, n.Step)
 		}
-		if c.Position > 0 && c.Position <= len(c.Plan) {
-			fmt.Fprintf(&b, "\nActive step: %d/%d\n", c.Position, len(c.Plan))
+		if c.PlanRevision > 0 {
+			fmt.Fprintf(&b, "Plan revision: %d\n", c.PlanRevision)
 		}
+	}
+	if len(c.PlanHistory) > 0 {
+		prev := c.PlanHistory[len(c.PlanHistory)-1]
+		fmt.Fprintf(&b, "\n## Previous plan (revision %d", prev.Revision)
+		if prev.Reason != "" {
+			fmt.Fprintf(&b, ", replaced: %s", prev.Reason)
+		}
+		b.WriteString(")\n")
+		writePlanMarkdown(&b, prev.Plan, prev.ActiveID, 0)
 	}
 	if len(c.Findings) > 0 {
 		b.WriteString("\n## Findings\n")

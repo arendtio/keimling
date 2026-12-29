@@ -95,8 +95,12 @@ Settings changes that must survive restart go through `persistAgentConfig` → `
 
 ## Working a plan
 
-- A multi-step task gets a plan (`update_plan`) with milestones a reader could check. Three to seven is
-  the useful size; more means the work is not thought through.
+- A multi-step task gets a hierarchical plan (`replace_plan` initially or when the scope really changes,
+  with a reason; `update_plan` advances it incrementally by task id). The number of top-level tasks is up
+  to the model; a task can be broken down into subtasks with `update_plan op=expand` while working on it.
+- Work one active task at a time: start it, complete it, then take the next. When something unexpected
+  happens, reread the goal and active task and either continue, adjust subtasks, or replace the plan with
+  a reason (the old plan is archived in the charter). Do not rewrite the whole plan to report progress.
 - A milestone is done when its **artifact exists**: a file path, a commit, a test output. "Understood",
   "analysed", "concept written" without a path is not done.
 - Keep the plan current: update a step when its status changes, not after every command, and never mark

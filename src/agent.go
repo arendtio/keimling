@@ -28,6 +28,8 @@ type Agent struct {
 	PilotReport          string
 	Control              *taskControl
 	Plan                 []PlanStep
+	ActivePlanID         string
+	planIdleCalls        int
 	Compaction           *compactionJob
 	SessionCtx           context.Context
 	CompactionFailures   int
@@ -169,11 +171,6 @@ func (a *Agent) printf(format string, args ...any) {
 
 func (a *Agent) println(args ...any) {
 	a.print(fmt.Sprintln(args...))
-}
-
-type PlanStep struct {
-	Step   string `json:"step"`
-	Status string `json:"status"`
 }
 
 func decodeArgs(input string, out any) error {
@@ -678,6 +675,8 @@ func (a *Agent) NewChat() error {
 	a.resetBranchMemory()
 	a.History = nil
 	a.Plan = nil
+	a.ActivePlanID = ""
+	a.planIdleCalls = 0
 	a.Charter = &Charter{Version: charterVersion}
 	a.TaskActive = false
 	a.LastTaskMessage = ""
@@ -708,6 +707,8 @@ func (a *Agent) resetInstanceContext() error {
 	a.resetBranchMemory()
 	a.History = nil
 	a.Plan = nil
+	a.ActivePlanID = ""
+	a.planIdleCalls = 0
 	a.Charter = &Charter{Version: charterVersion}
 	a.TaskActive = false
 	a.LastTaskMessage = ""
@@ -763,6 +764,8 @@ func (a *Agent) DeleteThread(threadID string) error {
 	a.Cfg.SessionPath = session
 	a.Charter = &Charter{Version: charterVersion}
 	a.Plan = nil
+	a.ActivePlanID = ""
+	a.planIdleCalls = 0
 	a.TaskActive = false
 	a.LastTaskMessage = ""
 	a.ResumeAvailable = false
@@ -821,6 +824,8 @@ func (a *Agent) attachThreadJournal(threadID string) error {
 		a.Charter = &Charter{Version: charterVersion}
 	}
 	a.Plan = nil
+	a.ActivePlanID = ""
+	a.planIdleCalls = 0
 	a.TaskActive = false
 	a.branchHold = nil
 	a.branchPending = 0

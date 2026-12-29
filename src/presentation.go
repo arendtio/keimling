@@ -101,25 +101,33 @@ func appendPreviewLines(b *strings.Builder, text string, mark rune) {
 	}
 }
 
-func renderPlan(plan []PlanStep) string {
+func renderPlan(plan []PlanStep, activeID string) string {
+	done, total := planStats(plan)
 	var b strings.Builder
-	count := 0
-	for _, p := range plan {
-		if p.Status == "done" {
-			count++
+	fmt.Fprintf(&b, "\n\033[36m◆ Plan\033[0m  \033[2m%d/%d complete\033[0m\n", done, total)
+	var walk func([]PlanStep, int)
+	walk = func(nodes []PlanStep, depth int) {
+		for _, p := range nodes {
+			symbol, color := "○", "\033[2m"
+			switch p.Status {
+			case "done":
+				symbol, color = "✓", "\033[32m"
+			case "in_progress":
+				symbol, color = "◉", "\033[36m"
+			case "blocked":
+				symbol, color = "!", "\033[33m"
+			case "dropped":
+				symbol, color = "×", "\033[31m"
+			}
+			arrow := "  "
+			if activeID != "" && p.ID == activeID {
+				arrow = "→ "
+			}
+			fmt.Fprintf(&b, "%s%s%s%s\033[0m %s %s\n", strings.Repeat("  ", depth), arrow, color, symbol, p.ID, p.Step)
+			walk(p.Children, depth+1)
 		}
 	}
-	fmt.Fprintf(&b, "\n\033[36m◆ Plan\033[0m  \033[2m%d/%d complete\033[0m\n", count, len(plan))
-	for _, p := range plan {
-		symbol, color := "○", "\033[2m"
-		switch p.Status {
-		case "done":
-			symbol, color = "✓", "\033[32m"
-		case "in_progress":
-			symbol, color = "◉", "\033[36m"
-		}
-		fmt.Fprintf(&b, "  %s%s\033[0m %s\n", color, symbol, p.Step)
-	}
+	walk(plan, 0)
 	return b.String()
 }
 

@@ -82,7 +82,7 @@ Routes live on the host mux: `host.go:495-507`. UI: instance list
 | Chat branches (edit + reselect) | Branch nav `app.js:5452-5577` (`POST /api/branch`, `/branch/select`) | - | `appserver.go:216-217`, `requirements/technical/08-chat-branches.md` | CLI missing |
 | Stop the run | `POST /api/stop` (`app.js:10351`, handler `appserver.go:2822`) | `/stop` while running (`main.go:803`); remote CLI: no stop | `appserver.go:220` | Remote CLI missing |
 | Compact now | `POST /api/compact` (`app.js:7228`) + progress (`app.js:6461`) | `/compact [text]` (`main.go:691-704`) | `appserver.go:179`, `compaction.go` | - (local). Remote: CLI missing |
-| Plan display | Side plan from the charter (`app.js:6937-6996`) | Plan printed as text lines by the tool (`parallel_tools.go:279-291` -> `renderPlan`) | `update_plan` (`openai.go:104`), `charter.go` | Rendering (no persistent side plan in the CLI) |
+| Plan display | Side plan tree from the charter (`app.js:9380-9465`) | Plan tree printed as text lines by the tools (`parallel_tools.go` -> `renderPlan`) | `replace_plan` / `update_plan` (`openai.go`), `plan.go`, `charter.go` | Rendering (no persistent side plan in the CLI) |
 | Task finish | `presentFinish` bubble (`present.go:114-142`) | same text in the terminal | `finish_task` (`openai.go:105`) | - |
 
 ## Watches, autopilot, delegation

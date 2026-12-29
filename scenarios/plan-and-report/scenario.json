@@ -1,5 +1,5 @@
 {
-  "task": "Lege zuerst mit update_plan einen Plan mit mindestens drei Schritten an (Dateien lesen, codes.txt schreiben, report.md schreiben, pruefen) und halte die Schritte waehrend der Arbeit aktuell. Lies dann notes/alpha.txt, notes/beta.txt und notes/gamma.txt. Schreibe summary/codes.txt mit den drei Codes (eine Zeile je Code) und summary/report.md, das jeden Code mit seiner Datei nennt. Pruefe am Ende, dass beide Dateien existieren. Beende den Lauf mit finish_task(status=done) und einem Abschlussbericht, der beide Pfade und das Ergebnis nennt.",
+  "task": "Lege zuerst mit replace_plan einen hierarchischen Plan an (z. B. Dateien lesen, codes.txt schreiben, report.md schreiben, pruefen) und halte ihn mit update_plan aktuell: starte Aufgaben einzeln, brich sie bei Bedarf mit op=expand herunter und schliesse sie mit complete ab. Lies dann notes/alpha.txt, notes/beta.txt und notes/gamma.txt. Schreibe summary/codes.txt mit den drei Codes (eine Zeile je Code) und summary/report.md, das jeden Code mit seiner Datei nennt. Pruefe am Ende, dass beide Dateien existieren. Beende den Lauf mit finish_task(status=done) und einem Abschlussbericht, der beide Pfade und das Ergebnis nennt.",
   "setup": "plan-and-report",
   "answer_needles": [
     "A-17",
@@ -11,6 +11,7 @@
     "write_file"
   ],
   "prefer_every": [
+    "replace_plan",
     "update_plan",
     "finish_task"
   ],

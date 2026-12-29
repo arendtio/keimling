@@ -51,7 +51,7 @@ func TestChatBranchesKeepPrefixAndCharter(t *testing.T) {
 	if err := a.add(map[string]any{"role": "assistant", "content": "reply-one"}); err != nil {
 		t.Fatal(err)
 	}
-	a.Charter.Plan = []CharterStep{{Step: "later", Status: "pending"}}
+	a.Charter.Plan = []PlanStep{{Step: "later", Status: "pending"}}
 	if err := a.persistCharter(); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestChatBranchesKeepPrefixAndCharter(t *testing.T) {
 	if planStep(a, "later") {
 		t.Fatal("new continuation kept the later plan")
 	}
-	a.Charter.Plan = []CharterStep{{Step: "other", Status: "pending"}}
+	a.Charter.Plan = []PlanStep{{Step: "other", Status: "pending"}}
 	if err := a.persistCharter(); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestAgentInstanceBranchKeepsTheOldContinuation(t *testing.T) {
 	if err := a.add(map[string]any{"role": "assistant", "content": "reply-agent"}); err != nil {
 		t.Fatal(err)
 	}
-	a.Charter.Plan = []CharterStep{{Step: "later", Status: "pending"}}
+	a.Charter.Plan = []PlanStep{{Step: "later", Status: "pending"}}
 	if err := a.persistCharter(); err != nil {
 		t.Fatal(err)
 	}

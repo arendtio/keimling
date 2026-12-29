@@ -434,6 +434,7 @@
   var provModelID = document.getElementById("prov-model-id");
   var provModelName = document.getElementById("prov-model-name");
   var provModelBaseURL = document.getElementById("prov-model-base-url");
+  var provModelOpenRouterProvider = document.getElementById("prov-model-openrouter-provider");
   var provModelContext = document.getElementById("prov-model-context");
   var provModelReasoning = document.getElementById("prov-model-reasoning");
   var provModelPromptPrice = document.getElementById("prov-model-prompt-price");
@@ -1941,6 +1942,7 @@
     if (provModelID) provModelID.value = "";
     if (provModelName) provModelName.value = "";
     if (provModelBaseURL) provModelBaseURL.value = "";
+    if (provModelOpenRouterProvider) provModelOpenRouterProvider.value = "";
     if (provModelContext) provModelContext.value = "";
     if (provModelReasoning) provModelReasoning.value = "";
     if (provModelPromptPrice) provModelPromptPrice.value = "";
@@ -1975,6 +1977,7 @@
     if (provModelID) provModelID.value = m.id || "";
     if (provModelName) provModelName.value = m.name || "";
     if (provModelBaseURL) provModelBaseURL.value = m.base_url || "";
+    if (provModelOpenRouterProvider) provModelOpenRouterProvider.value = m.openrouter_provider || "";
     if (provModelContext) provModelContext.value = m.context_limit ? String(m.context_limit) : "";
     if (provModelReasoning) provModelReasoning.value = m.reasoning || "";
     if (provModelPromptPrice) provModelPromptPrice.value = usdPerMillionFromToken(m.prompt_price);
@@ -2237,6 +2240,7 @@
       id: id,
       name: provModelName ? provModelName.value.trim() : "",
       base_url: provModelBaseURL ? provModelBaseURL.value.trim() : "",
+      openrouter_provider: provModelOpenRouterProvider ? provModelOpenRouterProvider.value.trim() : "",
       context_limit: ctx || 0,
       reasoning: provModelReasoning ? provModelReasoning.value : "",
       prompt_price: promptPrice,
@@ -2960,6 +2964,7 @@
       name: m.name || "",
       context_limit: m.context_limit || 0,
       reasoning: m.reasoning || "",
+      openrouter_provider: m.openrouter_provider || "",
       prompt_price: m.prompt_price || "",
       completion_price: m.completion_price || "",
       request_price: m.request_price || "",
@@ -8543,7 +8548,7 @@
       return;
     }
     if (payload.phase !== "result") return;
-    if (payload.name === "update_plan") refreshSideContext();
+    if (payload.name === "update_plan" || payload.name === "replace_plan") refreshSideContext();
     var resultText = payload.result || "";
     var status = "ran";
     if (String(resultText).indexOf("INTERRUPTED:") === 0) status = "stopped";
@@ -9893,9 +9898,10 @@
     var b = (data && data.budget) || {};
     document.getElementById("ctx-goal").textContent = c.goal || "—";
     var planLines = [];
-    (c.plan || []).forEach(function (step, i) {
-      var mark = (c.position === i + 1) ? "→ " : "- ";
-      planLines.push(mark + "[" + (step.status || "?") + "] " + (step.step || ""));
+    planRows(c && c.plan, c && c.active_id).forEach(function (row) {
+      var indent = "  ".repeat(row.depth);
+      var mark = row.active ? "→ " : "- ";
+      planLines.push(indent + mark + "[" + (row.status || "?") + "] " + (row.id ? row.id + " " : "") + (row.step || ""));
     });
     document.getElementById("ctx-plan").textContent = planLines.length ? planLines.join("\n") : "—";
     document.getElementById("ctx-findings").textContent = listBlock(c.findings);
@@ -9924,32 +9930,53 @@
     if (status === "in_progress") return "In progress";
     if (status === "done") return "Done";
     if (status === "pending") return "Pending";
+    if (status === "blocked") return "Blocked";
+    if (status === "dropped") return "Dropped";
     return status || "Pending";
   }
   function planStatusMark(status) {
     if (status === "done") return "✓";
     if (status === "in_progress") return "◐";
+    if (status === "blocked") return "!";
+    if (status === "dropped") return "×";
     return "○";
+  }
+  function planRows(steps, activeID, depth, out) {
+    out = out || [];
+    depth = depth || 0;
+    (steps || []).forEach(function (step) {
+      out.push({
+        id: step.id || "",
+        step: step.step || "",
+        status: step.status || "pending",
+        depth: depth,
+        active: !!(activeID && step.id === activeID)
+      });
+      if (step.children && step.children.length) planRows(step.children, activeID, depth + 1, out);
+    });
+    return out;
   }
   function renderSidePlan(charter) {
     var list = document.getElementById("side-plan");
     var empty = document.getElementById("side-plan-empty");
     if (!list) return;
-    var steps = (charter && charter.plan) || [];
+    var rows = planRows(charter && charter.plan, charter && charter.active_id);
     list.innerHTML = "";
-    if (empty) empty.hidden = steps.length > 0;
-    steps.forEach(function (step, i) {
+    if (empty) empty.hidden = rows.length > 0;
+    rows.forEach(function (row) {
       var li = document.createElement("li");
-      var status = step.status || "pending";
+      var status = row.status || "pending";
       li.dataset.status = status;
-      if (charter && charter.position === i + 1) li.setAttribute("aria-current", "step");
+      if (row.id) li.dataset.id = row.id;
+      if (row.depth) li.style.paddingLeft = (row.depth * 14) + "px";
+      if (row.active) li.setAttribute("aria-current", "step");
       var st = document.createElement("span");
       st.className = "side-plan-status";
       st.textContent = planStatusMark(status);
       st.title = planStatusLabel(status);
       st.setAttribute("aria-label", planStatusLabel(status));
       var tx = document.createElement("span");
-      tx.textContent = step.step || "";
+      tx.textContent = (row.id ? row.id + " " : "") + row.step;
       li.appendChild(st);
       li.appendChild(tx);
       list.appendChild(li);

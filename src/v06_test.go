@@ -33,7 +33,7 @@ func TestPlanDefinitions(t *testing.T) {
 		name, _ := x["name"].(string)
 		names[name] = true
 	}
-	if !names["update_plan"] || !names["finish_task"] {
+	if !names["replace_plan"] || !names["update_plan"] || !names["finish_task"] {
 		t.Fatalf("missing tools: %v", names)
 	}
 }

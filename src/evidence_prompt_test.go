@@ -14,8 +14,11 @@ func TestWorkInstructionsRequireEvidenceAndAdmitIgnorance(t *testing.T) {
 		"label an inference as unverified",
 		"[Filtered]",
 		"Never send a message that only announces waiting",
-		"three to seven user-visible milestones",
-		"Update the plan only when a step changes status",
+		"replace_plan with a hierarchical plan",
+		"number of top-level tasks is up to you",
+		"broken down into subtasks with update_plan op=expand",
+		"Advance tasks incrementally with update_plan",
+		"Do not rewrite the whole plan to report progress",
 		"A finished plan is not an answer",
 		"answers the user's last request",
 	} {

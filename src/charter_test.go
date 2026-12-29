@@ -14,8 +14,7 @@ func TestCharterRenderAndPersist(t *testing.T) {
 	c := &Charter{
 		Version:  charterVersion,
 		Goal:     "Ship charter context",
-		Plan:     []CharterStep{{Step: "schema", Status: "done"}, {Step: "wire", Status: "in_progress"}},
-		Position: 2,
+		Plan:     []PlanStep{{Step: "schema", Status: "done"}, {Step: "wire", Status: "in_progress"}},
 		Findings: []string{"persist beside session"},
 	}
 	if err := saveCharter(session, c); err != nil {
@@ -26,7 +25,7 @@ func TestCharterRenderAndPersist(t *testing.T) {
 		t.Fatal(err)
 	}
 	md := got.RenderMarkdown()
-	if !strings.Contains(md, "Ship charter context") || !strings.Contains(md, "→ [in_progress] wire") {
+	if !strings.Contains(md, "Ship charter context") || !strings.Contains(md, "→ [in_progress] 2 wire") {
 		t.Fatalf("markdown: %s", md)
 	}
 	if _, err := os.Stat(charterPath(session)); err != nil {
