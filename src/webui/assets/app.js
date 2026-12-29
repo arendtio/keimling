@@ -7593,17 +7593,13 @@
     if (role === "watch") {
       el.className = "msg watch";
       var watchText = String(m.text || "");
-      if (watchText.indexOf("\n") >= 0) {
-        var watchFirst = watchText.split("\n")[0];
-        if (watchFirst.length > 160) watchFirst = watchFirst.slice(0, 157) + "…";
-        el.innerHTML = '<p class="who">Watch</p><details class="notice"><summary>' + linkChatFileText(watchFirst, true) + '</summary><div class="body">' + linkChatFileText(watchText, true) + "</div></details>";
-        var watchNotice = el.querySelector("details");
-        if (watchNotice) {
-          watchNotice.dataset.domKey = ensureDomKey(m) + ":notice";
-          if (heldOpen && heldOpen[watchNotice.dataset.domKey]) watchNotice.open = true;
-        }
-      } else {
-        el.innerHTML = '<p class="who">Watch</p><div class="body">' + linkChatFileText(watchText, true) + "</div>";
+      var watchFirst = watchText.split("\n")[0];
+      if (watchFirst.length > 160) watchFirst = watchFirst.slice(0, 157) + "…";
+      el.innerHTML = '<p class="who">Watch</p><details class="notice"><summary>' + linkChatFileText(watchFirst, true) + '</summary><div class="body">' + linkChatFileText(watchText, true) + "</div></details>";
+      var watchNotice = el.querySelector("details");
+      if (watchNotice) {
+        watchNotice.dataset.domKey = ensureDomKey(m) + ":notice";
+        if (heldOpen && heldOpen[watchNotice.dataset.domKey]) watchNotice.open = true;
       }
       stampMessageEl(el, m, role);
       parent.appendChild(el);
