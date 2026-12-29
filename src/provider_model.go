@@ -34,6 +34,9 @@ type providerModel struct {
 	// ".../google/v1beta" URL talks Gemini, "/chat/completions" talks Chat
 	// Completions, anything else the Responses API.
 	BaseURL string `json:"base_url,omitempty"`
+	// OpenRouterProvider pins requests on an OpenRouter endpoint to one
+	// upstream provider slug (e.g. "groq"), without fallback.
+	OpenRouterProvider string `json:"openrouter_provider,omitempty"`
 }
 
 func (m providerModel) displayName() string {
@@ -72,6 +75,7 @@ func normalizeProviderModel(m providerModel) (providerModel, error) {
 	m.CompletionPrice = strings.TrimSpace(m.CompletionPrice)
 	m.Instructions = strings.TrimSpace(m.Instructions)
 	m.BaseURL = strings.TrimSpace(m.BaseURL)
+	m.OpenRouterProvider = strings.ToLower(strings.TrimSpace(m.OpenRouterProvider))
 	if m.ID == "" {
 		return m, errors.New("model id required")
 	}

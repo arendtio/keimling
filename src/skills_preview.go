@@ -245,6 +245,7 @@ Return ONLY JSON matching the schema.`
 		"input": []map[string]any{{"role": "user", "content": b.String()}},
 		"text":  map[string]any{"format": map[string]any{"type": "json_schema", "name": "skill_review", "strict": true, "schema": schema}},
 	}
+	client.pinOpenRouterProvider(payload)
 	raw, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.endpoint("responses"), bytes.NewReader(raw))
 	if err != nil {

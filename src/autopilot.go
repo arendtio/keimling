@@ -54,6 +54,7 @@ func (c *Client) Pilot(ctx context.Context, model, reasoning, objective, report,
 		return parsePilotDecision(text)
 	}
 	request := map[string]any{"model": model, "store": false, "input": []map[string]string{{"role": "user", "content": input}}, "tool_choice": "none", "reasoning": map[string]any{"effort": reasoning}, "instructions": instructions}
+	c.pinOpenRouterProvider(request)
 	payload, _ := json.Marshal(request)
 	req, e := http.NewRequestWithContext(ctx, "POST", c.endpoint("responses"), bytes.NewReader(payload))
 	if e != nil {

@@ -32,6 +32,7 @@ func (c *Client) respondChatCompletions(ctx context.Context, model, instructions
 		body["tools"] = chatCompletionsTools(tools)
 		body["tool_choice"] = "auto"
 	}
+	c.pinOpenRouterProvider(body)
 	b, err := json.Marshal(body)
 	if err != nil {
 		return Response{}, err

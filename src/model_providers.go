@@ -183,6 +183,9 @@ func publicModelProviders(list []modelProvider) []map[string]any {
 			if m.BaseURL != "" {
 				row["base_url"] = m.BaseURL
 			}
+			if m.OpenRouterProvider != "" {
+				row["openrouter_provider"] = m.OpenRouterProvider
+			}
 			if m.SeesImages {
 				row["sees_images"] = true
 				row["use_images"] = m.nativeImages()
@@ -236,6 +239,9 @@ func applyActiveProviderToAgent(a *Agent, fc fileConfig) {
 	}
 	if m := p.activeModel(); m != nil {
 		a.Cfg.Model = m.ID
+		if a.Client != nil {
+			a.Client.OpenRouterProvider = strings.TrimSpace(m.OpenRouterProvider)
+		}
 		if r := strings.TrimSpace(m.Reasoning); r != "" {
 			a.Cfg.Reasoning = r
 		} else if r := strings.TrimSpace(p.Reasoning); r != "" {
