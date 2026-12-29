@@ -417,6 +417,58 @@ func (s *appServer) broadcastWakeMessage(text, threadID string) {
 	s.hub.Broadcast("message", payload)
 }
 
+// takeActiveWakes drains wakes queued for a chat whose run is still working.
+// They join the transcript at the next model-round boundary instead of waiting
+// for the run to become idle. The hook shows each wake to connected clients.
+func (s *appServer) takeActiveWakes(a *Agent) []string {
+	if s == nil || a == nil {
+		return nil
+	}
+	inst := strings.TrimSpace(a.Cfg.AgentInstanceID)
+	var items []AgentQueueItem
+	var ws, thread string
+	if inst != "" {
+		if agentWakesHeld(inst) {
+			return nil
+		}
+		got, err := dequeueAgentMessages(inst)
+		if err != nil || len(got) == 0 {
+			return nil
+		}
+		items = got
+	} else {
+		ws = strings.TrimSpace(a.Cfg.WorkspaceID)
+		thread = strings.TrimSpace(a.Cfg.ThreadID)
+		if ws == "" || thread == "" {
+			return nil
+		}
+		got, err := dequeueThreadMessages(ws, thread)
+		if err != nil || len(got) == 0 {
+			return nil
+		}
+		items = got
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		var text string
+		if inst != "" {
+			text = formatQueueWake(it)
+		} else {
+			text = threadWakeText(it)
+			if it.WatchID != "" {
+				_ = dropThreadWatch(ws, thread, it.WatchID)
+			}
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		s.broadcastWakeMessage(text, a.Cfg.ThreadID)
+		out = append(out, text)
+	}
+	return out
+}
+
 // startAgentRunWake starts a run of the shell agent for a queued wake. It
 // reports the watch it handled once that run ends.
 func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueueItem) bool {
@@ -536,6 +588,9 @@ func (s *appServer) newRunAgent(threadID string) (*Agent, error) {
 	}
 	b.Emit = func(kind, text string) {
 		s.emitFork(b, kind, text)
+	}
+	b.TakeWakes = func() []string {
+		return s.takeActiveWakes(b)
 	}
 	return b, nil
 }

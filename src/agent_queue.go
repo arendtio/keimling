@@ -236,6 +236,18 @@ func peekThreadMessages(workspaceID, threadID string) ([]AgentQueueItem, error) 
 	return readThreadQueueLocked(workspaceID, threadID)
 }
 
+// dequeueThreadMessages removes and returns every wake queued for a thread.
+func dequeueThreadMessages(workspaceID, threadID string) ([]AgentQueueItem, error) {
+	threadQueueMu.Lock()
+	defer threadQueueMu.Unlock()
+	items, err := readThreadQueueLocked(workspaceID, threadID)
+	if err != nil || len(items) == 0 {
+		return items, err
+	}
+	_ = os.Remove(threadQueuePath(workspaceID, threadID))
+	return items, nil
+}
+
 func dequeueThreadMessage(workspaceID, threadID string) (AgentQueueItem, bool, error) {
 	threadQueueMu.Lock()
 	defer threadQueueMu.Unlock()

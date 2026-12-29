@@ -38,6 +38,10 @@ type Agent struct {
 	wakeWatchID string
 	// Emit, when set, receives UI events (kind "line" or "status") for HTTP/SSE clients.
 	Emit func(kind, text string)
+	// TakeWakes, when set, drains wakes queued for this chat while its run is
+	// still working. Run adds them after the current model round, so a long
+	// turn sees a finished watch instead of waiting for idle.
+	TakeWakes func() []string
 	// ApprovalCh, when non-nil, receives approval decisions instead of reading stdin.
 	ApprovalCh chan bool
 	// Shares holds capability-URL file shares for GET /files/{token}.
@@ -104,6 +108,25 @@ func (a *Agent) emit(kind, text string) {
 		return
 	}
 	a.Emit(kind, text)
+}
+
+// injectQueuedWakes adds wakes that arrived while this run was working at the
+// next model-round boundary. A wake never interrupts a running model round; the
+// following request sees it in the transcript.
+func (a *Agent) injectQueuedWakes() error {
+	if a == nil || a.TakeWakes == nil {
+		return nil
+	}
+	for _, text := range a.TakeWakes() {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		if err := a.add(map[string]any{"role": "user", "content": text}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *Agent) emitJSON(kind string, v any) {
@@ -340,6 +363,9 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 			continue
 		}
 		if err := a.maybeCompact(ctx); err != nil {
+			return err
+		}
+		if err := a.injectQueuedWakes(); err != nil {
 			return err
 		}
 		started := time.Now()
