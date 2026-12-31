@@ -240,6 +240,7 @@
   var agentDefEditInstructions = document.getElementById("agent-def-edit-instructions");
   var agentInstanceName = document.getElementById("agent-instance-name");
   var agentInstanceDefinition = document.getElementById("agent-instance-definition");
+  var agentInstanceTeam = document.getElementById("agent-instance-team");
   var agentInstanceList = document.getElementById("agent-instance-list");
   var agentToolCatalog = [];
   var agentToolGroups = [];
@@ -6103,8 +6104,15 @@
         if (def.id === ag.recipe_id) defName = def.name || def.id;
       });
       var places = (ag.workspaces || []).map(workspaceDisplayName).join(", ");
+      var teamName = "";
+      if (ag.team_id) {
+        teamsCache.forEach(function (team) {
+          if (team.id === ag.team_id) teamName = team.name || team.id;
+        });
+        if (!teamName) teamName = ag.team_id;
+      }
       var meta = document.createElement("small");
-      meta.textContent = defName + (places ? " · " + places : "") + (ag.tools ? " · narrower tools" : " · definition’s tools");
+      meta.textContent = defName + (teamName ? " · team " + teamName : "") + (places ? " · " + places : "") + (ag.tools ? " · narrower tools" : " · definition’s tools");
       name.appendChild(title);
       name.appendChild(meta);
       var actions = document.createElement("div");
@@ -6141,9 +6149,27 @@
     });
   }
 
+  function fillInstanceTeamSelect(selected) {
+    if (!agentInstanceTeam) return;
+    agentInstanceTeam.innerHTML = "";
+    var none = document.createElement("option");
+    none.value = "none";
+    none.textContent = "No team";
+    agentInstanceTeam.appendChild(none);
+    teamsCache.forEach(function (team) {
+      var opt = document.createElement("option");
+      opt.value = team.id;
+      opt.textContent = team.name || team.id;
+      agentInstanceTeam.appendChild(opt);
+    });
+    agentInstanceTeam.value = selected || "none";
+    if (agentInstanceTeam.value !== (selected || "none")) agentInstanceTeam.value = "none";
+  }
+
   function openNewInstance(definitionID) {
     selectedDefinitionID = definitionID || (definitionsCache[0] && definitionsCache[0].id) || "";
     fillInstanceDefinitionSelect(selectedDefinitionID);
+    fillInstanceTeamSelect("none");
     var def = null;
     definitionsCache.forEach(function (d) { if (d.id === selectedDefinitionID) def = d; });
     if (agentInstanceName) agentInstanceName.value = def ? (def.name || "Agent") : "";
@@ -6184,6 +6210,7 @@
           if (!r.ok) throw new Error((j && j.error) || r.status);
           teamsCache = j.teams || [];
           renderTeamList();
+          renderAllInstances();
         });
       });
   }
@@ -7050,6 +7077,7 @@
       body: JSON.stringify({
         recipe_id: selectedDefinitionID,
         name: name,
+        team: agentInstanceTeam ? agentInstanceTeam.value : "none",
         workspace_id: currentWorkspaceID,
         peers: checkedPeerIDs(document.getElementById("agent-instance-peers")),
       }),

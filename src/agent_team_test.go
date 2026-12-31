@@ -33,21 +33,21 @@ func TestSpawnTeamHonorsInitialCounts(t *testing.T) {
 	if spawned := a.runDefineAgentTool("spawn_team", `{"team":"Crew"}`); strings.Contains(spawned, "error") {
 		t.Fatal(spawned)
 	}
+	team, err := resolveAgentTeam("Crew")
+	if err != nil {
+		t.Fatal(err)
+	}
 	list, err := listAgentInstances()
 	if err != nil || len(list) != 2 {
 		t.Fatalf("instances: %v %v", instanceIDs(list), err)
 	}
 	for _, inst := range list {
-		if inst.RecipeID != reader.ID {
-			t.Fatalf("expected only Reader instances, got %s", inst.RecipeID)
+		if inst.RecipeID != reader.ID || inst.TeamID != team.ID {
+			t.Fatalf("expected Reader instance in %s, got %s in %q", team.ID, inst.RecipeID, inst.TeamID)
 		}
 	}
 	if !peersContain(list[0].Peers, list[1].ID) || !peersContain(list[1].Peers, list[0].ID) {
 		t.Fatalf("members of one spawn should list each other: %v %v", list[0].Peers, list[1].Peers)
-	}
-	team, err := resolveAgentTeam("Crew")
-	if err != nil {
-		t.Fatal(err)
 	}
 	if len(team.DefinitionIDs) != 2 || team.initialCount(reader.ID) != 2 {
 		t.Fatalf("stored team: %#v", team)
@@ -177,8 +177,8 @@ func TestHostTeamSpawnHonorsInitialCounts(t *testing.T) {
 		t.Fatalf("instances: %v %v", instanceIDs(list), err)
 	}
 	for _, inst := range list {
-		if inst.RecipeID != reader.ID {
-			t.Fatalf("expected only Reader instances, got %s", inst.RecipeID)
+		if inst.RecipeID != reader.ID || inst.TeamID != team.ID {
+			t.Fatalf("expected only Reader instances in %s, got %s in %q", team.ID, inst.RecipeID, inst.TeamID)
 		}
 	}
 	allZero, err := createAgentTeam("Idle", []string{reader.ID}, map[string]int{reader.ID: 0})
@@ -192,5 +192,171 @@ func TestHostTeamSpawnHonorsInitialCounts(t *testing.T) {
 	}
 	if after, err := listAgentInstances(); err != nil || len(after) != 2 {
 		t.Fatalf("failed spawn left instances behind: %v %v", instanceIDs(after), err)
+	}
+}
+
+func TestSpawnAgentTeamInheritanceAndOverrides(t *testing.T) {
+	withTempAgentHomes(t)
+	noHostEnv(t)
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	leadRecipe, err := createAgentRecipe("Lead", "Lead.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerRecipe, err := createAgentRecipe("Worker", "Work.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := createAgentTeam("Crew", []string{leadRecipe.ID, workerRecipe.ID}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := createAgentTeam("Other", []string{leadRecipe.ID}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, err := createAgentInstanceForPath(leadRecipe, ws.ID, "", "Lead", "", team.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leadAgent := &Agent{Cfg: Config{AgentInstanceID: lead.ID, WorkspaceID: ws.ID}}
+	spawn := func(name, teamRef string) AgentInstanceMeta {
+		t.Helper()
+		out := leadAgent.runDefineAgentTool("spawn_agent", `{"definition":"`+workerRecipe.ID+`","name":"`+name+`","team":"`+teamRef+`"}`)
+		if strings.Contains(out, "error") {
+			t.Fatalf("spawn %s: %s", name, out)
+		}
+		return instanceNamed(t, name)
+	}
+	if got := spawn("Child", ""); got.TeamID != team.ID {
+		t.Fatalf("default spawn should inherit %s, got %q", team.ID, got.TeamID)
+	}
+	if got := spawn("OtherChild", other.ID); got.TeamID != other.ID {
+		t.Fatalf("spawn in another team: got %q", got.TeamID)
+	}
+	if got := spawn("Solo", "none"); got.TeamID != "" {
+		t.Fatalf("spawn without team: got %q", got.TeamID)
+	}
+	if out := leadAgent.runDefineAgentTool("spawn_agent", `{"definition":"`+workerRecipe.ID+`","name":"Bad","team":"missing-team"}`); !strings.Contains(out, "spawn_agent error") {
+		t.Fatalf("unknown team should fail: %s", out)
+	}
+	soloParent, err := createAgentInstanceForPath(workerRecipe, ws.ID, "", "SoloParent", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	soloAgent := &Agent{Cfg: Config{AgentInstanceID: soloParent.ID, WorkspaceID: ws.ID}}
+	if out := soloAgent.runDefineAgentTool("spawn_agent", `{"definition":"`+workerRecipe.ID+`","name":"NoTeamChild","team":""}`); strings.Contains(out, "error") {
+		t.Fatal(out)
+	}
+	if got := instanceNamed(t, "NoTeamChild"); got.TeamID != "" {
+		t.Fatalf("a spawner without a team should spawn without one, got %q", got.TeamID)
+	}
+}
+
+func TestHostSpawnInheritsAndOverridesTeam(t *testing.T) {
+	withTempAgentHomes(t)
+	ws, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	leadRecipe, err := createAgentRecipe("Lead", "Lead.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerRecipe, err := createAgentRecipe("Worker", "Work.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := createAgentTeam("Crew", []string{leadRecipe.ID, workerRecipe.ID}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := createAgentTeam("Other", []string{leadRecipe.ID}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, err := createAgentInstanceForPath(leadRecipe, ws.ID, "", "Lead", "", team.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Host{}
+	post := func(name, teamRef string) AgentInstanceMeta {
+		t.Helper()
+		body := `{"recipe_id":"` + workerRecipe.ID + `","name":"` + name + `","workspace_id":"` + ws.ID + `","spawner_id":"` + lead.ID + `","team":"` + teamRef + `"}`
+		rec := httptest.NewRecorder()
+		h.handleAgentInstances(rec, httptest.NewRequest(http.MethodPost, "/api/agents/instances", strings.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("host spawn %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		return instanceNamed(t, name)
+	}
+	if got := post("HostChild", ""); got.TeamID != team.ID {
+		t.Fatalf("host default spawn should inherit %s, got %q", team.ID, got.TeamID)
+	}
+	if got := post("HostOther", other.ID); got.TeamID != other.ID {
+		t.Fatalf("host spawn in another team: got %q", got.TeamID)
+	}
+	if got := post("HostSolo", "none"); got.TeamID != "" {
+		t.Fatalf("host spawn without team: got %q", got.TeamID)
+	}
+}
+
+func TestTeamMembersReachAndControlAcrossWorkspaces(t *testing.T) {
+	withTempAgentHomes(t)
+	noHostEnv(t)
+	ws1, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws2, err := ensureWorkspaceForRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := createAgentRecipe("Worker", "Work.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := createAgentTeam("Crew", []string{recipe.ID}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, err := createAgentInstanceForPath(recipe, ws1.ID, "", "Lead", "", team.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := createAgentInstanceForPath(recipe, ws2.ID, "", "Member", "", team.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger, err := createAgentInstance(recipe, ws2.ID, "Stranger")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !agentsMayContact(lead, member) || !agentsMayContact(member, lead) {
+		t.Fatal("team members should reach each other")
+	}
+	if agentsMayContact(lead, stranger) {
+		t.Fatal("an instance outside the team and workspace must stay out of reach")
+	}
+	a := &Agent{Cfg: Config{AgentInstanceID: lead.ID}}
+	listed := a.listWorkspaceAgents()
+	if !strings.Contains(listed, member.ID) || !strings.Contains(listed, "team_id="+team.ID) {
+		t.Fatalf("team member in another workspace should be listed:\n%s", listed)
+	}
+	listed = a.listAgentsTool("")
+	if !strings.Contains(listed, member.ID) || strings.Contains(listed, stranger.ID) {
+		t.Fatalf("list_agents should include the team member only:\n%s", listed)
+	}
+	if got := a.stopAgentTool(`{"instance_id":"` + member.ID + `"}`); !strings.Contains(got, "stopped") {
+		t.Fatalf("a team member should stop another team member: %q", got)
+	}
+	if got := a.stopAgentTool(`{"instance_id":"` + stranger.ID + `"}`); !strings.Contains(got, "unknown agent") {
+		t.Fatalf("an instance outside the team should stay out of reach: %q", got)
+	}
+	if got := a.deleteAgentTool(`{"instance_id":"` + member.ID + `"}`); !strings.Contains(got, "deleted") {
+		t.Fatalf("a team member should delete another team member: %q", got)
 	}
 }

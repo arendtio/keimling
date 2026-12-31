@@ -33,7 +33,7 @@ func lineageFixture(t *testing.T, name string) (AgentInstanceMeta, AgentRecipe) 
 
 func TestSpawnerSeesAndControlsItsChildAnywhere(t *testing.T) {
 	parent, recipe := lineageFixture(t, "Lead")
-	child, err := createAgentInstanceForPath(recipe, parent.CurrentWorkspace, t.TempDir(), "Child", parent.ID)
+	child, err := createAgentInstanceForPath(recipe, parent.CurrentWorkspace, t.TempDir(), "Child", parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestSpawnerSeesAndControlsItsChildAnywhere(t *testing.T) {
 // optimizer removes developers it did not start).
 func TestControlFollowsReach(t *testing.T) {
 	parent, recipe := lineageFixture(t, "Lead")
-	child, err := createAgentInstanceForPath(recipe, parent.CurrentWorkspace, "", "Child", parent.ID)
+	child, err := createAgentInstanceForPath(recipe, parent.CurrentWorkspace, "", "Child", parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestControlFollowsReach(t *testing.T) {
 
 func TestLineageIsContactInBothDirections(t *testing.T) {
 	parent, recipe := lineageFixture(t, "Lead")
-	child, err := createAgentInstanceForPath(recipe, parent.CurrentWorkspace, "", "Child", parent.ID)
+	child, err := createAgentInstanceForPath(recipe, parent.CurrentWorkspace, "", "Child", parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestLineageIsContactInBothDirections(t *testing.T) {
 
 func TestDeletingAnInstanceDropsItsLine(t *testing.T) {
 	parent, recipe := lineageFixture(t, "Lead")
-	child, err := createAgentInstanceForPath(recipe, parent.CurrentWorkspace, "", "Child", parent.ID)
+	child, err := createAgentInstanceForPath(recipe, parent.CurrentWorkspace, "", "Child", parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

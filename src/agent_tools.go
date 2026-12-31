@@ -70,7 +70,7 @@ func (a *Agent) agentExtraTools() []map[string]any {
 	}
 	if strings.TrimSpace(a.Cfg.AgentInstanceID) != "" {
 		tools = append(tools,
-			toolDef("list_agents", "List other agent instances the user has allowed this agent to contact. Pass one of those instance_id values to message_agent. Never pass your own id. You cannot add contacts yourself. A thread_id from an incoming message is also a valid message_agent target.", map[string]any{"unused": map[string]any{"type": "string", "description": "Pass empty string"}}, "unused"),
+			toolDef("list_agents", "List other agent instances you can address: those in your workspaces, your team members, the ones you started, and the instance that started you. Pass one of those instance_id values to message_agent. Never pass your own id. You cannot add contacts yourself. A thread_id from an incoming message is also a valid message_agent target.", map[string]any{"unused": map[string]any{"type": "string", "description": "Pass empty string"}}, "unused"),
 			toolDef("message_agent", "Send a text message to one recipient. instance_id is another agent's instance id from list_agents, or the thread_id copied exactly from an incoming line that arrived via message_agent. Do not add a prefix such as agent-. Never pass your own id. Never write a line that starts with a square bracket in this chat; that shape is only a message you receive. text must stand alone: the recipient does not see your chat, watches, or recent events. Writing in this chat does not deliver it. A line marked via message_agent is answered with this tool, not with assistant text. If another agent asked you for something, the answer goes back to that agent. Do not tell them to deliver it to the user. The user sets which agents may contact each other. A thread in a workspace this agent may use can be addressed without that contact list.", map[string]any{"instance_id": map[string]any{"type": "string", "description": "The other agent's instance id, or a thread_id copied exactly. Not your own id. Do not add a prefix."}, "text": map[string]any{"type": "string", "description": "Only the message for that recipient. When answering, this is your answer, not a copy of what they sent. Not a sender line. A reply goes back to the sender, not to the user."}}, "instance_id", "text"),
 		)
 	} else if strings.TrimSpace(a.Cfg.WorkspaceID) != "" {
@@ -81,7 +81,7 @@ func (a *Agent) agentExtraTools() []map[string]any {
 
 func threadAgentTools() []map[string]any {
 	return []map[string]any{
-		toolDef("list_agents", "List the agent instances you can address: those in your workspaces, the ones you started, and the instance that started you. Items you started carry relation=child, your spawner carries relation=parent. Pass an instance_id to message_agent, stop_agent, or delete_agent.", map[string]any{"unused": map[string]any{"type": "string", "description": "Pass empty string"}}, "unused"),
+		toolDef("list_agents", "List the agent instances you can address: those in your workspaces and the ones you started and the instance that started you. Items you started carry relation=child, your spawner carries relation=parent. Pass an instance_id to message_agent, stop_agent, or delete_agent.", map[string]any{"unused": map[string]any{"type": "string", "description": "Pass empty string"}}, "unused"),
 		toolDef("message_agent", "Send text to an agent instance in this workspace. instance_id is an id or a unique name from list_agents. The instance is woken and can reply to this thread.", map[string]any{"instance_id": map[string]any{"type": "string", "description": "Instance id or unique name from list_agents."}, "text": map[string]any{"type": "string", "description": "The message for that instance."}}, "instance_id", "text"),
 		toolDef("stop_agent", "Stop an agent instance you control: one you started or one in your workspace. Its run ends and it does not wake again until it is messaged. The instance and its watches stay.", map[string]any{"instance_id": map[string]any{"type": "string", "description": "Instance id or unique name from list_agents."}}, "instance_id"),
 		toolDef("delete_agent", "Delete an agent instance you control: one you started or one in your workspace. The definition stays. The user confirms this.", map[string]any{"instance_id": map[string]any{"type": "string", "description": "Instance id or unique name from list_agents."}}, "instance_id"),
@@ -153,7 +153,11 @@ func (a *Agent) listAgentsTool(_ string) string {
 		if !share && !peer {
 			continue
 		}
-		fmt.Fprintf(&b, "- instance_id=%s name=%q peer_allowed=%v shared_workspace=%v\n", m.ID, m.Name, peer, share)
+		team := ""
+		if strings.TrimSpace(m.TeamID) != "" {
+			team = " team_id=" + strings.TrimSpace(m.TeamID)
+		}
+		fmt.Fprintf(&b, "- instance_id=%s name=%q peer_allowed=%v shared_workspace=%v%s\n", m.ID, m.Name, peer, share, team)
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -297,6 +301,13 @@ func (a *Agent) agentPool(self AgentInstanceMeta, withParent bool) ([]AgentInsta
 	for _, m := range agentChildren(self.ID) {
 		add(m)
 	}
+	if all, err := listAgentInstances(); err == nil {
+		for _, m := range all {
+			if sameAgentTeam(self, m) {
+				add(m)
+			}
+		}
+	}
 	if withParent && strings.TrimSpace(self.Spawner) != "" {
 		if parent, err := readAgentInstanceMeta(self.Spawner); err == nil {
 			add(parent)
@@ -348,11 +359,14 @@ func (a *Agent) listWorkspaceAgents() string {
 	var b strings.Builder
 	b.WriteString("Pass one of these instance_id values:\n")
 	for _, m := range pool {
+		line := fmt.Sprintf("- instance_id=%s name=%q", m.ID, m.Name)
 		if rel := relation[m.ID]; rel != "" {
-			fmt.Fprintf(&b, "- instance_id=%s name=%q relation=%s\n", m.ID, m.Name, rel)
-			continue
+			line += " relation=" + rel
 		}
-		fmt.Fprintf(&b, "- instance_id=%s name=%q\n", m.ID, m.Name)
+		if tid := strings.TrimSpace(m.TeamID); tid != "" {
+			line += " team_id=" + tid
+		}
+		fmt.Fprintln(&b, line)
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -507,14 +521,14 @@ func (a *Agent) controllableAgentArg(argsJSON, tool string) (AgentInstanceMeta, 
 	if err != nil {
 		return AgentInstanceMeta{}, fmt.Errorf("%s error: %s", tool, err.Error())
 	}
-	// Everyone who may talk to an instance, or work beside it in the same
-	// workspace, may stop and delete it. In the team that means the dispatcher
-	// creates the developers and the optimizer removes them after reading their
-	// chats; both reach them, so both may.
+	// Everyone who may talk to an instance (including a team member), or work
+	// beside it in the same workspace, may stop and delete it. In the team that
+	// means the dispatcher creates the developers and the optimizer removes them
+	// after reading their chats; both reach them, so both may.
 	if meta.Spawner == selfID || meta.ID == self.Spawner || agentsMayContact(self, meta) || sharesAWorkspace(self, meta) {
 		return meta, nil
 	}
-	return AgentInstanceMeta{}, fmt.Errorf("%s error: %s is out of reach: not a contact and not in your workspace", tool, meta.Name)
+	return AgentInstanceMeta{}, fmt.Errorf("%s error: %s is out of reach: not a contact, not a team member, and not in your workspace", tool, meta.Name)
 }
 
 func (a *Agent) deliverThreadMessage(self AgentInstanceMeta, workspaceID, threadID, title, text string) string {
