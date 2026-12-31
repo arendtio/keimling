@@ -484,6 +484,9 @@ func preloadMCPForRun(a *Agent) {
 // startAgentRunWake starts a run of the shell agent for a queued wake. It
 // reports the watch it handled once that run ends.
 func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueueItem) bool {
+	if s.sessionClosed() {
+		return false
+	}
 	if s.startupWaiting() {
 		s.setStartupNote(mcpStartupNote)
 		return false
@@ -701,6 +704,9 @@ func (s *appServer) startForkedRunWake(threadID, text, ws string, item AgentQueu
 	if s.agent == nil || s.agent.Client == nil {
 		return fmt.Errorf("no model client")
 	}
+	if s.sessionClosed() {
+		return fmt.Errorf("worker is closed")
+	}
 	s.mu.Lock()
 	callOn := s.realtimeOn
 	callThread := s.realtimeThread
@@ -812,7 +818,7 @@ func (s *appServer) emitFork(a *Agent, kind, text string) {
 }
 
 func (s *appServer) pumpAgentWakes() {
-	if s.agent == nil {
+	if s.agent == nil || s.sessionClosed() {
 		return
 	}
 	if s.startupWaiting() {
@@ -987,9 +993,11 @@ func (s *appServer) drainThreadQueueFor(ws, threadID string, now time.Time) bool
 }
 
 // requeueThreadItem puts a wake back after its run could not start or failed.
-// A wake that already failed often enough gives up and drops its watch.
+// A watch wake that already failed often enough gives up and drops its watch. A
+// plain message wake has no watch to drop and stays queued until a run handles
+// it, so text is never lost to a failed run.
 func (s *appServer) requeueThreadItem(ws, threadID string, item AgentQueueItem) {
-	if item.Attempts+1 >= wakeThreadRetryLimit {
+	if item.Attempts+1 >= wakeThreadRetryLimit && (item.WatchID != "" || item.Kind == "watch" || item.Kind == "alarm") {
 		if item.WatchID != "" {
 			_ = dropThreadWatch(ws, threadID, item.WatchID)
 		}
@@ -999,17 +1007,14 @@ func (s *appServer) requeueThreadItem(ws, threadID string, item AgentQueueItem) 
 	_ = enqueueThreadItem(ws, threadID, item)
 }
 
-// settleThreadWake drops the watch of a handled wake. Only a watch wake is
-// retried after a failed run; other queued text keeps the old behaviour.
+// settleThreadWake settles a wake after its run ends. A failed run puts the wake
+// back, whether it came from a watch or from queued message text.
 func (s *appServer) settleThreadWake(ws, threadID string, item AgentQueueItem, finished bool) {
 	if item.Text == "" && item.WatchID == "" {
 		return
 	}
 	if finished {
 		s.finishThreadWake(ws, threadID, item)
-		return
-	}
-	if item.WatchID == "" && item.Kind != "watch" && item.Kind != "alarm" {
 		return
 	}
 	s.requeueThreadItem(ws, threadID, item)

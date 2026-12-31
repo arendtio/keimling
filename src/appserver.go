@@ -853,19 +853,49 @@ func (s *appServer) setStartupNote(note string) {
 }
 
 func (s *appServer) agentWakeLoop() {
+	var done <-chan struct{}
+	if s.agent != nil && s.agent.SessionCtx != nil {
+		done = s.agent.SessionCtx.Done()
+	}
 	// Wake processing waits for the MCP servers, but the HTTP server and the UI
 	// are already up: only this goroutine waits.
 	if s.startupWaiting() {
 		s.setStartupNote(mcpStartupNote)
-		s.agent.MCP.awaitStartup()
+		ready := make(chan struct{})
+		go func() {
+			s.agent.MCP.awaitStartup()
+			close(ready)
+		}()
+		select {
+		case <-done:
+			return
+		case <-ready:
+		}
 		s.setStartupNote("")
+	}
+	if s.sessionClosed() {
+		return
 	}
 	s.pumpAgentWakes()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	for range ticker.C {
-		s.pumpAgentWakes()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			if s.sessionClosed() {
+				return
+			}
+			s.pumpAgentWakes()
+		}
 	}
+}
+
+// sessionClosed reports whether the worker that owns this server has shut down.
+// A closed worker has closed its journal; waking it would write nowhere.
+func (s *appServer) sessionClosed() bool {
+	return s != nil && s.agent != nil && s.agent.SessionCtx != nil && s.agent.SessionCtx.Err() != nil
 }
 
 // wakeThreadRetryLimit bounds how often a failed run puts a wake back.

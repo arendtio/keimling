@@ -287,7 +287,7 @@ func (a *Agent) runParallelWave(ctx context.Context, message string, reader *buf
 		raw := ""
 		var finding *toolFinding
 		if admits[i].Deny {
-			result = "DENIED: " + admits[i].Reason
+			result = autoDeniedResult(admits[i].Reason)
 		}
 		if admits[i].Allowed {
 			result = posts[i].result
@@ -369,7 +369,7 @@ func (a *Agent) handleFunctionCall(ctx context.Context, message string, reader *
 	}
 	result := "DENIED by user"
 	if adm.Deny {
-		result = "DENIED: " + adm.Reason
+		result = autoDeniedResult(adm.Reason)
 	}
 	raw := ""
 	if adm.Allowed {
