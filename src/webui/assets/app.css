@@ -466,17 +466,71 @@ label.color-field input[type="color"] {
   margin: 0;
   cursor: pointer;
 }
-.gateway-edge {
+.gateway-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.6rem;
-  padding: 0.45rem 0.65rem;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
+  gap: 0.5rem;
 }
-.gateway-edge label { display: flex; align-items: center; gap: 0.35rem; font-size: 0.78rem; }
+.gateway-all {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.gateway-all input { margin: 0; }
+.gateway-all input:disabled { cursor: default; }
+.gateway-table {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.gateway-table .gateway-edge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0.2rem 0.45rem;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+.gateway-table .gateway-edge:last-child { border-bottom: 0; }
+.gateway-edge .gateway-direction {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+}
+.gateway-edge label {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.gateway-edge label input { margin: 0; }
+.gateway-table .escalation-empty { padding: 0.3rem 0.45rem; }
+#side-gateways .gateway-pending-list { gap: 0.25rem; }
+#side-gateways .gateway-pending-list > .escalation-item {
+  gap: 0.15rem;
+  padding: 0.35rem 0.45rem;
+  border-radius: 7px;
+}
+#side-gateways .gateway-pending-list .escalation-body { font-size: 0.82rem; }
 .agent-board-row {
   display: flex;
   flex-direction: column;

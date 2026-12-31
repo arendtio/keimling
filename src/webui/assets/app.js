@@ -13266,12 +13266,77 @@
       });
   }
 
+  var gatewayAllBusy = false;
+  var gatewayLast = { edges: [], pending: [] };
+
+  function gatewayInspectAllState(edges) {
+    var list = edges || [];
+    if (!list.length) return "empty";
+    var on = 0;
+    list.forEach(function (edge) { if (edge && edge.inspect) on++; });
+    if (on === 0) return "none";
+    if (on === list.length) return "all";
+    return "mixed";
+  }
+
+  function gatewayInspectAllLabel(state) {
+    if (state === "empty") return "No directions to inspect";
+    if (state === "all") return "Turn inspection off for all directions";
+    return "Turn inspection on for all directions";
+  }
+
+  function applyGatewayInspectAll(el, edges) {
+    if (!el) return;
+    var state = gatewayInspectAllState(edges);
+    el.disabled = state === "empty" || gatewayAllBusy;
+    el.checked = state === "all";
+    el.indeterminate = state === "mixed";
+    el.title = gatewayInspectAllLabel(state);
+  }
+
+  function fetchGatewayState() {
+    return fetch(apiURL("/api/gateways"), { headers: headers() })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j && j.error) || r.status); return j; }); });
+  }
+
+  function setGatewayInspectAll(inspect) {
+    var edges = (gatewayLast && gatewayLast.edges) || [];
+    if (gatewayAllBusy || !edges.length) return Promise.resolve();
+    gatewayAllBusy = true;
+    applyGatewayInspectAll(document.getElementById("gateway-inspect-all"), edges);
+    var firstErr = null;
+    return Promise.all(edges.map(function (edge) {
+      return fetch(apiURL("/api/gateways/inspect"), {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ from: edge.from, to: edge.to, inspect: !!inspect }),
+      })
+        .then(readAPIResult)
+        .catch(function (err) { if (!firstErr) firstErr = err; });
+    }))
+      .then(fetchGatewayState)
+      .then(function (j) {
+        gatewayAllBusy = false;
+        renderGateways(j);
+        if (firstErr) appendLive("\n[gateways] " + firstErr + "\n");
+      })
+      .catch(function (err) {
+        gatewayAllBusy = false;
+        appendLive("\n[gateways] " + err + "\n");
+        renderGateways(gatewayLast || { edges: [], pending: [] });
+      });
+  }
+
   function renderGateways(j) {
     var edges = (j && j.edges) || [];
     var pending = (j && j.pending) || [];
+    gatewayLast = { edges: edges, pending: pending };
     var edgeMount = document.getElementById("gateway-edges");
     var waitMount = document.getElementById("gateway-pending");
     var empty = document.getElementById("gateway-pending-empty");
+    var master = document.getElementById("gateway-inspect-all");
+    if (master) master.onchange = function () { setGatewayInspectAll(master.checked); };
+    applyGatewayInspectAll(master, edges);
     var btn = document.querySelector('#sidebar-tabs button[data-side="gateways"]');
     if (btn) btn.textContent = pending.length ? "Gateways (" + pending.length + ")" : "Gateways";
     if (edgeMount) {
@@ -13286,7 +13351,9 @@
         var li = document.createElement("li");
         li.className = "gateway-edge";
         var who = document.createElement("span");
+        who.className = "gateway-direction";
         who.textContent = (edge.from_name || edge.from) + " → " + (edge.to_name || edge.to);
+        who.title = who.textContent;
         var label = document.createElement("label");
         var box = document.createElement("input");
         box.type = "checkbox";

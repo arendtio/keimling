@@ -1518,14 +1518,20 @@
         </div>
         <div id="side-gateways" class="side-panel" data-side="gateways" hidden>
           <section class="side-block">
-            <h2>Gateways</h2>
+            <div class="gateway-head">
+              <h2>Gateways</h2>
+              <label class="gateway-all" title="Inspect all directions">
+                <input type="checkbox" id="gateway-inspect-all" disabled>
+                <span>All</span>
+              </label>
+            </div>
             <p class="hint">Turn inspection on for one direction. Messages in that direction wait here until you let them through or block them.</p>
-            <ul id="gateway-edges" class="escalation-list"></ul>
+            <ul id="gateway-edges" class="gateway-table"></ul>
           </section>
           <section class="side-block">
             <h2>Waiting</h2>
             <p id="gateway-pending-empty" class="hint">Nothing held.</p>
-            <ul id="gateway-pending" class="escalation-list"></ul>
+            <ul id="gateway-pending" class="escalation-list gateway-pending-list"></ul>
           </section>
         </div>
         <div id="side-escalations" class="side-panel" data-side="escalations" hidden>
