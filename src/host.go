@@ -75,6 +75,7 @@ type Host struct {
 	secret         string
 	config         string
 	workers        map[string]*hostWorker
+	starting       map[string]chan struct{}
 	waking         map[string]bool
 	attached       string
 	focusWorkspace string // sidebar workspace; kept when an agent instance is attached
@@ -148,26 +149,45 @@ func (h *Host) EnsureAgentWorker(ctx context.Context, instanceID string) (*hostW
 }
 
 func (h *Host) ensure(key string, start func() (*hostWorker, error)) (*hostWorker, error) {
-	h.mu.Lock()
-	if w := h.workers[key]; w != nil && w.Handler != nil {
+	for {
+		h.mu.Lock()
+		if w := h.workers[key]; w != nil && w.Handler != nil {
+			h.mu.Unlock()
+			return w, nil
+		}
+		if ch := h.starting[key]; ch != nil {
+			h.mu.Unlock()
+			<-ch
+			continue
+		}
+		if h.starting == nil {
+			h.starting = map[string]chan struct{}{}
+		}
+		ch := make(chan struct{})
+		h.starting[key] = ch
 		h.mu.Unlock()
+
+		w, err := start()
+
+		h.mu.Lock()
+		if h.starting[key] == ch {
+			delete(h.starting, key)
+		}
+		close(ch)
+		if err != nil {
+			h.mu.Unlock()
+			return nil, err
+		}
+		if old := h.workers[key]; old != nil && old.Handler != nil {
+			h.mu.Unlock()
+			h.closeWorker(w)
+			return old, nil
+		}
+		h.workers[key] = w
+		h.mu.Unlock()
+		go h.evictIdleWorkers()
 		return w, nil
 	}
-	h.mu.Unlock()
-	w, err := start()
-	if err != nil {
-		return nil, err
-	}
-	h.mu.Lock()
-	if old := h.workers[key]; old != nil && old.Handler != nil {
-		h.mu.Unlock()
-		closeWorker(w)
-		return old, nil
-	}
-	h.workers[key] = w
-	h.mu.Unlock()
-	go h.evictIdleWorkers()
-	return w, nil
 }
 
 func (h *Host) startWorkspace(workspaceID string) (*hostWorker, error) {
@@ -210,7 +230,7 @@ func (h *Host) startAgent(instanceID string) (*hostWorker, error) {
 	return w, nil
 }
 
-func closeWorker(w *hostWorker) {
+func (h *Host) closeWorker(w *hostWorker) {
 	if w == nil {
 		return
 	}
@@ -223,6 +243,17 @@ func closeWorker(w *hostWorker) {
 		}
 		if w.Agent.Journal != nil {
 			_ = w.Agent.Journal.Close()
+		}
+		// Watches are keyed by the instance or workspace, not by this worker.
+		// Closing a duplicate or stale worker must not stop the watches of the
+		// live worker that replaced it.
+		if h != nil && w.Key != "" {
+			h.mu.Lock()
+			other := h.workers[w.Key]
+			h.mu.Unlock()
+			if other != nil && other != w && other.Handler != nil {
+				return
+			}
 		}
 		// A watch of this worker has no owner once the worker is gone.
 		if id := strings.TrimSpace(w.Agent.Cfg.AgentInstanceID); id != "" {
@@ -314,7 +345,7 @@ func (h *Host) evictIdleWorkers() {
 	}
 	h.mu.Unlock()
 	for _, w := range closeList {
-		closeWorker(w)
+		h.closeWorker(w)
 	}
 }
 
@@ -371,7 +402,7 @@ func (h *Host) StopWorker(id string) {
 	h.mu.Lock()
 	w := h.dropWorkerLocked(id)
 	h.mu.Unlock()
-	closeWorker(w)
+	h.closeWorker(w)
 }
 
 func (h *Host) StopAll() {
@@ -381,7 +412,7 @@ func (h *Host) StopAll() {
 	h.attached = ""
 	h.mu.Unlock()
 	for _, w := range all {
-		closeWorker(w)
+		h.closeWorker(w)
 	}
 }
 
