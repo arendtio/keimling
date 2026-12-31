@@ -34,7 +34,7 @@
 
 **As** a user, **I want** to save a set of definitions as a team and spawn them, **so that** I can start a group quickly.
 
-**Acceptance:** create/list/delete team; spawn creates the stored initial number of instances per definition (missing means one, zero spawns none) and wires peer ACL between them; traces REQ-AG-48.
+**Acceptance:** create/list/delete team; spawn creates the stored initial number of instances per definition (missing means one, zero spawns none), puts them in that team, and wires peer ACL between them; spawned instances inherit the spawner's team by default and can name another team or none; instances of one team can reach and control each other; traces REQ-AG-48 and REQ-AG-49.
 
 ## US-23 — Keep working while a run continues
 

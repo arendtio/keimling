@@ -20,8 +20,10 @@ const (
 
 // AgentInstanceMeta is persisted under ~/.local/share/keimling/agent-instances/<id>/.
 type AgentInstanceMeta struct {
-	ID         string   `json:"id"`
-	RecipeID   string   `json:"recipe_id"`
+	ID       string `json:"id"`
+	RecipeID string `json:"recipe_id"`
+	// TeamID is the team this instance belongs to. Empty means no team.
+	TeamID     string   `json:"team_id,omitempty"`
 	Name       string   `json:"name"`
 	Workspaces []string `json:"workspaces"` // workspace ids this instance may use
 	// Tools is nil until the user saves a tool choice. Nil grants every tool.
@@ -402,14 +404,10 @@ func spawnPathWorkspace(path string) (string, error) {
 // worktree: it becomes a second workspace of the instance and its current
 // workspace, so the file tools write there. The workspace of the caller stays
 // in the ACL, so the sidebar entry and contact discovery keep working.
-// createAgentInstanceForPath starts an instance in workspaceID. A non-empty
-// path is the directory the instance should work in, for example a git
-// worktree: it becomes a second workspace of the instance and its current
-// workspace, so the file tools write there. The workspace of the caller stays
-// in the ACL, so the sidebar entry and contact discovery keep working.
 // spawnerID is the instance that started this one; it stays the parent for
-// contact and control.
-func createAgentInstanceForPath(recipe AgentRecipe, workspaceID, path, name, spawnerID string) (AgentInstanceMeta, error) {
+// contact and control. teamID is the team the new instance belongs to, empty
+// for none.
+func createAgentInstanceForPath(recipe AgentRecipe, workspaceID, path, name, spawnerID, teamID string) (AgentInstanceMeta, error) {
 	pathWS, err := spawnPathWorkspace(path)
 	if err != nil {
 		return AgentInstanceMeta{}, err
@@ -422,6 +420,7 @@ func createAgentInstanceForPath(recipe AgentRecipe, workspaceID, path, name, spa
 	if inst.Spawner == inst.ID {
 		inst.Spawner = ""
 	}
+	inst.TeamID = strings.TrimSpace(teamID)
 	if pathWS != "" && pathWS != workspaceID {
 		inst.Workspaces = append(inst.Workspaces, pathWS)
 		inst.CurrentWorkspace = pathWS
@@ -622,8 +621,9 @@ func definitionPeersAllow(a, b AgentInstanceMeta) bool {
 }
 
 // agentsMayContact is true when either instance lists the other, their
-// definitions declare the contact, or one spawned the other. A saved link works
-// in both directions so the receiver can reply.
+// definitions declare the contact, one spawned the other, or both belong to
+// the same team. A saved link works in both directions so the receiver can
+// reply.
 func agentsMayContact(a, b AgentInstanceMeta) bool {
 	if a.ID == "" || b.ID == "" || a.ID == b.ID {
 		return false
@@ -633,10 +633,18 @@ func agentsMayContact(a, b AgentInstanceMeta) bool {
 	if a.Spawner == b.ID || b.Spawner == a.ID {
 		return true
 	}
+	if sameAgentTeam(a, b) {
+		return true
+	}
 	if peersContain(a.Peers, b.ID) || peersContain(b.Peers, a.ID) {
 		return true
 	}
 	return definitionPeersAllow(a, b)
+}
+
+func sameAgentTeam(a, b AgentInstanceMeta) bool {
+	ta, tb := strings.TrimSpace(a.TeamID), strings.TrimSpace(b.TeamID)
+	return ta != "" && ta == tb
 }
 
 // setAgentInstancePeers stores the instances id may contact and writes the

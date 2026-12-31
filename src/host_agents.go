@@ -182,6 +182,7 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 				"id":                m.ID,
 				"recipe_id":         m.RecipeID,
 				"recipe_name":       recipeName[m.RecipeID],
+				"team_id":           m.TeamID,
 				"name":              m.Name,
 				"workspaces":        m.Workspaces,
 				"tools":             m.Tools,
@@ -202,6 +203,7 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 			RecipeID         string   `json:"recipe_id"`
 			Name             string   `json:"name"`
 			Path             string   `json:"path"`
+			Team             string   `json:"team"`
 			WorkspaceID      string   `json:"workspace_id"`
 			SpawnerID        string   `json:"spawner_id"`
 			Peers            []string `json:"peers"`
@@ -229,7 +231,12 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		inst, err := createAgentInstanceForPath(recipe, wsID, body.Path, body.Name, body.SpawnerID)
+		teamID, err := resolveSpawnTeam(scopeFor(wsID), body.Team, body.SpawnerID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		inst, err := createAgentInstanceForPath(recipe, wsID, body.Path, body.Name, body.SpawnerID, teamID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -905,7 +912,7 @@ func (h *Host) handleAgentTeamSpawn(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		inst, err := createAgentInstanceForPath(recipe, wsID, body.Path, recipe.Name, body.SpawnerID)
+		inst, err := createAgentInstanceForPath(recipe, wsID, body.Path, recipe.Name, body.SpawnerID, team.ID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

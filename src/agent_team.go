@@ -42,6 +42,31 @@ func (t AgentTeam) initialDefinitionIDs() []string {
 	return out
 }
 
+// resolveSpawnTeam resolves the team parameter of a spawn: empty inherits the
+// spawner's team, "none" starts without a team, anything else names a team.
+func resolveSpawnTeam(scope storeScope, ref, spawnerID string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "none" {
+		return "", nil
+	}
+	if ref != "" {
+		team, err := scope.loadTeam(ref)
+		if err != nil {
+			return "", err
+		}
+		return team.ID, nil
+	}
+	spawnerID = strings.TrimSpace(spawnerID)
+	if spawnerID == "" {
+		return "", nil
+	}
+	m, err := readAgentInstanceMeta(spawnerID)
+	if err != nil {
+		return "", fmt.Errorf("spawner: %w", err)
+	}
+	return strings.TrimSpace(m.TeamID), nil
+}
+
 // cleanTeamCounts checks counts against the team's definition ids and drops
 // entries equal to the default one so the stored team stays compact.
 func cleanTeamCounts(counts map[string]int, ids []string) (map[string]int, error) {
