@@ -482,6 +482,16 @@ type toolGate struct {
 	Reason string
 }
 
+// autoDeniedResult labels a refusal the gate made on its own, with its reason,
+// so the model and the transcript do not mistake it for a human denial.
+func autoDeniedResult(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "auto mode refused this call"
+	}
+	return "DENIED (auto mode): " + reason
+}
+
 // builtinToolNames is every tool the settings screen can set to ask or not.
 func builtinToolNames() []string {
 	return []string{

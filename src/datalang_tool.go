@@ -304,11 +304,14 @@ func (a *Agent) runDataProgram(ctx context.Context, reader *bufio.Reader, args s
 		return dataErrorJSON(err)
 	}
 	if len(uses) > 0 {
-		ok, err := a.allowDataProgram(ctx, reader, uses)
+		ok, why, err := a.allowDataProgram(ctx, reader, uses)
 		if err != nil {
 			return err.Error()
 		}
 		if !ok {
+			if why != "" {
+				return autoDeniedResult(why)
+			}
 			return "DENIED by user"
 		}
 	}

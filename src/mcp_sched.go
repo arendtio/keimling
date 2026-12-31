@@ -206,7 +206,7 @@ func (a *Agent) runMCPWave(ctx context.Context, reader *bufio.Reader, items []It
 		}
 		result := "DENIED by user"
 		if admits[i].Deny {
-			result = "DENIED: " + admits[i].Reason
+			result = autoDeniedResult(admits[i].Reason)
 		}
 		if admits[i].Allowed {
 			done := rows[i].done
@@ -259,7 +259,7 @@ type dataToolUse struct {
 }
 
 // allowMCPProgram is the MCP-only form of allowDataProgram.
-func (a *Agent) allowMCPProgram(ctx context.Context, reader *bufio.Reader, names []string) (bool, error) {
+func (a *Agent) allowMCPProgram(ctx context.Context, reader *bufio.Reader, names []string) (bool, string, error) {
 	uses := make([]dataToolUse, 0, len(names))
 	for _, name := range names {
 		uses = append(uses, dataToolUse{Name: name, Args: "{}"})
@@ -269,9 +269,11 @@ func (a *Agent) allowMCPProgram(ctx context.Context, reader *bufio.Reader, names
 
 // allowDataProgram gates every tool that a DataLang program will call before
 // the program starts. A plain transform has no uses and needs no approval.
-func (a *Agent) allowDataProgram(ctx context.Context, reader *bufio.Reader, uses []dataToolUse) (bool, error) {
+// The second result is set when the auto gate itself refused, so the caller can
+// name the reason instead of reporting a human denial.
+func (a *Agent) allowDataProgram(ctx context.Context, reader *bufio.Reader, uses []dataToolUse) (bool, string, error) {
 	if len(uses) == 0 {
-		return true, nil
+		return true, "", nil
 	}
 	agentRun := strings.TrimSpace(a.Cfg.AgentInstanceID) != ""
 	ask := false
@@ -289,7 +291,7 @@ func (a *Agent) allowDataProgram(ctx context.Context, reader *bufio.Reader, uses
 				why = "auto mode refused this call"
 			}
 			a.println("Approval refused:", truncate(why, 240))
-			return false, nil
+			return false, why, nil
 		}
 		if g.Allow && !g.Ask && !g.Review {
 			continue
@@ -303,7 +305,7 @@ func (a *Agent) allowDataProgram(ctx context.Context, reader *bufio.Reader, uses
 		}
 	}
 	if len(listed) == 0 {
-		return true, nil
+		return true, "", nil
 	}
 	reason := "DataLang program calls " + strings.Join(listed, ", ")
 	if review && !ask && a.Client != nil {
@@ -319,7 +321,7 @@ func (a *Agent) allowDataProgram(ctx context.Context, reader *bufio.Reader, uses
 		verdict, e := a.approvalReview(ctx, "data_processing", string(raw), cwd, purpose, trigger, nil)
 		g := settleReview(agentRun, a.canAskHuman(ctx, reader), verdict.Decision, verdict.Reason, e)
 		if g.Allow {
-			return true, nil
+			return true, "", nil
 		}
 		if g.Deny {
 			why := g.Reason
@@ -327,14 +329,21 @@ func (a *Agent) allowDataProgram(ctx context.Context, reader *bufio.Reader, uses
 				why = "auto mode refused this call"
 			}
 			a.println("Approval refused:", truncate(why, 240))
-			return false, nil
+			return false, why, nil
 		}
 		if g.Reason != "" {
 			reason = g.Reason
 		}
 	}
 	a.println("Approval required:", truncate(reason, 240))
-	return a.waitApproval(ctx, reader, "data_processing", reason, reason, "")
+	ok, err := a.waitApproval(ctx, reader, "data_processing", reason, reason, "")
+	if err != nil {
+		return false, "", err
+	}
+	if !ok {
+		return false, "", nil
+	}
+	return true, "", nil
 }
 
 // canAskHuman reports whether an approval question can reach a human right now:

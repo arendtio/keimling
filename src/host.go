@@ -300,6 +300,32 @@ func workerHasActiveWatches(w *hostWorker) bool {
 	return active
 }
 
+// workerHasPendingWakes reports queued wakes of a worker's instance or of any
+// thread in its workspace. Evicting that worker would leave the wake without a
+// consumer until the next ensure, so it counts as active.
+func workerHasPendingWakes(w *hostWorker) bool {
+	if w == nil || w.Agent == nil {
+		return false
+	}
+	if id := strings.TrimSpace(w.Agent.Cfg.AgentInstanceID); id != "" {
+		return agentQueuePending(id)
+	}
+	ws := strings.TrimSpace(w.Agent.Cfg.WorkspaceID)
+	if ws == "" {
+		return false
+	}
+	threads, err := listThreads(ws)
+	if err != nil {
+		return false
+	}
+	for _, th := range threads {
+		if threadQueueHasItems(ws, th.ID) {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Host) evictIdleWorkers() {
 	h.mu.Lock()
 	excess := len(h.workers) - maxCachedWorkers
@@ -314,7 +340,7 @@ func (h *Host) evictIdleWorkers() {
 	}
 	var candidates []candidate
 	for key, w := range h.workers {
-		if key == h.attached || w == nil || w.Handler == nil || workerHasActiveWatches(w) {
+		if key == h.attached || w == nil || w.Handler == nil || workerHasActiveWatches(w) || workerHasPendingWakes(w) {
 			continue
 		}
 		if w.busy != nil && w.busy() {
