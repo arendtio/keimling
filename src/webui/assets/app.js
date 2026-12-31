@@ -210,6 +210,7 @@
   var definitionsCache = [];
   var teamsCache = [];
   var teamSelectIDs = {};
+  var teamSelectCounts = {};
   var currentWorkspaceID = "";
   var currentThreadID = "";
   var workspaceThreadID = "";
@@ -6005,7 +6006,11 @@
         var title = document.createElement("span");
         title.textContent = team.name || team.id;
         var meta = document.createElement("small");
-        meta.textContent = (team.definition_ids || []).length + " definitions";
+        var initial = 0;
+        (team.definition_ids || []).forEach(function (id) {
+          initial += team.counts && Object.prototype.hasOwnProperty.call(team.counts, id) ? team.counts[id] : 1;
+        });
+        meta.textContent = (team.definition_ids || []).length + " definitions · " + initial + " initial instances";
         name.appendChild(title);
         name.appendChild(meta);
         var actions = document.createElement("div");
@@ -6034,21 +6039,37 @@
     if (!picks) return;
     picks.innerHTML = "";
     definitionsCache.forEach(function (def) {
-      var label = document.createElement("label");
-      label.className = "agent-access-row";
+      var row = document.createElement("div");
+      row.className = "agent-access-row";
       var box = document.createElement("input");
       box.type = "checkbox";
       box.dataset.accessId = def.id;
       box.checked = !!teamSelectIDs[def.id];
+      var text = document.createElement("span");
+      text.textContent = def.name || def.id;
+      var count = document.createElement("input");
+      count.type = "number";
+      count.min = "0";
+      count.step = "1";
+      count.className = "agent-team-count";
+      count.title = "Initial instances";
+      count.value = Object.prototype.hasOwnProperty.call(teamSelectCounts, def.id) ? teamSelectCounts[def.id] : 1;
+      count.disabled = !box.checked;
+      count.addEventListener("input", function () {
+        var n = parseInt(count.value, 10);
+        if (isNaN(n) || n < 0) n = 0;
+        if (n === 1) delete teamSelectCounts[def.id];
+        else teamSelectCounts[def.id] = n;
+      });
       box.addEventListener("change", function () {
         if (box.checked) teamSelectIDs[def.id] = true;
         else delete teamSelectIDs[def.id];
+        count.disabled = !box.checked;
       });
-      var text = document.createElement("span");
-      text.textContent = def.name || def.id;
-      label.appendChild(box);
-      label.appendChild(text);
-      picks.appendChild(label);
+      row.appendChild(box);
+      row.appendChild(text);
+      row.appendChild(count);
+      picks.appendChild(row);
     });
   }
 
@@ -6304,6 +6325,7 @@
     selectedDefinitionID = "";
     editingDefinitionID = "";
     teamSelectIDs = {};
+    teamSelectCounts = {};
     setManageTab(manageTab || "definitions");
     setAgentDefPane("pick");
     if (agentDefDialog && typeof agentDefDialog.showModal === "function") {
@@ -7054,14 +7076,19 @@
       showAgentDefErr("Team name required");
       return;
     }
+    var counts = {};
+    ids.forEach(function (id) {
+      if (Object.prototype.hasOwnProperty.call(teamSelectCounts, id)) counts[id] = teamSelectCounts[id];
+    });
     fetch(apiURL("/api/agents/teams"), {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ name: name, definition_ids: ids, storage: (document.getElementById("agent-team-storage") || {}).value || "global" }),
+      body: JSON.stringify({ name: name, definition_ids: ids, counts: counts, storage: (document.getElementById("agent-team-storage") || {}).value || "global" }),
     })
       .then(readAPIResult)
       .then(function () {
         teamSelectIDs = {};
+        teamSelectCounts = {};
         if (nameEl) nameEl.value = "";
         return loadTeams();
       })

@@ -163,7 +163,7 @@ func TestHostSpawnDoesNotAttachTheAgent(t *testing.T) {
 		t.Fatal("spawn started a worker")
 	}
 
-	team, err := createAgentTeam("Crew", []string{recipe.ID})
+	team, err := createAgentTeam("Crew", []string{recipe.ID}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

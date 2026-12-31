@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -330,8 +331,9 @@ func roleSlug(name string) string {
 const projectTeamFile = "TEAM.md"
 
 type teamFileFront struct {
-	Name        string   `yaml:"name"`
-	Definitions []string `yaml:"definitions"`
+	Name        string         `yaml:"name"`
+	Definitions []string       `yaml:"definitions"`
+	Counts      map[string]int `yaml:"counts,omitempty"`
 }
 
 func projectTeamsDir(root string) string {
@@ -365,6 +367,13 @@ func readProjectAgentTeam(root, id string) (AgentTeam, error) {
 		name = id
 	}
 	t = AgentTeam{ID: id, Name: name, DefinitionIDs: cleanList(f.Definitions), Storage: storageRepo}
+	if len(f.Counts) > 0 {
+		counts, err := cleanTeamCounts(f.Counts, t.DefinitionIDs)
+		if err != nil {
+			return t, err
+		}
+		t.Counts = counts
+	}
 	return t, nil
 }
 
@@ -409,6 +418,17 @@ func writeProjectAgentTeam(root string, t AgentTeam) error {
 	b.WriteString("definitions:\n")
 	for _, d := range t.DefinitionIDs {
 		fmt.Fprintf(&b, "  - %s\n", d)
+	}
+	if len(t.Counts) > 0 {
+		ids := make([]string, 0, len(t.Counts))
+		for id := range t.Counts {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		b.WriteString("counts:\n")
+		for _, id := range ids {
+			fmt.Fprintf(&b, "  %s: %d\n", id, t.Counts[id])
+		}
 	}
 	b.WriteString("---\n")
 	return os.WriteFile(filepath.Join(dir, projectTeamFile), []byte(b.String()), 0o600)
@@ -513,8 +533,9 @@ func (s storeScope) removeTeam(ref string) error {
 }
 
 // createTeam adds a team in the requested storage, resolving member names in
-// this workspace scope.
-func (s storeScope) createTeam(name string, definitions []string, storage string) (AgentTeam, error) {
+// this workspace scope. counts is keyed by definition id or unique name and
+// gives the initial instance count per definition; missing means one.
+func (s storeScope) createTeam(name string, definitions []string, counts map[string]int, storage string) (AgentTeam, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return AgentTeam{}, fmt.Errorf("name required")
@@ -538,7 +559,22 @@ func (s storeScope) createTeam(name string, definitions []string, storage string
 	if len(ids) == 0 {
 		return AgentTeam{}, fmt.Errorf("at least one definition_id required")
 	}
-	t := AgentTeam{Name: name, DefinitionIDs: ids, Storage: strings.TrimSpace(storage)}
+	resolved := map[string]int{}
+	for ref, n := range counts {
+		rec, err := s.loadRecipe(ref)
+		if err != nil {
+			return AgentTeam{}, fmt.Errorf("counts %s: %w", ref, err)
+		}
+		if _, dup := resolved[rec.ID]; dup {
+			return AgentTeam{}, fmt.Errorf("counts names definition %s more than once", rec.ID)
+		}
+		resolved[rec.ID] = n
+	}
+	cleaned, err := cleanTeamCounts(resolved, ids)
+	if err != nil {
+		return AgentTeam{}, err
+	}
+	t := AgentTeam{Name: name, DefinitionIDs: ids, Counts: cleaned, Storage: strings.TrimSpace(storage)}
 	if t.Storage == "" {
 		t.Storage = storageGlobal
 	}
