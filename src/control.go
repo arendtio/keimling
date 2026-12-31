@@ -97,6 +97,9 @@ func (a *Agent) handleControls(ctx context.Context) error {
 			case "steer":
 
 				if strings.TrimSpace(ev.text) != "" {
+					if err := a.addRuntimeSnapshot(); err != nil {
+						return err
+					}
 					if err := a.add(map[string]any{"role": "user", "content": "[User steering during ongoing task] " + ev.text}); err != nil {
 						return err
 					}

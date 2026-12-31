@@ -115,10 +115,10 @@ func TestTimezoneLocalizesReportedTimesAndExec(t *testing.T) {
 	if !strings.Contains(prompt, "Europe/Berlin") || !strings.Contains(prompt, "wall-clock") {
 		t.Fatalf("time prompt: %q", prompt)
 	}
-	const prefix = "Current local time: "
+	const prefix = "Local time at this point: "
 	i := strings.Index(prompt, prefix)
 	if i < 0 {
-		t.Fatalf("time prompt missing current time: %q", prompt)
+		t.Fatalf("time prompt missing point-in-time label: %q", prompt)
 	}
 	stamp := strings.Fields(prompt[i+len(prefix):])[0]
 	ts, err := time.Parse(time.RFC3339, stamp)

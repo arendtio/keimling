@@ -380,8 +380,14 @@ func TestRealtimeWakeDoesNotStartTheTextModel(t *testing.T) {
 	if srv.shellBusy() {
 		t.Fatal("wake started a text run")
 	}
-	if len(a.History) != 1 {
+	if len(a.History) != 2 {
 		t.Fatalf("history: %d", len(a.History))
+	}
+	if !strings.Contains(string(a.History[0]), "Runtime context at this point:") {
+		t.Fatalf("wake snapshot missing: %s", a.History[0])
+	}
+	if !strings.Contains(string(a.History[1]), `"role":"user"`) || !strings.Contains(string(a.History[1]), "ping") {
+		t.Fatalf("wake message missing: %s", a.History[1])
 	}
 }
 
