@@ -10,13 +10,61 @@ import (
 )
 
 // AgentTeam is a named set of definition ids under ~/.config/keimling/agent-teams/.
+// Counts holds the initial instance count per definition id; a missing entry
+// means one and zero keeps the definition in the team without spawning it.
 type AgentTeam struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	DefinitionIDs []string  `json:"definition_ids"`
-	WorkspaceID   string    `json:"workspace_id,omitempty"`
-	Storage       string    `json:"storage,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	DefinitionIDs []string       `json:"definition_ids"`
+	Counts        map[string]int `json:"counts,omitempty"`
+	WorkspaceID   string         `json:"workspace_id,omitempty"`
+	Storage       string         `json:"storage,omitempty"`
+	UpdatedAt     time.Time      `json:"updated_at"`
+}
+
+func (t AgentTeam) initialCount(defID string) int {
+	if n, ok := t.Counts[defID]; ok {
+		return n
+	}
+	return 1
+}
+
+// initialDefinitionIDs expands the team into the definitions that spawn starts,
+// repeating a definition by its count and skipping those with count zero.
+func (t AgentTeam) initialDefinitionIDs() []string {
+	var out []string
+	for _, id := range t.DefinitionIDs {
+		n := t.initialCount(id)
+		for i := 0; i < n; i++ {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// cleanTeamCounts checks counts against the team's definition ids and drops
+// entries equal to the default one so the stored team stays compact.
+func cleanTeamCounts(counts map[string]int, ids []string) (map[string]int, error) {
+	valid := map[string]bool{}
+	for _, id := range ids {
+		valid[id] = true
+	}
+	out := map[string]int{}
+	for id, n := range counts {
+		if !valid[id] {
+			return nil, fmt.Errorf("counts names definition %s, which is not in the team", id)
+		}
+		if n < 0 {
+			return nil, fmt.Errorf("initial count for %s must be zero or more", id)
+		}
+		if n != 1 {
+			out[id] = n
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 func agentTeamsDir() string {
@@ -90,7 +138,7 @@ func listAgentTeams() ([]AgentTeam, error) {
 	return out, nil
 }
 
-func createAgentTeam(name string, definitionIDs []string) (AgentTeam, error) {
+func createAgentTeam(name string, definitionIDs []string, counts map[string]int) (AgentTeam, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return AgentTeam{}, fmt.Errorf("name required")
@@ -104,10 +152,15 @@ func createAgentTeam(name string, definitionIDs []string) (AgentTeam, error) {
 			return AgentTeam{}, fmt.Errorf("definition %s: %w", id, err)
 		}
 	}
+	cleaned, err := cleanTeamCounts(counts, ids)
+	if err != nil {
+		return AgentTeam{}, err
+	}
 	t := AgentTeam{
 		ID:            newStampedID("team"),
 		Name:          name,
 		DefinitionIDs: ids,
+		Counts:        cleaned,
 	}
 	if err := writeAgentTeam(t); err != nil {
 		return AgentTeam{}, err
@@ -115,7 +168,7 @@ func createAgentTeam(name string, definitionIDs []string) (AgentTeam, error) {
 	return t, nil
 }
 
-func updateAgentTeam(id, name string, definitionIDs []string, replaceIDs bool) (AgentTeam, error) {
+func updateAgentTeam(id, name string, definitionIDs []string, counts map[string]int, replaceIDs bool) (AgentTeam, error) {
 	t, err := readAgentTeam(id)
 	if err != nil {
 		return AgentTeam{}, err
@@ -134,6 +187,32 @@ func updateAgentTeam(id, name string, definitionIDs []string, replaceIDs bool) (
 			}
 		}
 		t.DefinitionIDs = ids
+	}
+	if counts != nil {
+		t.Counts = counts
+	}
+	if len(t.Counts) > 0 {
+		kept := map[string]int{}
+		if counts == nil {
+			// An update that only replaces definitions drops counts for
+			// definitions the team no longer contains.
+			member := map[string]bool{}
+			for _, id := range t.DefinitionIDs {
+				member[id] = true
+			}
+			for id, n := range t.Counts {
+				if member[id] {
+					kept[id] = n
+				}
+			}
+		} else {
+			kept = t.Counts
+		}
+		cleaned, err := cleanTeamCounts(kept, t.DefinitionIDs)
+		if err != nil {
+			return AgentTeam{}, err
+		}
+		t.Counts = cleaned
 	}
 	if err := writeAgentTeam(t); err != nil {
 		return AgentTeam{}, err

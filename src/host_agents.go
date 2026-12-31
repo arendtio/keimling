@@ -824,10 +824,11 @@ func (h *Host) handleAgentTeams(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"teams": list})
 	case http.MethodPost:
 		var body struct {
-			Name          string   `json:"name"`
-			DefinitionIDs []string `json:"definition_ids"`
-			DefinitionIds []string `json:"definitionIds"`
-			Storage       string   `json:"storage"`
+			Name          string         `json:"name"`
+			DefinitionIDs []string       `json:"definition_ids"`
+			DefinitionIds []string       `json:"definitionIds"`
+			Counts        map[string]int `json:"counts"`
+			Storage       string         `json:"storage"`
 		}
 		if !decodeJSONBody(w, r, &body, 1<<20) {
 			return
@@ -836,7 +837,7 @@ func (h *Host) handleAgentTeams(w http.ResponseWriter, r *http.Request) {
 		if len(ids) == 0 {
 			ids = body.DefinitionIds
 		}
-		team, err := scopeFor(h.focusWorkspaceID()).createTeam(body.Name, ids, body.Storage)
+		team, err := scopeFor(h.focusWorkspaceID()).createTeam(body.Name, ids, body.Counts, body.Storage)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -892,8 +893,13 @@ func (h *Host) handleAgentTeamSpawn(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	created := make([]AgentInstanceMeta, 0, len(team.DefinitionIDs))
-	for _, defID := range team.DefinitionIDs {
+	defIDs := team.initialDefinitionIDs()
+	if len(defIDs) == 0 {
+		http.Error(w, "team has no initially spawned instances", http.StatusBadRequest)
+		return
+	}
+	created := make([]AgentInstanceMeta, 0, len(defIDs))
+	for _, defID := range defIDs {
 		recipe, err := scopeFor(wsID).loadRecipe(defID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)

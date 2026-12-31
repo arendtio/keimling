@@ -1085,6 +1085,11 @@ button.wide { width: 100%; max-width: 100%; }
   align-items: center;
   font-size: 0.86rem;
 }
+.agent-team-count {
+  width: 3.5rem;
+  margin-left: auto;
+  font: inherit;
+}
 .msg.peer {
   border-left: 2px solid var(--accent);
   padding-left: 0.65rem;

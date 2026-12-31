@@ -263,7 +263,7 @@ func TestTeamStorageFollowsTheDropdown(t *testing.T) {
 	if _, err := scope.saveRecipe(AgentRecipe{Name: "Reader", Instructions: "x", Mode: "auto", Storage: storageRepo}); err != nil {
 		t.Fatal(err)
 	}
-	team, err := scope.createTeam("Crew", []string{"Reader"}, storageRepo)
+	team, err := scope.createTeam("Crew", []string{"Reader"}, nil, storageRepo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,14 +278,14 @@ func TestTeamStorageFollowsTheDropdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	global, err := scope.createTeam("Global Crew", []string{"Reader"}, storageGlobal)
+	global, err := scope.createTeam("Global Crew", []string{"Reader"}, nil, storageGlobal)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := scopeFor(other.ID).loadTeam(global.ID); err != nil {
 		t.Fatalf("a global team must be visible everywhere: %v", err)
 	}
-	local, err := scope.createTeam("Local Crew", []string{"Reader"}, storageWorkspace)
+	local, err := scope.createTeam("Local Crew", []string{"Reader"}, nil, storageWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -336,7 +336,7 @@ func TestSpawnTeamLinksTheSpawningAgentWithEveryMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	team, err := createAgentTeam("Crew", []string{recipe.ID, recipe.ID})
+	team, err := createAgentTeam("Crew", []string{recipe.ID, recipe.ID}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestSpawnTeamLinksTheSpawningAgentWithEveryMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	team, err = updateAgentTeam(team.ID, "", []string{one.ID, two.ID}, true)
+	team, err = updateAgentTeam(team.ID, "", []string{one.ID, two.ID}, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +483,7 @@ func TestHostTeamSpawnReportsAContactThatCannotBeWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	team, err := createAgentTeam("Crew", []string{recipe.ID, other.ID})
+	team, err := createAgentTeam("Crew", []string{recipe.ID, other.ID}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

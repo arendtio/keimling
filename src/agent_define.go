@@ -47,8 +47,8 @@ func defineAgentTools() []map[string]any {
 		toolDef("save_agent", "Create an agent definition, or replace the instructions of an existing one. id empty creates. On create, instructions empty stores the agent_instructions text and the mode is auto, and tools is required: a definition without a tool list grants nothing. On update, instructions empty keeps the saved text; a non-empty value replaces it and leaves the mode unchanged; tools null keeps the saved choice. peers names other definitions this kind of agent may contact; instances of those definitions may message each other in a shared workspace. Send every parameter. Returns the definition id.", map[string]any{"id": str("Definition id to update, or empty to create"), "name": str("Name. Required on create. Empty on update keeps the saved name."), "instructions": str("Job text. Empty on create uses the starting instructions. Empty on update keeps the saved text."), "tools": tools, "peers": peers}, "id", "name", "instructions", "tools", "peers"),
 		toolDef("spawn_agent", "Start one instance of a definition. definition is an id or a unique name. name empty uses the definition name. path is an existing directory that becomes the current workspace of the instance, for example a git worktree; empty uses the workspace this call is running in. task is the first message, or empty when the instance should wait. peers names existing agent instances (ids or unique names) the new instance may contact, in addition to the contacts its definition declares. spend_limit_usd and spend_limit_tokens cap that instance for its whole life. Empty keeps the definition ceiling. 0 means no ceiling for that unit. Send every parameter. The instance runs in the background; the view of the user does not switch to it.", map[string]any{"definition": str("Definition id or unique definition name"), "name": str("Instance name, or empty to use the definition name"), "path": str("Existing directory the instance works in (a git worktree), or empty for the workspace of this call"), "task": str("First message for the new instance, or empty."), "peers": spawnPeers, "spend_limit_usd": str("Dollar ceiling for the life of the instance, 0 for none, or empty to keep the definition ceiling."), "spend_limit_tokens": str("Token ceiling for the life of the instance, 0 for none, or empty to keep the definition ceiling.")}, "definition", "name", "path", "task", "peers", "spend_limit_usd", "spend_limit_tokens"),
 		toolDef("set_agent_limit", "Change the spend ceiling of an existing agent instance. Requires the same grant as save_agent. instance_id is an id or a unique name. spend_limit_usd and spend_limit_tokens replace that unit. 0 or empty clears it. The ceiling lasts for the life of the instance. An instance cannot change its own ceiling. Send every parameter.", map[string]any{"instance_id": str("Instance id or unique name"), "spend_limit_usd": str("Dollar ceiling, or 0 to clear it"), "spend_limit_tokens": str("Token ceiling, or 0 to clear it")}, "instance_id", "spend_limit_usd", "spend_limit_tokens"),
-		toolDef("save_team", "Create a team of agent definitions, or replace the definitions of an existing team. id empty creates. definitions are definition ids or unique names. On update, an empty list keeps the saved definitions. Send every parameter.", map[string]any{"id": str("Team id to update, or empty to create"), "name": str("Team name. Required on create. Empty on update keeps the saved name."), "definitions": defs}, "id", "name", "definitions"),
-		toolDef("spawn_team", "Start one instance per definition of a team. team is an id or a unique name. path is an existing directory that becomes the current workspace of every instance, for example a git worktree; empty uses the workspace this call is running in. Send every parameter. Teammates may message each other. The instances run in the background; the view of the user does not switch to them.", map[string]any{"team": str("Team id or unique team name"), "path": str("Existing directory the instances work in (a git worktree), or empty for the workspace of this call")}, "team", "path"),
+		toolDef("save_team", "Create a team of agent definitions, or replace the definitions of an existing team. id empty creates. definitions are definition ids or unique names. counts sets how many instances of a definition spawn_team starts initially; a missing entry means one and 0 keeps the definition in the team without spawning it. On update, empty definitions keeps the saved definitions and empty counts keeps the saved counts. Send every parameter.", map[string]any{"id": str("Team id to update, or empty to create"), "name": str("Team name. Required on create. Empty on update keeps the saved name."), "definitions": defs, "counts": map[string]any{"type": "array", "description": "Initial instance counts per definition. Empty keeps the default of one on create or the saved counts on update.", "items": map[string]any{"type": "object", "properties": map[string]any{"definition": str("Definition id or unique name in the team"), "count": map[string]any{"type": "integer", "description": "Initial instances, 0 to keep the definition without spawning it"}}, "required": []string{"definition", "count"}, "additionalProperties": false}}}, "id", "name", "definitions", "counts"),
+		toolDef("spawn_team", "Start instances for a team: one per definition, or the saved initial count of that definition (0 starts none). team is an id or a unique name. path is an existing directory that becomes the current workspace of every instance, for example a git worktree; empty uses the workspace this call is running in. Send every parameter. Teammates may message each other. The instances run in the background; the view of the user does not switch to them.", map[string]any{"team": str("Team id or unique team name"), "path": str("Existing directory the instances work in (a git worktree), or empty for the workspace of this call")}, "team", "path"),
 	}
 }
 
@@ -300,11 +300,17 @@ func queueInstanceTask(instanceID, task string) string {
 	return "\ntask queued"
 }
 
+type teamCountArg struct {
+	Definition string `json:"definition"`
+	Count      int    `json:"count"`
+}
+
 func (a *Agent) saveTeamTool(args string) string {
 	var x struct {
-		ID          string   `json:"id"`
-		Name        string   `json:"name"`
-		Definitions []string `json:"definitions"`
+		ID          string         `json:"id"`
+		Name        string         `json:"name"`
+		Definitions []string       `json:"definitions"`
+		Counts      []teamCountArg `json:"counts"`
 	}
 	if err := decodeArgs(args, &x); err != nil {
 		return "save_team error: " + err.Error()
@@ -312,6 +318,20 @@ func (a *Agent) saveTeamTool(args string) string {
 	ids, err := resolveRecipeRefs(x.Definitions)
 	if err != nil {
 		return "save_team error: " + err.Error()
+	}
+	var counts map[string]int
+	if len(x.Counts) > 0 {
+		counts = map[string]int{}
+		for _, c := range x.Counts {
+			rec, err := resolveAgentRecipe(c.Definition)
+			if err != nil {
+				return "save_team error: " + err.Error()
+			}
+			if _, dup := counts[rec.ID]; dup {
+				return "save_team error: counts names definition " + rec.ID + " more than once"
+			}
+			counts[rec.ID] = c.Count
+		}
 	}
 	id := strings.TrimSpace(x.ID)
 	if id == "" {
@@ -321,13 +341,13 @@ func (a *Agent) saveTeamTool(args string) string {
 		if len(ids) == 0 {
 			return "save_team error: at least one definition required"
 		}
-		team, err := createAgentTeam(x.Name, ids)
+		team, err := createAgentTeam(x.Name, ids, counts)
 		if err != nil {
 			return "save_team error: " + err.Error()
 		}
 		return formatTeam(team, true)
 	}
-	team, err := updateAgentTeam(id, x.Name, ids, len(ids) > 0)
+	team, err := updateAgentTeam(id, x.Name, ids, counts, len(ids) > 0)
 	if err != nil {
 		return "save_team error: " + err.Error()
 	}
@@ -339,7 +359,15 @@ func formatTeam(t AgentTeam, created bool) string {
 	if created {
 		verb = "created"
 	}
-	return fmt.Sprintf("team %s %q %s definitions %s", t.ID, t.Name, verb, strings.Join(t.DefinitionIDs, ", "))
+	parts := make([]string, 0, len(t.DefinitionIDs))
+	for _, id := range t.DefinitionIDs {
+		if n := t.initialCount(id); n != 1 {
+			parts = append(parts, fmt.Sprintf("%s x%d", id, n))
+		} else {
+			parts = append(parts, id)
+		}
+	}
+	return fmt.Sprintf("team %s %q %s definitions %s", t.ID, t.Name, verb, strings.Join(parts, ", "))
 }
 
 func (a *Agent) spawnTeamTool(args string) string {
@@ -374,8 +402,12 @@ func (a *Agent) spawnTeamTool(args string) string {
 }
 
 func (a *Agent) spawnTeamLocal(team AgentTeam, ws, path string) string {
-	created := make([]AgentInstanceMeta, 0, len(team.DefinitionIDs))
-	for _, defID := range team.DefinitionIDs {
+	defIDs := team.initialDefinitionIDs()
+	if len(defIDs) == 0 {
+		return "spawn_team error: team has no initially spawned instances"
+	}
+	created := make([]AgentInstanceMeta, 0, len(defIDs))
+	for _, defID := range defIDs {
 		rec, err := readAgentRecipe(defID)
 		if err != nil {
 			return "spawn_team error: " + err.Error()
