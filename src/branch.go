@@ -726,6 +726,9 @@ func (a *Agent) addBranchableUser(content string) error {
 	if err != nil {
 		return err
 	}
+	if err := a.addRuntimeSnapshot(); err != nil {
+		return err
+	}
 	if err := a.add(map[string]any{"role": "user", "content": content}); err != nil {
 		return err
 	}

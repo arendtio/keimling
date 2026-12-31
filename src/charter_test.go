@@ -91,15 +91,3 @@ func TestModelInputKeepsVolatileBlocksAtTheEnd(t *testing.T) {
 		t.Fatalf("history does not start the input: %s", in[0])
 	}
 }
-
-func TestVolatileContextGoesLast(t *testing.T) {
-	items := []json.RawMessage{[]byte(`{"role":"user","content":"hi"}`)}
-	bare := withVolatileContext(items, "  ")
-	if len(bare) != 1 {
-		t.Fatalf("empty block added an item: %d", len(bare))
-	}
-	with := withVolatileContext(items, "Credential vault: unlocked.")
-	if len(with) != 2 || !strings.Contains(string(with[1]), "Credential vault") {
-		t.Fatalf("volatile block: %v", with)
-	}
-}

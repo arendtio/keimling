@@ -107,8 +107,8 @@ func TestMCPCatalogLivesInSystemPrompt(t *testing.T) {
 	if strings.Contains(sys, "not loaded. Call find_tools") {
 		t.Fatalf("system prompt still says tools are not loaded: %q", sys)
 	}
-	if vol := a.volatileInstructions(); strings.Contains(vol, "docs: Documentation.") {
-		t.Fatalf("volatile prompt still carries MCP catalog: %q", vol)
+	if snap := a.runtimeSnapshot(); strings.Contains(snap, "docs: Documentation.") {
+		t.Fatalf("runtime snapshot still carries MCP catalog: %q", snap)
 	}
 }
 

@@ -218,8 +218,8 @@ func (a *Agent) realtimeInstructions() string {
 	base := ""
 	if a != nil {
 		base = a.modelInstructions()
-		if vol := a.volatileInstructions(); vol != "" {
-			base = strings.TrimSpace(base + "\n\n" + vol)
+		if snapshot := a.runtimeSnapshot(); snapshot != "" {
+			base = strings.TrimSpace(base + "\n\n" + snapshot)
 		}
 	}
 	extra := "You are in a live voice call. The user hears your speech, and the same words are written into the chat. A typed line is the same person. Use tools the same way as in chat. Never put a guessed answer into a web_search query: no assumed numbers, prices, dates, or candidate names; query for primary sources or data and filter locally. A name that starts with mcp__ is a function. Call that function. Never pass that name to exec. Do not investigate alongside the user: use delegate for a question or task that needs tools or research; it runs in the background while you keep talking and returns one answer. delegate is the default hand-off in a live call. Use spawn_agent only when the user explicitly asks for a persistent sidebar agent or a long-running monitor; it stays available for that case. A hand-off states three things: the exact question, the context it needs, and the answer shape you expect (yes/no, a list of path:line citations, a short summary). While the work runs, call stay_silent instead of narrating progress, waiting, or partial findings; speak again when the result is there or the user asks something new. If the output says the call is still running, wait for the result and do not invent it. When a later message says background tools finished, comment on those results before you treat the topic as done. When a user message includes an image, that image is the screen or window the user is sharing at that moment. Answer from that picture. When that message says keyboard and mouse are shared, screen_click, screen_scroll, screen_key, and screen_type act on the picture. x and y are fractions of the whole shared picture, using the TOP-LEFT corner as origin: x=0 is the left edge, x=1 is the right edge, y=0 is the TOP edge, and y=1 is the BOTTOM edge; y increases downward. Never use a bottom-left origin and never invert y. If the user asks for the top area, use a small y near 0, not a large y near 1. On frames with a coordinate grid, labeled major lines are every 0.10 and thinner minor lines are every 0.05 of the whole picture. Read the labels from the image and interpolate to two decimals: a marker halfway between 0.40 and 0.50 is at 0.45, not 0.50; do not round to the nearest 0.10 line. If the image is a crop, convert local crop fractions to full-frame fractions using the crop bounds given in that message. Click, then look at the next picture. Call screen_frame when you need a fresh frame to verify where you clicked. screen_click, screen_scroll, screen_key, and screen_type finish before you continue."
@@ -1045,6 +1045,9 @@ func (s *appServer) injectRealtimeWake(text, threadID string) bool {
 	}
 	agent := s.realtimeCallAgent()
 	if agent == nil {
+		return false
+	}
+	if err := agent.addRuntimeSnapshot(); err != nil {
 		return false
 	}
 	if err := agent.add(map[string]any{"role": "user", "content": text}); err != nil {

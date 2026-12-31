@@ -100,6 +100,10 @@ type Agent struct {
 	// later request tells the model what changed while the chat was idle.
 	mcpSeenMu sync.Mutex
 	mcpSeen   map[string]string
+	// runtimeSeen is the last vault/job snapshot per thread, so change notices
+	// are appended only when something different from the turn snapshot appears.
+	runtimeSeenMu sync.Mutex
+	runtimeSeen   map[string]runtimeContextSeen
 	// execJobs stores background exec jobs of this thread/agent.
 	jobsOnce sync.Once
 	execJobs *execJobStore
@@ -123,6 +127,9 @@ func (a *Agent) injectQueuedWakes() error {
 		text = strings.TrimSpace(text)
 		if text == "" {
 			continue
+		}
+		if err := a.addRuntimeSnapshot(); err != nil {
+			return err
 		}
 		if err := a.add(map[string]any{"role": "user", "content": text}); err != nil {
 			return err
@@ -363,6 +370,9 @@ func (a *Agent) Run(ctx context.Context, message string, reader *bufio.Reader) (
 			return err
 		}
 		if err := a.injectQueuedWakes(); err != nil {
+			return err
+		}
+		if err := a.injectRuntimeChangeNotice(); err != nil {
 			return err
 		}
 		started := time.Now()

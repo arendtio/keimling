@@ -567,31 +567,9 @@ func (a *Agent) withMCPCatalog(base string) string {
 	return strings.TrimSpace(base) + "\n\n" + cat
 }
 
-// volatileInstructions are the prompt blocks that change during a session,
-// such as vault state. The MCP server catalog is stable and lives in
-// modelInstructions; only a change since the last request is added here.
-func (a *Agent) volatileInstructions() string {
-	if a == nil {
-		return ""
-	}
-	var parts []string
-	if cred := strings.TrimSpace(credentialStatusPrompt(a.Credentials)); cred != "" {
-		parts = append(parts, cred)
-	}
-	if note := strings.TrimSpace(a.mcpStatusNotice()); note != "" {
-		parts = append(parts, note)
-	}
-	if jobs := strings.TrimSpace(a.runningJobsNotice()); jobs != "" {
-		parts = append(parts, jobs)
-	}
-	if clock := strings.TrimSpace(a.timePrompt()); clock != "" {
-		parts = append(parts, clock)
-	}
-	return strings.Join(parts, "\n\n")
-}
-
 // timePrompt gives the model the configured local time and how to report times:
 // localized wall-clock time with its numeric offset, never UTC plus an offset.
+// The wording is point-in-time because snapshots remain in the transcript.
 func (a *Agent) timePrompt() string {
 	if a == nil {
 		return ""
@@ -615,11 +593,12 @@ func (a *Agent) timePrompt() string {
 		}
 	}
 	stamp := now.Format(time.RFC3339)
-	return fmt.Sprintf("Current local time: %s (%s). Report every time as local wall-clock time in this timezone with its numeric offset, for example %s; do not report UTC plus an offset. Name the timezone or UTC offset whenever you state a time.", stamp, zone, stamp)
+	return fmt.Sprintf("Local time at this point: %s (%s). Report every time as local wall-clock time in this timezone with its numeric offset, for example %s; do not report UTC plus an offset. Name the timezone or UTC offset whenever you state a time.", stamp, zone, stamp)
 }
 
 // mcpStatusNotice reports how the connected MCP servers or their tools changed
-// since this thread's last request. The first request sets the snapshot silently.
+// since this thread's last snapshot or change check. The first call sets the
+// snapshot silently.
 func (a *Agent) mcpStatusNotice() string {
 	if a == nil || a.MCP == nil {
 		return ""
@@ -681,22 +660,6 @@ func (a *Agent) mcpStatusNotice() string {
 		return ""
 	}
 	return "MCP status changed:\n- " + strings.Join(lines, "\n- ")
-}
-
-// withVolatileContext appends the prompt blocks that change during a session to
-// the end of the input, where a change cannot invalidate the cached prefix.
-func withVolatileContext(items []json.RawMessage, block string) []json.RawMessage {
-	block = strings.TrimSpace(block)
-	if block == "" {
-		return items
-	}
-	item, err := json.Marshal(map[string]string{"role": "developer", "content": block})
-	if err != nil {
-		return items
-	}
-	out := make([]json.RawMessage, 0, len(items)+1)
-	out = append(out, items...)
-	return append(out, item)
 }
 
 // withModelNote appends the answering model's own instructions. An empty note adds nothing.

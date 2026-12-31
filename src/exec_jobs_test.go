@@ -129,9 +129,9 @@ func TestBackgroundJobArmsAFinishWatch(t *testing.T) {
 	if list := a.listWatchesTool(""); !strings.Contains(list, "job job-1") {
 		t.Fatalf("job watch not listed: %s", list)
 	}
-	vol := a.volatileInstructions()
-	if !strings.Contains(vol, "job-1 running") || !strings.Contains(vol, "watch=watch-") || !strings.Contains(vol, "timeout=2h0m0s") {
-		t.Fatalf("running job missing from context: %q", vol)
+	snap := a.runtimeSnapshot()
+	if !strings.Contains(snap, "job-1 running") || !strings.Contains(snap, "watch=watch-") || !strings.Contains(snap, "timeout=2h0m0s") {
+		t.Fatalf("running job missing from context: %q", snap)
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {

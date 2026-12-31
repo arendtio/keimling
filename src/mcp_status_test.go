@@ -6,28 +6,28 @@ import (
 	"time"
 )
 
-func TestMCPStatusChangeIsInjectedOnNextRequest(t *testing.T) {
+func TestMCPStatusChangeIsReportedOnlyOnChange(t *testing.T) {
 	m := NewMCPManager()
 	a := &Agent{MCP: m, Cfg: Config{ThreadID: "t1"}}
-	if vol := a.volatileInstructions(); strings.Contains(vol, "MCP status") {
-		t.Fatalf("first request must set the snapshot silently: %q", vol)
+	if got := a.runtimeSnapshot(); strings.Contains(got, "MCP status") {
+		t.Fatalf("first snapshot must set the state silently: %q", got)
 	}
 	m.mu.Lock()
 	m.sessions["docs"] = &mcpSession{name: "docs", status: "connected", tools: mcpToolsNamed("lookup")}
 	m.mu.Unlock()
 	m.rebuildIndex()
-	vol := a.volatileInstructions()
-	if !strings.Contains(vol, "docs is now connected") || !strings.Contains(vol, "mcp__docs__lookup") || !strings.Contains(vol, "find_tools") {
-		t.Fatalf("connected notice missing: %q", vol)
+	got := a.runtimeChangeNotice()
+	if !strings.Contains(got, "docs is now connected") || !strings.Contains(got, "mcp__docs__lookup") || !strings.Contains(got, "find_tools") {
+		t.Fatalf("connected notice missing: %q", got)
 	}
-	if again := a.volatileInstructions(); strings.Contains(again, "MCP status") {
+	if again := a.runtimeChangeNotice(); strings.Contains(again, "MCP status") {
 		t.Fatalf("unchanged status repeated: %q", again)
 	}
 	m.mu.Lock()
 	m.sessions["docs"].status = "error"
 	m.mu.Unlock()
 	m.rebuildIndex()
-	if gone := a.volatileInstructions(); !strings.Contains(gone, "docs is no longer connected") {
+	if gone := a.runtimeChangeNotice(); !strings.Contains(gone, "docs is no longer connected") {
 		t.Fatalf("disconnect notice missing: %q", gone)
 	}
 }
