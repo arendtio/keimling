@@ -127,6 +127,7 @@ body {
   width: 100%;
   max-width: calc(var(--sidebar-default) - 2.2rem);
   height: auto;
+  margin-inline: auto;
   aspect-ratio: 1;
   max-height: none;
 }
