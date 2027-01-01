@@ -4725,6 +4725,15 @@
 
   var threadListDrawn = "";
 
+  // The waiting lamp text names the wake source the backend derived from the
+  // shared unit activity state.
+  function threadWaitingTitle(kind) {
+    if (kind === "alarm") return "Waiting for an alarm";
+    if (kind === "message") return "Waiting for a message";
+    if (kind === "approval") return "Waiting for approval";
+    return "Waiting for a watch";
+  }
+
   function renderThreadListControls(query, hasThreads) {
     var hasToggle = hasThreads && !query && threadsCache.length > THREAD_RECENT_LIMIT;
     if (threadShowAllEl) {
@@ -4795,7 +4804,7 @@
       var st = document.createElement("span");
       st.className = "thread-status" + (showStop ? " stopping" : (showRun ? " running" : (showWait ? " waiting" : "")));
       if (showStop) st.title = "Stopping";
-      else if (showWait) st.title = "Waiting for a watch";
+      else if (showWait) st.title = threadWaitingTitle(threadsWaiting[th.id]);
       var title = document.createElement("span");
       title.className = "thread-title";
       title.textContent = th.title || th.id;
@@ -13527,6 +13536,7 @@
     if (ag.phase === "waiting") {
       if (ag.waiting === "alarm") return "Waiting for an alarm";
       if (ag.waiting === "watch") return "Waiting for a watch";
+      if (ag.waiting === "approval") return "Waiting for approval";
       return "Waiting for a message";
     }
     return "Idle";

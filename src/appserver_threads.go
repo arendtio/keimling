@@ -34,13 +34,12 @@ func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		// Annotate active thread with live agent state.
-		state := "idle"
-		s.mu.Lock()
-		if s.shellBusyLocked() {
-			state = "running"
-		}
-		s.mu.Unlock()
+		// Annotate active thread with live agent state. The state comes from the
+		// one unit activity state of the shell chat and the waiting map from the
+		// same computation per thread.
+		now := time.Now()
+		act, _ := s.unitActivityOf(s.agent.Cfg.WorkspaceID, s.agent.Cfg.ThreadID, "", now)
+		state := unitStateLabel(act)
 		for i := range list {
 			if list[i].ID == s.agent.Cfg.ThreadID {
 				list[i].Active = true
@@ -54,7 +53,7 @@ func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 			"state":        state,
 			"query":        q,
 			"threads":      list,
-			"waiting":      threadWaitingMap(s.agent.Cfg.WorkspaceID, list, time.Now()),
+			"waiting":      s.threadWaitingReasons(s.agent.Cfg.WorkspaceID, list, now),
 		})
 	case http.MethodPost:
 		if s.realtimeCallOpen() {
@@ -93,29 +92,30 @@ func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 func (s *appServer) handleAgentInstanceThreads(w http.ResponseWriter, r *http.Request, instanceID string) {
 	switch r.Method {
 	case http.MethodGet:
-		state := "idle"
-		s.mu.Lock()
-		if s.shellBusyLocked() {
-			state = "running"
+		now := time.Now()
+		act, wait := s.unitActivityOf(s.agent.Cfg.WorkspaceID, instanceMainThreadID, instanceID, now)
+		state := unitStateLabel(act)
+		waiting := map[string]string{}
+		if act == activityWaiting && wait != "" {
+			waiting[instanceMainThreadID] = wait
 		}
-		s.mu.Unlock()
 		title := "Main"
 		if m, err := readAgentInstanceMeta(instanceID); err == nil && strings.TrimSpace(m.Name) != "" {
 			title = m.Name
 		}
 		list := []ThreadMeta{{
-			ID:     "main",
+			ID:     instanceMainThreadID,
 			Title:  title,
 			Active: true,
 		}}
 		writeJSON(w, map[string]any{
 			"workspace_id":      s.agent.Cfg.WorkspaceID,
 			"agent_instance_id": instanceID,
-			"current":           "main",
+			"current":           instanceMainThreadID,
 			"state":             state,
 			"query":             "",
 			"threads":           list,
-			"waiting":           instanceWaitingMap(instanceID, time.Now()),
+			"waiting":           waiting,
 		})
 	case http.MethodPost:
 		http.Error(w, "agent instances use a fixed main thread", http.StatusBadRequest)

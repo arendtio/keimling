@@ -668,17 +668,6 @@ func (s *appServer) threadIDsRunning() []string {
 	return out
 }
 
-func (s *appServer) otherBusy(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for tid := range s.runs {
-		if tid != id {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *appServer) steerThread(id, text string) (bool, error) {
 	s.mu.Lock()
 	var agent *Agent

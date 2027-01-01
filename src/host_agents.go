@@ -173,11 +173,20 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		now := time.Now()
+		approved := map[string]bool{}
+		for _, a := range h.listApprovals(r.Context()) {
+			if a.Kind == "agent" && a.Ref != "" {
+				approved[a.Ref] = true
+			}
+		}
 		out := make([]map[string]any, 0, len(list))
 		for _, m := range list {
 			pulse := pulseBy[m.ID]
-			busy := pulse.Busy
-			phase, wait := agentBoardPhase(m, busy, now)
+			// The one unit activity state decides busy, running, phase, waiting
+			// and the explicit state field the supervisor reconciler reads.
+			act, waitKind := instanceBoardActivity(m, pulse, approved[m.ID], now)
+			phase, wait := agentBoardPhase(m, act, waitKind)
+			busy := act == activityActive
 			out = append(out, map[string]any{
 				"id":                m.ID,
 				"recipe_id":         m.RecipeID,
@@ -189,10 +198,11 @@ func (h *Host) handleAgentInstances(w http.ResponseWriter, r *http.Request) {
 				"current_workspace": m.CurrentWorkspace,
 				"status":            m.Status,
 				"busy":              busy,
-				"running":           busy, // alias: green only while executing
+				"running":           busy, // alias: green only while active
 				"call":              pulse.Call,
 				"phase":             phase,
 				"waiting":           wait,
+				"state":             string(act),
 				"attached":          m.ID == attached,
 				"updated_at":        m.UpdatedAt,
 			})
@@ -796,21 +806,18 @@ func (h *Host) wakeQueuedAgentsOnce() {
 	}
 }
 
-func agentBoardPhase(m AgentInstanceMeta, busy bool, now time.Time) (phase, waiting string) {
-	if busy {
+// agentBoardPhase maps the one unit activity state of an agent instance to the
+// UI phase and waiting reason of the agent board: active → running, held wakes
+// → paused, waiting → waiting with its reason, otherwise idle. It does not
+// decide what busy or waiting means; unitActivityState does.
+func agentBoardPhase(m AgentInstanceMeta, act unitActivity, waiting string) (phase, wait string) {
+	switch {
+	case act == activityActive:
 		return "running", ""
-	}
-	if m.WakesHeld {
+	case m.WakesHeld:
 		return "paused", ""
-	}
-	if agentQueuePending(m.ID) {
-		return "waiting", "message"
-	}
-	if agentAlarmDue(m.ID, now) {
-		return "waiting", "alarm"
-	}
-	if agentWatchNeedsProcess(m.ID) {
-		return "waiting", "watch"
+	case act == activityWaiting:
+		return "waiting", waiting
 	}
 	return "idle", ""
 }

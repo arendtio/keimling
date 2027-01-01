@@ -14,13 +14,16 @@ func (s *appServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	state := "idle"
-	if s.anyBusy() {
-		state = "running"
-	}
+	// The worker's activity state comes from the one unit computation: for an
+	// agent-instance worker its instance, for a workspace worker the aggregate of
+	// its chat threads. state keeps its running/idle wire values; activity carries
+	// the three-way value.
+	act, wait := s.workerActivity(time.Now())
 	writeJSON(w, map[string]any{
 		"ok":              true,
-		"state":           state,
+		"state":           unitStateLabel(act),
+		"activity":        string(act),
+		"waiting":         wait,
 		"running_threads": s.threadIDsRunning(),
 		"voice":           s.voiceAvailable(),
 		"started_at":      s.startedAt.Format(time.RFC3339Nano),
@@ -121,6 +124,8 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 	if nextLabel == "" {
 		nextLabel = next.Model
 	}
+	now := time.Now()
+	act, wait := s.unitActivityOf(s.agent.Cfg.WorkspaceID, threadID, s.agent.Cfg.AgentInstanceID, now)
 	locked, source, unresolved, saved := s.agent.chatModelLock()
 	limit := chat.ContextLimit
 	growth := sessionGrowth(msgs, s.contextBudgetForView(threadID).UsedPct)
@@ -151,7 +156,7 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 		"low_context":           s.threadLowContext(threadID),
 		"running_thread":        runningID,
 		"running_threads":       s.threadIDsRunning(),
-		"background_busy":       s.otherBusy(threadID),
+		"background_busy":       s.otherUnitActive(threadID),
 		"approval":              s.pendingApproval(threadID),
 		"agent_instance_id":     s.agent.Cfg.AgentInstanceID,
 		"lines":                 view.lines,
@@ -160,16 +165,13 @@ func (s *appServer) handleSession(w http.ResponseWriter, r *http.Request) {
 		"chapters":              view.chapters,
 		"timings":               view.timings,
 		"working_state":         view.workingState,
-		"busy":                  s.threadBusy(threadID),
+		"busy":                  act == activityActive,
+		"activity":              string(act),
+		"waiting":               wait,
 		"voice":                 s.voiceAvailable(),
-		"state": func() string {
-			if s.threadBusy(threadID) {
-				return "running"
-			}
-			return "idle"
-		}(),
-		"budget": s.budgetSnapshot(r.Context(), false),
-		"growth": growth,
+		"state":                 unitStateLabel(act),
+		"budget":                s.budgetSnapshot(r.Context(), false),
+		"growth":                growth,
 	})
 }
 

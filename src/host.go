@@ -580,10 +580,16 @@ func (h *Host) focusWorkspaceID() string {
 
 type workerPulse struct {
 	Busy           bool
+	Activity       unitActivity
+	Waiting        string
 	Call           bool
 	RunningThreads []string
 }
 
+// workerPulse reads the worker's own shared activity computation from
+// /api/health. The worker decides its state (active / waiting / inactive) from
+// its unit facts; the host does not re-derive it. An unreachable worker or one
+// without an activity field counts as inactive (empty Activity).
 func (h *Host) workerPulse(ctx context.Context, w *hostWorker) workerPulse {
 	if w == nil {
 		return workerPulse{}
@@ -594,12 +600,17 @@ func (h *Host) workerPulse(ctx context.Context, w *hostWorker) workerPulse {
 	}
 	defer res.Body.Close()
 	var body struct {
-		State          string   `json:"state"`
+		Activity       string   `json:"activity"`
+		Waiting        string   `json:"waiting"`
 		Call           bool     `json:"call"`
 		RunningThreads []string `json:"running_threads"`
 	}
 	_ = json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&body)
-	return workerPulse{Busy: body.State == "running", Call: body.Call, RunningThreads: body.RunningThreads}
+	act := unitActivity(strings.TrimSpace(body.Activity))
+	if !act.valid() {
+		act = ""
+	}
+	return workerPulse{Busy: act == activityActive, Activity: act, Waiting: strings.TrimSpace(body.Waiting), Call: body.Call, RunningThreads: body.RunningThreads}
 }
 
 func (h *Host) workersBusy(ctx context.Context, workers map[string]*hostWorker) map[string]bool {
@@ -853,13 +864,19 @@ func (h *Host) handleHostThreads(w http.ResponseWriter, r *http.Request) {
 		for i := range list {
 			list[i].Active = current != "" && list[i].ID == current
 		}
+		now := time.Now()
+		// The host serves the thread list from disk and holds no run of its
+		// threads, so the shared computation sees no active thread here and the
+		// state is idle. The waiting map lists every thread with a pending wake
+		// source (message, alarm, watch, approval) from the same computation.
+		state := unitStateLabel(unitActivityState(unitActivityFacts{}))
 		writeJSON(w, map[string]any{
 			"workspace_id": wsID,
 			"current":      current,
-			"state":        "idle",
+			"state":        state,
 			"query":        q,
 			"threads":      list,
-			"waiting":      threadWaitingMap(wsID, list, time.Now()),
+			"waiting":      threadDiskWaitingMap(wsID, list, now, h.threadApprovalFunc(r.Context(), wsID)),
 		})
 	case http.MethodPost:
 		// Create thread on the workspace worker (not an attached agent).
