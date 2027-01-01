@@ -10,21 +10,23 @@ received, plus the text the model produced and thread/agent ids. The body is
 taken from what `Respond` marshaled (`builtChatBody`), so every wire family —
 Responses, Chat Completions, Messages, Gemini — is covered by the same record.
 
-Files are named after the chat or the agent instance, so a chat keeps one file
-across restarts and the first request after a restart sits beside the later
-ones. That comparison is the point: process state differs right after a start.
+Each chat or agent instance owns a directory named after it, with one record
+file per model call, so a chat keeps its records across restarts and the first
+request after a restart sits beside the later ones. That comparison is the
+point: process state differs right after a start.
 
 ```
-~/.local/share/keimling/trace/<workspace>__<thread>.jsonl
-~/.local/share/keimling/trace/agent-<instance>.jsonl
+~/.local/share/keimling/trace/<workspace>__<thread>/<timestamp>-<pid>.jsonl
+~/.local/share/keimling/trace/agent-<instance>/<timestamp>-<pid>.jsonl
 ```
 
 ## Turning it on
 
 Settings → Behaviour → *Trace model requests* (off by default), or the `tracing`
 tool. It is one global setting: a chat in any workspace is recorded once it is
-on. The directory and a match expression are settable; an empty expression
-records every request.
+on. The directory, a match expression, and the per-chat keep count are settable;
+an empty expression records every request, and a keep count of 0 (default) keeps
+every record.
 
 ## The match expression
 
@@ -45,15 +47,20 @@ matters.
 ## Reading it
 
 `trace_log` takes `chat:workspace/thread` (or nothing for the current chat) and
-names the file. `entry=0` lists the newest requests, `entry=1` returns the
-newest in full. A record longer than the reply allows is named by path;
-`read_file` or `data_processing` scans it.
+names the trace directory. `entry=0` lists the newest requests, `entry=1` returns
+the newest in full. A record longer than the reply allows is named by the path of
+its record file; `read_file` or `data_processing` scans it.
 
 ## Limits
 
-- The directory never rotates. Delete old files by hand; each record is capped
-  at 8 MiB and a capped record is flagged `truncated`.
+- Trace keep sets how many newest recorded calls each chat retains. 0 (the
+  default) keeps every record; a positive N removes older record files after a
+  write, so the cost per request is one file write plus listing the directory,
+  not rewriting a growing file.
+- Each record is capped at 8 MiB and a capped record is flagged `truncated`.
 - Attachments and file contents travel in the body, so the dumps hold whatever
   the prompt held.
 - Side calls (review, filtering, compaction, titles) go through their own paths
   and are not part of the chat trace.
+- Older single-file `<chat>.jsonl` dumps are still readable by `trace_log`, but
+  new records go into the per-chat directory.

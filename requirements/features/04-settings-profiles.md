@@ -84,9 +84,19 @@ Save on Models applies providers + behaviour to the attached agent process.
 - **Statement:** Keimling shall offer one tracing setting, off by default, that writes the exact JSON request body sent to a model provider, and it shall apply to every workspace and agent instance rather than to the open chat. The setting shall name a directory for the dumps, defaulting to `~/.local/share/keimling/trace`, and an optional match expression.
 - **Origin:** User, 2026-12-04 (quote: "dann hätte ich gerne tools, damit ich über einen Chat, global einen hoch einrichten kann, der alle workspaces betrifft" and "ich würde das feature gerne in settings aktivieren können (default off). Und das Verzeichnis mit den dumps sollte aber irgendwo in .local/share/keimling oder so sein").
 - **Rationale:** A wrong tool call is diagnosed by comparing what was sent, not by trusting what the process believes it built. Because a restart changes the process state, the record has to come from the transport, and it has to exist for chats in other workspaces too.
-- **Fit criterion:** With tracing off, no file appears in the trace directory. With it on, the next chat request writes one JSONL line per call into a file named after the chat, holding byte for byte the body the provider received and the text the model produced. The switch flipped in one workspace applies to a chat in another, and to a running agent instance. The directory and the match expression are settable and survive a restart.
+- **Fit criterion:** With tracing off, no file appears in the trace directory. With it on, the next chat request writes one JSONL record into a directory named after the chat, holding byte for byte the body the provider received and the text the model produced. The switch flipped in one workspace applies to a chat in another, and to a running agent instance. The directory and the match expression are settable and survive a restart.
 - **Priority:** shall
 - **Status:** implemented (src/trace.go, src/thread_model.go)
+
+## REQ-SET-7 Tracing keep count is configurable in Settings
+
+- **Bin:** explicit requirement
+- **Statement:** The tracing setting shall include a per-chat keep count, defaulting to 0, settable in Settings (and the `tracing` tool). Zero shall keep every record; a positive number N shall keep only the newest N recorded calls per chat, dropping older records after a write.
+- **Origin:** User, 2027-01-01 (quote: "und ich hätte das gerne eine stellbar in den settings, also per default auf 0 aber man sollte eine zahl eintragen können die sagt wie viele traces behalten bleiben sollen").
+- **Rationale:** A tool loop is visible only in the calls that led to it, and an always-on trace must stay bounded without forcing a hard-coded limit; 0 preserves full history for diagnosis, a positive value bounds disk use.
+- **Fit criterion:** The Settings snapshot and saved config report `trace_keep` (default 0), a negative value is refused and changes nothing, and zero is an accepted save. With keep 100, after 105 recorded calls `trace_log` reports 100 entries, entry 1 is call 105 and entry 100 is call 6, and the trace directory holds 100 record files. With keep 0, all 105 calls remain.
+- **Priority:** shall
+- **Status:** implemented (src/trace.go, src/appserver_settings.go, src/webui/index.html, src/webui/assets/app.js, src/trace_test.go)
 
 ## REQ-SET-5 The match expression says what it matches against
 

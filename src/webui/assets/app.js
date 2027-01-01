@@ -270,6 +270,7 @@
   var setRealtimeDebug = document.getElementById("set-realtime-debug");
   var setTraceDir = document.getElementById("set-trace-dir");
   var setTraceMatch = document.getElementById("set-trace-match");
+  var setTraceKeep = document.getElementById("set-trace-keep");
   var setSkillsSh = document.getElementById("set-skills-sh");
   var setOutputFilter = document.getElementById("set-output-filter");
   var setDevcontainer = document.getElementById("set-devcontainer");
@@ -2910,6 +2911,7 @@
     applyRealtimeDebugSetting(!!j.realtime_debug);
     if (setTraceDir) setTraceDir.value = j.trace_dir || "";
     if (setTraceMatch) setTraceMatch.value = j.trace_match || "";
+    if (setTraceKeep) setTraceKeep.value = j.trace_keep || 0;
     if (setSkillsSh) setSkillsSh.checked = j.skills_sh !== false;
     if (setOutputFilter) setOutputFilter.checked = !!j.output_filter;
     if (setDevcontainer) setDevcontainer.checked = j.devcontainer !== false;
@@ -14510,6 +14512,12 @@
   });
   if (setTraceMatch) setTraceMatch.addEventListener("change", function () {
     putTrace({ trace_match: setTraceMatch.value.trim() });
+  });
+  if (setTraceKeep) setTraceKeep.addEventListener("change", function () {
+    var keep = parseInt(setTraceKeep.value, 10);
+    if (isNaN(keep) || keep < 0) keep = 0;
+    setTraceKeep.value = keep;
+    putTrace({ trace_keep: keep });
   });
   saveSettingsBtn.addEventListener("click", saveAgentSettings);
 

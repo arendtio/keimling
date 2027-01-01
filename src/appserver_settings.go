@@ -49,6 +49,7 @@ func (s *appServer) settingsSnapshot() map[string]any {
 		"trace_enabled":                 traceLive.Enabled,
 		"trace_dir":                     traceDirFor(traceLive),
 		"trace_match":                   traceLive.Match,
+		"trace_keep":                    traceLive.Keep,
 		"output_filter":                 s.agent.Cfg.OutputFilter,
 		"skills_sh":                     !s.agent.Cfg.SkillsOff,
 		"override_agent_mode":           s.agent.Cfg.OverrideAgentMode,
@@ -233,7 +234,7 @@ func (s *appServer) applySettings(body agentSettings) error {
 	if body.Devcontainer != nil {
 		cfg.DevcontainerOff = !*body.Devcontainer
 	}
-	if body.TraceEnabled != nil || body.TraceDir != nil || body.TraceMatch != nil {
+	if body.TraceEnabled != nil || body.TraceDir != nil || body.TraceMatch != nil || body.TraceKeep != nil {
 		// Start from the saved value: this agent may not be the one that last
 		// changed it, and its own copy would then write a stale switch back.
 		cfg.Trace = s.agent.traceSettings()
@@ -260,6 +261,12 @@ func (s *appServer) applySettings(body agentSettings) error {
 			}
 		}
 		cfg.Trace.Match = m
+	}
+	if body.TraceKeep != nil {
+		if *body.TraceKeep < 0 {
+			return fmt.Errorf("trace keep: must be 0 or a positive number of records")
+		}
+		cfg.Trace.Keep = *body.TraceKeep
 	}
 	if body.OutputFilter != nil {
 		cfg.OutputFilter = *body.OutputFilter

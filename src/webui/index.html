@@ -438,6 +438,10 @@
         <label>Trace match
           <input id="set-trace-match" type="text" placeholder="empty records every request">
         </label>
+        <label>Trace keep
+          <input id="set-trace-keep" type="number" min="0" step="1" placeholder="0 keeps all">
+        </label>
+        <p class="hint">The newest recorded calls kept per chat. 0 keeps every record; a positive number drops older records after a write.</p>
         <p class="hint">A Go (RE2) regular expression tested against what the model produced: the answer text, the reasoning text, and each tool call as its name plus its raw JSON arguments, joined by newlines. Unanchored substring match; case-sensitive unless it says <code>(?i)</code>; <code>.</code> does not cross a newline unless it says <code>(?s)</code>. With a match, only a request whose own answer matches is recorded.</p>
         <label class="check"><input id="set-realtime-debug" type="checkbox"> Show realtime debug in Now</label>
         <p class="hint">When on, the Now tab shows live-call diagnostics, calibration controls and the event log. Off by default.</p>
