@@ -39,7 +39,14 @@ func newPeerPumpFixture(t *testing.T) *peerPumpFixture {
 		Journal: j,
 	}
 	f := &peerPumpFixture{
-		srv:      newAppServer(appServerOpts{AccessSecret: "tok", Agent: a}),
+		// noWakeLoop: these tests call pumpAgentWakes() themselves. The
+		// background wake loop newAppServer starts for a workspace chat pumps
+		// on its own clock and races that call: it can take the pending peer
+		// messages out of s.peerPending and be in a file write before it calls
+		// startPeerRun, so the test's pump finds nothing and the observed wake
+		// list is still empty (TestBusyPeerMessagesShareOneWake flaked that way
+		// under load: "one run for three messages: []").
+		srv:      newAppServer(appServerOpts{AccessSecret: "tok", Agent: a, noWakeLoop: true}),
 		agent:    a,
 		wsID:     ws.ID,
 		threadID: th.ID,

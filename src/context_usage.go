@@ -47,6 +47,7 @@ func (a *Agent) historyCost() int {
 	}
 	for i := a.costN; i < len(h); i++ {
 		a.costSum += historyItemCost(h[i])
+		a.costScans++
 	}
 	a.costN = len(h)
 	if len(h) > 0 {

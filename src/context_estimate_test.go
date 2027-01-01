@@ -56,9 +56,21 @@ func TestContextEstimateStaysCheapOnALongHistory(t *testing.T) {
 
 	a.History = append(append([]json.RawMessage(nil), hist...),
 		mustRaw(map[string]any{"type": "function_call_output", "call_id": "c1", "output": "y"}))
+	a.costMu.Lock()
+	scansBefore := a.costScans
+	a.costMu.Unlock()
 	start := time.Now()
 	a.contextOccupancyEstimate()
-	if d := time.Since(start); d > 250*time.Millisecond {
-		t.Fatalf("one estimate over 3000 items took %v", d)
+	d := time.Since(start)
+	// The estimate is a running sum: one new item costs one history scan, not
+	// another walk over all 3000 (that would be 3001 scans and is what the old
+	// 250 ms wall-clock bound caught). The elapsed time is logged, not asserted:
+	// slow I/O and parallel go test load must not fail the test.
+	a.costMu.Lock()
+	scans := a.costScans - scansBefore
+	a.costMu.Unlock()
+	t.Logf("one estimate over %d items: %v, %d items evaluated", len(a.History), d, scans)
+	if scans > 2 {
+		t.Fatalf("one estimate over %d items evaluated %d history items; it must only evaluate the new one", len(a.History), scans)
 	}
 }
