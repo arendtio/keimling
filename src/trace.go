@@ -29,6 +29,9 @@ type traceConfig struct {
 	Enabled bool   `json:"enabled,omitempty"`
 	Dir     string `json:"dir,omitempty"`
 	Match   string `json:"match,omitempty"`
+	// Keep is the number of newest records retained per chat. Zero keeps every
+	// record.
+	Keep int `json:"keep,omitempty"`
 }
 
 // traceBodyLimit bounds one record. A request carries attachments and file
@@ -65,7 +68,7 @@ func tracePath(cfg traceConfig, key string) string {
 	if key == "" {
 		return ""
 	}
-	return filepath.Join(traceDirFor(cfg), key+".jsonl")
+	return filepath.Join(traceDirFor(cfg), key)
 }
 
 func traceSafe(s string) string {
@@ -115,8 +118,8 @@ func (a *Agent) traceResponse(body []byte, resp Response, callErr error) {
 			return
 		}
 	}
-	path := tracePath(cfg, traceKey(a.Cfg.WorkspaceID, a.Cfg.ThreadID, a.Cfg.AgentInstanceID))
-	if path == "" {
+	dir := tracePath(cfg, traceKey(a.Cfg.WorkspaceID, a.Cfg.ThreadID, a.Cfg.AgentInstanceID))
+	if dir == "" {
 		return
 	}
 	rec := traceRecord{
@@ -142,15 +145,69 @@ func (a *Agent) traceResponse(body []byte, resp Response, callErr error) {
 	}
 	traceMu.Lock()
 	defer traceMu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := writeTraceRecord(dir, append(line, '\n')); err != nil {
 		return
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	pruneTraceRecords(dir, cfg.Keep)
+}
+
+// writeTraceRecord stores one record in its own file. A directory of small
+// files keeps retention O(1) per request; trimming a single JSONL file would
+// rewrite every remaining record on every call.
+func writeTraceRecord(dir string, line []byte) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	nanos := time.Now().UTC().UnixNano()
+	for attempt := int64(0); attempt < 100; attempt++ {
+		name := fmt.Sprintf("%019d-%d.jsonl", nanos+attempt, os.Getpid())
+		path := filepath.Join(dir, name)
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			if os.IsExist(err) {
+				continue
+			}
+			return err
+		}
+		_, werr := f.Write(line)
+		cerr := f.Close()
+		if werr != nil {
+			return werr
+		}
+		return cerr
+	}
+	return fmt.Errorf("trace: could not allocate a record file in %s", dir)
+}
+
+func pruneTraceRecords(dir string, keep int) {
+	if keep <= 0 {
+		return
+	}
+	files, err := traceRecordFiles(dir)
+	if err != nil || len(files) <= keep {
+		return
+	}
+	for _, path := range files[:len(files)-keep] {
+		_ = os.Remove(path)
+	}
+}
+
+func traceRecordFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
 	}
-	defer f.Close()
-	_, _ = f.Write(append(line, '\n'))
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".jsonl") {
+			files = append(files, filepath.Join(dir, e.Name()))
+		}
+	}
+	sort.Strings(files)
+	return files, nil
 }
 
 // traceRecord is one recorded request.
@@ -210,13 +267,14 @@ func traceAnswerText(resp Response) string {
 func traceToolDefs() []map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return []map[string]any{
-		toolDef("tracing", "Read or change the global model-request trace. One setting for every workspace and chat, off by default. state=on records the exact JSON body sent to the model, state=off stops it, state=status only reports. dir sets where the dumps live; dir_reset restores the default ~/.local/share/keimling/trace. match sets a Go (RE2) regular expression tested against the text the model produced in the answer: the visible answer text, the reasoning text, and every tool call as its name followed by its raw JSON arguments, joined by newlines. It is an unanchored substring match, case-sensitive unless the expression says (?i), and '.' does not cross a newline unless (?s) is set. match_reset clears the filter, which then records every request. With a filter, a request is recorded only when its own answer matches; a request that failed without an answer is not recorded.", map[string]any{
+		toolDef("tracing", "Read or change the global model-request trace. One setting for every workspace and chat, off by default. state=on records the exact JSON body sent to the model, state=off stops it, state=status only reports. dir sets where the dumps live; dir_reset restores the default ~/.local/share/keimling/trace. keep sets how many newest records are kept per chat; 0 keeps every record. match sets a Go (RE2) regular expression tested against the text the model produced in the answer: the visible answer text, the reasoning text, and every tool call as its name followed by its raw JSON arguments, joined by newlines. It is an unanchored substring match, case-sensitive unless the expression says (?i), and '.' does not cross a newline unless (?s) is set. match_reset clears the filter, which then records every request. With a filter, a request is recorded only when its own answer matches; a request that failed without an answer is not recorded.", map[string]any{
 			"state":       str("status, on, or off"),
 			"dir":         str("Directory for the dumps; empty keeps the current one"),
 			"match":       str("Regexp a recorded answer must match; empty keeps the current filter"),
 			"dir_reset":   map[string]any{"type": "boolean", "description": "Set true to restore the default directory"},
 			"match_reset": map[string]any{"type": "boolean", "description": "Set true to clear the filter and record every request"},
-		}, "state", "dir", "match", "dir_reset", "match_reset"),
+			"keep":        map[string]any{"type": "integer", "description": "Newest records kept per chat; 0 keeps every record"},
+		}, "state", "dir", "match", "dir_reset", "match_reset", "keep"),
 		toolDef("trace_log", "Read the recorded model requests of one chat, as written by the global tracing setting. chat is chat:workspace/thread, agent:<instance-id>, or empty for this chat. entry=0 lists the newest requests first; entry=n (1 is the newest) returns that request in full, including the exact body the provider received. limit caps the list, default 5. A long record is truncated in the reply; the reply names the file, which data_processing or read_file can scan in full. An agent instance writes agent-<instance>.jsonl into the same directory; the tracing tool lists the newest files there.", map[string]any{
 			"chat":  str("chat:workspace/thread, agent:<instance-id>, or empty for this chat"),
 			"entry": map[string]any{"type": "integer", "description": "0 lists entries; n returns entry n, where 1 is the newest"},
@@ -232,6 +290,7 @@ func (a *Agent) tracingTool(argsJSON string) string {
 		Match      string `json:"match"`
 		DirReset   bool   `json:"dir_reset"`
 		MatchReset bool   `json:"match_reset"`
+		Keep       *int   `json:"keep"`
 	}
 	if err := decodeArgs(argsJSON, &x); err != nil {
 		return "tracing error: " + err.Error()
@@ -269,6 +328,12 @@ func (a *Agent) tracingTool(argsJSON string) string {
 		}
 		cfg.Match, changed = m, true
 	}
+	if x.Keep != nil {
+		if *x.Keep < 0 {
+			return "tracing error: keep must be 0 or a positive number of records"
+		}
+		cfg.Keep, changed = *x.Keep, true
+	}
 	if changed {
 		a.Cfg.Trace = cfg
 		if err := updateConfiguration(a.Cfg.ConfigPath, func(fc *fileConfig) { fc.Trace = cfg }); err != nil {
@@ -276,14 +341,14 @@ func (a *Agent) tracingTool(argsJSON string) string {
 		}
 	}
 	dir := traceDirFor(cfg)
-	line := fmt.Sprintf("tracing %s\ndir: %s\nmatch: %s", onOff(cfg.Enabled), dir, emptyAs(traceMatchText(cfg), "(none, every request is recorded)"))
+	line := fmt.Sprintf("tracing %s\ndir: %s\nmatch: %s\nkeep: %s", onOff(cfg.Enabled), dir, emptyAs(traceMatchText(cfg), "(none, every request is recorded)"), traceKeepText(cfg))
 	if own := tracePath(cfg, traceKey(a.Cfg.WorkspaceID, a.Cfg.ThreadID, a.Cfg.AgentInstanceID)); own != "" {
 		line += "\nthis chat: " + own
 	}
 	entries, _ := os.ReadDir(dir)
 	files := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".jsonl") {
+		if e.IsDir() || strings.HasSuffix(e.Name(), ".jsonl") {
 			files = append(files, e.Name())
 		}
 	}
@@ -307,6 +372,13 @@ func onOff(v bool) string {
 
 func traceMatchText(cfg traceConfig) string {
 	return strings.TrimSpace(cfg.Match)
+}
+
+func traceKeepText(cfg traceConfig) string {
+	if cfg.Keep <= 0 {
+		return "all records"
+	}
+	return fmt.Sprintf("newest %d records per chat", cfg.Keep)
 }
 
 func emptyAs(s, fallback string) string {
@@ -381,18 +453,19 @@ func (a *Agent) traceLogTool(argsJSON string) string {
 	if err != nil {
 		return "trace_log error: " + err.Error()
 	}
-	records, err := readTraceRecords(path)
+	entries, err := readTraceEntries(path)
 	if err != nil {
 		return "trace_log error: " + err.Error()
 	}
-	if len(records) == 0 {
+	if len(entries) == 0 {
 		return "trace_log: no recorded requests in " + path
 	}
 	if x.Entry > 0 {
-		if x.Entry > len(records) {
-			return fmt.Sprintf("trace_log error: only %d entries in %s", len(records), path)
+		if x.Entry > len(entries) {
+			return fmt.Sprintf("trace_log error: only %d entries in %s", len(entries), path)
 		}
-		return "path: " + path + "\n" + renderTraceRecord(records[len(records)-x.Entry])
+		e := entries[len(entries)-x.Entry]
+		return "path: " + e.file + "\n" + renderTraceRecord(e.rec)
 	}
 	limit := x.Limit
 	if limit <= 0 {
@@ -402,9 +475,9 @@ func (a *Agent) traceLogTool(argsJSON string) string {
 		limit = 50
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "path: %s\nentries: %d (newest first)\n", path, len(records))
-	for i := 0; i < limit && i < len(records); i++ {
-		rec := records[len(records)-1-i]
+	fmt.Fprintf(&b, "path: %s\nentries: %d (newest first)\n", path, len(entries))
+	for i := 0; i < limit && i < len(entries); i++ {
+		rec := entries[len(entries)-1-i].rec
 		fmt.Fprintf(&b, "\n%d. %s bytes=%d thread=%s", i+1, rec.Time, rec.Bytes, rec.Thread)
 		if rec.Agent != "" {
 			b.WriteString(" agent=" + rec.Agent)
@@ -423,15 +496,61 @@ func (a *Agent) traceLogTool(argsJSON string) string {
 	return b.String()
 }
 
+type traceEntry struct {
+	rec  traceRecord
+	file string
+}
+
 func readTraceRecords(path string) ([]traceRecord, error) {
-	data, err := os.ReadFile(path)
+	entries, err := readTraceEntries(path)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]traceRecord, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.rec)
+	}
+	return out, nil
+}
+
+// readTraceEntries reads a chat's trace directory oldest to newest. A legacy
+// single-file dump or a direct file path is accepted too.
+func readTraceEntries(path string) ([]traceEntry, error) {
+	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
+			legacy := path + ".jsonl"
+			if _, lerr := os.Stat(legacy); lerr == nil {
+				return readTraceFileEntries(legacy)
+			}
 			return nil, nil
 		}
 		return nil, err
 	}
-	var out []traceRecord
+	if !info.IsDir() {
+		return readTraceFileEntries(path)
+	}
+	files, err := traceRecordFiles(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []traceEntry
+	for _, file := range files {
+		entries, err := readTraceFileEntries(file)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entries...)
+	}
+	return out, nil
+}
+
+func readTraceFileEntries(path string) ([]traceEntry, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []traceEntry
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
@@ -440,7 +559,7 @@ func readTraceRecords(path string) ([]traceRecord, error) {
 		if json.Unmarshal(line, &rec) != nil {
 			continue
 		}
-		out = append(out, rec)
+		out = append(out, traceEntry{rec: rec, file: path})
 	}
 	return out, nil
 }

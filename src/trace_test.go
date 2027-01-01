@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -66,6 +67,60 @@ func TestTraceIsOffByDefault(t *testing.T) {
 	a.traceResponse([]byte(`{"model":"m"}`), testResponse("hi"), nil)
 	if records := readTraceFile(t, a); len(records) != 0 {
 		t.Fatalf("records %d while off", len(records))
+	}
+}
+
+func TestTraceKeepsOnlyTheNewestConfiguredRecords(t *testing.T) {
+	const keep = 100
+	a := traceFixture(t, traceConfig{Enabled: true, Keep: keep})
+	for i := 1; i <= keep+5; i++ {
+		a.traceResponse([]byte(fmt.Sprintf(`{"n":%d}`, i)), testResponse("done"), nil)
+	}
+	records := readTraceFile(t, a)
+	if len(records) != keep {
+		t.Fatalf("records %d, want %d", len(records), keep)
+	}
+	if got := string(records[0].Request); got != `{"n":6}` {
+		t.Fatalf("oldest record %s, want n=6", got)
+	}
+	if got := string(records[len(records)-1].Request); got != `{"n":105}` {
+		t.Fatalf("newest record %s, want n=105", got)
+	}
+	files, err := traceRecordFiles(tracePath(a.Cfg.Trace, traceKey(a.Cfg.WorkspaceID, a.Cfg.ThreadID, "")))
+	if err != nil || len(files) != keep {
+		t.Fatalf("record files %d, %v", len(files), err)
+	}
+	if msg := a.traceLogTool(`{"entry":1}`); !strings.Contains(msg, `"n": 105`) {
+		t.Fatalf("newest entry: %s", msg)
+	}
+	if msg := a.traceLogTool(`{"entry":100}`); !strings.Contains(msg, `"n": 6`) {
+		t.Fatalf("oldest kept entry: %s", msg)
+	}
+}
+
+func TestTraceKeepsAllRecordsUpToTheLimit(t *testing.T) {
+	const keep = 100
+	a := traceFixture(t, traceConfig{Enabled: true, Keep: keep})
+	for i := 1; i <= keep; i++ {
+		a.traceResponse([]byte(fmt.Sprintf(`{"n":%d}`, i)), testResponse("done"), nil)
+	}
+	records := readTraceFile(t, a)
+	if len(records) != keep || string(records[0].Request) != `{"n":1}` {
+		t.Fatalf("records %d first %s", len(records), records[0].Request)
+	}
+}
+
+func TestTraceKeepZeroKeepsEveryRecord(t *testing.T) {
+	a := traceFixture(t, traceConfig{Enabled: true})
+	for i := 1; i <= 105; i++ {
+		a.traceResponse([]byte(fmt.Sprintf(`{"n":%d}`, i)), testResponse("done"), nil)
+	}
+	records := readTraceFile(t, a)
+	if len(records) != 105 {
+		t.Fatalf("records %d, want 105", len(records))
+	}
+	if got := string(records[0].Request); got != `{"n":1}` {
+		t.Fatalf("oldest record %s, want n=1", got)
 	}
 }
 
@@ -233,7 +288,7 @@ func TestTracingToolPersistsAndReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &Agent{Cfg: Config{ConfigPath: cfgPath, WorkspaceID: "ws", ThreadID: "th"}}
-	msg := a.tracingTool(`{"state":"on","dir":"` + filepath.Join(t.TempDir(), "d") + `","match":"(?i)project_update"}`)
+	msg := a.tracingTool(`{"state":"on","dir":"` + filepath.Join(t.TempDir(), "d") + `","match":"(?i)project_update","keep":25}`)
 	if !strings.Contains(msg, "tracing on") {
 		t.Fatalf("status: %s", msg)
 	}
@@ -241,8 +296,11 @@ func TestTracingToolPersistsAndReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !fc.Trace.Enabled || fc.Trace.Match != "(?i)project_update" || fc.Trace.Dir == "" {
+	if !fc.Trace.Enabled || fc.Trace.Match != "(?i)project_update" || fc.Trace.Dir == "" || fc.Trace.Keep != 25 {
 		t.Fatalf("persisted %+v", fc.Trace)
+	}
+	if !strings.Contains(msg, "newest 25") {
+		t.Fatalf("keep status: %s", msg)
 	}
 	// The live file, not the process copy, decides: a later status follows it.
 	fc.Trace.Enabled = false
@@ -251,6 +309,9 @@ func TestTracingToolPersistsAndReports(t *testing.T) {
 	}
 	if got := a.tracingTool(`{"state":"status"}`); !strings.Contains(got, "tracing off") {
 		t.Fatalf("live status: %s", got)
+	}
+	if got := a.tracingTool(`{"keep":-1}`); !strings.Contains(got, "keep must be 0 or a positive") {
+		t.Fatalf("bad keep accepted: %s", got)
 	}
 	if got := a.tracingTool(`{"match_reset":true}`); !strings.Contains(got, "(none, every request is recorded)") {
 		t.Fatalf("match_reset: %s", got)
@@ -261,26 +322,45 @@ func TestTraceSettingsRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	a := &Agent{Cfg: Config{ConfigPath: path, ContextLimit: 128000, MaxSteps: 200}}
 	s := &appServer{agent: a}
-	on, dir, match := true, filepath.Join(t.TempDir(), "d"), "(?i)message_agent"
-	if err := s.applySettings(agentSettings{TraceEnabled: &on, TraceDir: &dir, TraceMatch: &match}); err != nil {
+	on, dir, match, keep := true, filepath.Join(t.TempDir(), "d"), "(?i)message_agent", 40
+	if err := s.applySettings(agentSettings{TraceEnabled: &on, TraceDir: &dir, TraceMatch: &match, TraceKeep: &keep}); err != nil {
 		t.Fatal(err)
 	}
 	fc, err := readConfiguration(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !fc.Trace.Enabled || fc.Trace.Dir != dir || fc.Trace.Match != match {
+	if !fc.Trace.Enabled || fc.Trace.Dir != dir || fc.Trace.Match != match || fc.Trace.Keep != keep {
 		t.Fatalf("saved %+v", fc.Trace)
 	}
 	if got := s.settingsSnapshot()["trace_enabled"]; got != true {
 		t.Fatalf("snapshot %v", got)
 	}
+	if got := s.settingsSnapshot()["trace_keep"]; got != keep {
+		t.Fatalf("keep snapshot %v", got)
+	}
 	// An absent field keeps the saved value.
 	if err := s.applySettings(agentSettings{}); err != nil {
 		t.Fatal(err)
 	}
-	if a.Cfg.Trace.Match != match || !a.Cfg.Trace.Enabled {
+	if a.Cfg.Trace.Match != match || !a.Cfg.Trace.Enabled || a.Cfg.Trace.Keep != keep {
 		t.Fatalf("an absent field cleared the setting: %+v", a.Cfg.Trace)
+	}
+	// A negative keep count is refused and changes nothing.
+	badKeep := -1
+	if err := s.applySettings(agentSettings{TraceKeep: &badKeep}); err == nil {
+		t.Fatal("negative keep accepted")
+	}
+	if a.Cfg.Trace.Keep != keep {
+		t.Fatalf("refused keep overwrote: %+v", a.Cfg.Trace)
+	}
+	// Zero clears the retention limit again.
+	zeroKeep := 0
+	if err := s.applySettings(agentSettings{TraceKeep: &zeroKeep}); err != nil {
+		t.Fatal(err)
+	}
+	if a.Cfg.Trace.Keep != 0 || s.settingsSnapshot()["trace_keep"] != 0 {
+		t.Fatalf("zero keep: %+v snapshot %v", a.Cfg.Trace, s.settingsSnapshot()["trace_keep"])
 	}
 	// A bad expression is refused and changes nothing.
 	bad := "([unclosed"

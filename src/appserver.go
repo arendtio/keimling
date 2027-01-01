@@ -675,6 +675,7 @@ type agentSettings struct {
 	TraceEnabled               *bool           `json:"trace_enabled,omitempty"`
 	TraceDir                   *string         `json:"trace_dir,omitempty"`
 	TraceMatch                 *string         `json:"trace_match,omitempty"`
+	TraceKeep                  *int            `json:"trace_keep,omitempty"`
 	OutputFilter               *bool           `json:"output_filter,omitempty"`
 	SkillsSh                   *bool           `json:"skills_sh,omitempty"`
 	Devcontainer               *bool           `json:"devcontainer,omitempty"`
