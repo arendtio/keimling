@@ -69,12 +69,19 @@ func hostBaseForWorkers(listen string) string {
 func workspaceWorkerKey(id string) string { return "ws:" + strings.TrimSpace(id) }
 func agentWorkerKey(id string) string     { return "agent:" + strings.TrimSpace(id) }
 
+type hostStart struct {
+	done chan struct{}
+	w    *hostWorker
+	err  error
+}
+
 // Host runs every workspace and every agent instance in this process and serves the UI.
 type Host struct {
 	mu             sync.Mutex
 	secret         string
 	config         string
 	workers        map[string]*hostWorker
+	starting       map[string]*hostStart
 	waking         map[string]bool
 	attached       string
 	focusWorkspace string // sidebar workspace; kept when an agent instance is attached
@@ -99,6 +106,7 @@ func newHost(secret, configPath string) (*Host, error) {
 		secret:     secret,
 		config:     configPath,
 		workers:    map[string]*hostWorker{},
+		starting:   map[string]*hostStart{},
 		searchJobs: map[string]*overviewSearchJob{},
 	}, nil
 }
@@ -153,20 +161,41 @@ func (h *Host) ensure(key string, start func() (*hostWorker, error)) (*hostWorke
 		h.mu.Unlock()
 		return w, nil
 	}
+	if st := h.starting[key]; st != nil {
+		h.mu.Unlock()
+		<-st.done
+		return st.w, st.err
+	}
+	if h.starting == nil {
+		h.starting = map[string]*hostStart{}
+	}
+	st := &hostStart{done: make(chan struct{})}
+	h.starting[key] = st
 	h.mu.Unlock()
 	w, err := start()
+	h.mu.Lock()
+	var closeDup *hostWorker
+	if err == nil && w != nil {
+		if old := h.workers[key]; old != nil && old.Handler != nil {
+			closeDup = w
+			w = old
+		} else {
+			h.workers[key] = w
+		}
+	}
+	st.w, st.err = w, err
+	close(st.done)
+	delete(h.starting, key)
+	h.mu.Unlock()
+	if closeDup != nil {
+		closeWorker(closeDup)
+	}
 	if err != nil {
 		return nil, err
 	}
-	h.mu.Lock()
-	if old := h.workers[key]; old != nil && old.Handler != nil {
-		h.mu.Unlock()
-		closeWorker(w)
-		return old, nil
+	if w != nil {
+		go h.evictIdleWorkers()
 	}
-	h.workers[key] = w
-	h.mu.Unlock()
-	go h.evictIdleWorkers()
 	return w, nil
 }
 
