@@ -111,6 +111,54 @@ func TestLineageIsContactInBothDirections(t *testing.T) {
 	}
 }
 
+func TestLineageIsTransitiveInBothDirections(t *testing.T) {
+	parent, recipe := lineageFixture(t, "Lead")
+	child, err := createAgentInstanceForPath(recipe, parent.CurrentWorkspace, "", "Child", parent.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grandchild, err := createAgentInstanceForPath(recipe, child.CurrentWorkspace, t.TempDir(), "Grandchild", child.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !agentsMayContact(parent, grandchild) || !agentsMayContact(grandchild, parent) {
+		t.Fatal("ancestor and descendant must reach each other through the spawner chain")
+	}
+	other, err := createAgentInstance(recipe, parent.CurrentWorkspace, "Stranger")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agentsMayContact(other, grandchild) || agentsMayContact(grandchild, other) {
+		t.Fatal("unrelated instances must stay apart")
+	}
+}
+
+func TestLineageContactTerminatesOnSpawnerCycle(t *testing.T) {
+	parent, recipe := lineageFixture(t, "Lead")
+	child, err := createAgentInstanceForPath(recipe, parent.CurrentWorkspace, "", "Child", parent.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := createAgentInstance(recipe, parent.CurrentWorkspace, "Stranger")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := readAgentInstanceMeta(parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.Spawner = child.ID
+	if err := writeAgentInstanceMeta(meta); err != nil {
+		t.Fatal(err)
+	}
+	if agentsMayContact(parent, other) || agentsMayContact(other, parent) {
+		t.Fatal("a corrupt spawner cycle must not invent contact")
+	}
+	if !agentsMayContact(parent, child) || !agentsMayContact(child, parent) {
+		t.Fatal("the direct spawner link must still work")
+	}
+}
+
 func TestDeletingAnInstanceDropsItsLine(t *testing.T) {
 	parent, recipe := lineageFixture(t, "Lead")
 	child, err := createAgentInstanceForPath(recipe, parent.CurrentWorkspace, "", "Child", parent.ID, "")
