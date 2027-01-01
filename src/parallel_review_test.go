@@ -50,17 +50,17 @@ func TestApprovalReviewsRunParallelInAWave(t *testing.T) {
 		Client: c,
 		Cfg:    Config{Mode: "auto", AgentInstanceID: "agent-1", ThreadID: "th-1", WorkspaceRoot: dir},
 	}
-	start := time.Now()
 	if err := a.runFunctionCalls(context.Background(), "check", nil, items); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
 	gotMax, gotHits := maxActive, hits
 	mu.Unlock()
+	// maxActive >= 2 proves the reviews overlapped: the release channel only
+	// closes after three hits, so a sequential run would report maxActive 1.
+	// No tight upper bound on elapsed time: slow I/O and parallel go test load
+	// can stretch the wave to several seconds without changing the outcome.
 	if gotMax < 2 {
 		t.Fatalf("approval reviews ran sequentially (max active %d, hits %d)", gotMax, gotHits)
-	}
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("wave took %v; reviews did not overlap", elapsed)
 	}
 }
