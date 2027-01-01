@@ -22,6 +22,9 @@ var webuiFS embed.FS
 type appServerOpts struct {
 	AccessSecret string
 	Agent        *Agent
+	// noWakeLoop, set only by tests, keeps the background wake pump off: the
+	// test calls pumpAgentWakes() itself instead of racing a ticker goroutine.
+	noWakeLoop bool
 }
 
 type appServer struct {
@@ -202,7 +205,9 @@ func newAppServer(opts appServerOpts) *appServer {
 		// peer messages no run has seen yet.
 		s.restorePending()
 		if strings.TrimSpace(s.agent.Cfg.AgentInstanceID) != "" {
-			go s.agentWakeLoop()
+			if !opts.noWakeLoop {
+				go s.agentWakeLoop()
+			}
 		} else if strings.TrimSpace(s.agent.Cfg.WorkspaceID) != "" {
 			// A workspace chat keeps watches too; the loop replays what it missed
 			// while the process was gone.
@@ -210,7 +215,9 @@ func newAppServer(opts appServerOpts) *appServer {
 			// A run the restart killed continues on its own, with an interrupted
 			// tool call marked for inspection instead of a blind retry.
 			resumeInterruptedRuns(s.agent.Cfg.WorkspaceID)
-			go s.agentWakeLoop()
+			if !opts.noWakeLoop {
+				go s.agentWakeLoop()
+			}
 		}
 	}
 	ui, err := fs.Sub(webuiFS, "webui")

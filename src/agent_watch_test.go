@@ -248,7 +248,9 @@ func TestDeleteInstanceRemovesOnlyItsWatches(t *testing.T) {
 	a.ensureLiveWatches()
 	place, _ := a.watchPlace()
 	var pid int
-	deadline := time.Now().Add(2 * time.Second)
+	// watchTestWait only bounds a hang here (slow I/O, parallel go test load);
+	// the pid file and the process group are the observable state polled for.
+	deadline := time.Now().Add(watchTestWait)
 	for time.Now().Before(deadline) {
 		for _, n := range readWatchPIDs(place) {
 			if n > 0 {
@@ -268,6 +270,14 @@ func TestDeleteInstanceRemovesOnlyItsWatches(t *testing.T) {
 	}
 	if _, err := os.Stat(agentInstanceWatchesPath(first.ID)); !os.IsNotExist(err) {
 		t.Fatalf("watches.json still there: %v", err)
+	}
+	// deleteAgentInstance sends the SIGKILL and returns; the killed shell stays
+	// a zombie until its reader goroutine reaps it, so the group can look alive
+	// for a moment. Wait for it to be gone instead of checking at once (same as
+	// TestChatArmsACommandWatchLikeAnAgent).
+	deadline = time.Now().Add(watchTestWait)
+	for time.Now().Before(deadline) && processGroupAlive(pid) {
+		time.Sleep(20 * time.Millisecond)
 	}
 	if processGroupAlive(pid) {
 		t.Fatalf("command %d still running", pid)

@@ -89,6 +89,10 @@ type Agent struct {
 	costN    int
 	costSum  int
 	costLast []byte
+	// costScans counts the history items historyCost really evaluated (not the
+	// ones its running sum already covered). Only tests read it, to prove the
+	// incremental estimate without a wall-clock bound.
+	costScans int
 	// mcpSlots is the shared cap for chat MCP calls and DataLang mcp().
 	mcpGateOnce sync.Once
 	mcpSlots    *mcpRunGate

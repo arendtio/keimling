@@ -42,6 +42,13 @@ func TestManyReadFileCallsStayCheapOnALongChat(t *testing.T) {
 		Journal: j, History: j.History,
 		Emit: func(kind, text string) {},
 	}
+	// Fill the running estimate once over the long chat, then count how many
+	// history items the 100 reads make it evaluate. One per recorded result is
+	// right; walking the whole 3000-item history again per call would be ~300k.
+	a.contextOccupancyEstimate()
+	a.costMu.Lock()
+	scansBefore := a.costScans
+	a.costMu.Unlock()
 	start := time.Now()
 	for i, p := range files {
 		item := Item{
@@ -53,8 +60,11 @@ func TestManyReadFileCallsStayCheapOnALongChat(t *testing.T) {
 		}
 	}
 	took := time.Since(start)
-	t.Logf("100 read_file calls on a 3000-item chat: %v (%v per call)", took, took/100)
-	if took > 2*time.Second {
-		t.Fatalf("100 read_file calls took %v", took)
+	a.costMu.Lock()
+	scans := a.costScans - scansBefore
+	a.costMu.Unlock()
+	t.Logf("100 read_file calls on a 3000-item chat: %v (%v per call), %d history items evaluated", took, took/100, scans)
+	if scans > 2*len(files) {
+		t.Fatalf("100 read_file calls evaluated %d history items; recording one result must cost its own item, not the whole chat", scans)
 	}
 }

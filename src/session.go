@@ -15,6 +15,10 @@ type Journal struct {
 	History []json.RawMessage
 	// lastSync is when the file was last flushed to the device; see syncLocked.
 	lastSync time.Time
+	// syncs counts the fsyncs syncLocked really issued. Only tests read it (to
+	// prove the per-interval amortisation without a wall-clock bound); keeping
+	// the count changes no behaviour.
+	syncs int
 	// Branch tags new rows. Empty is the original transcript.
 	Branch string
 }
@@ -127,6 +131,7 @@ func (j *Journal) syncLocked() error {
 		return nil
 	}
 	j.lastSync = time.Now()
+	j.syncs++
 	return j.File.Sync()
 }
 
