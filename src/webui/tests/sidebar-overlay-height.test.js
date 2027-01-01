@@ -1,10 +1,21 @@
 "use strict";
 
-// The right sidebar (#artifact-pane) opened as a Focus overlay on a desktop
-// viewport is ~92vh tall, centred vertically and horizontally, and its height
-// does not depend on the content of the selected tab. Dock mode (100vh grid
-// column, resizable) and the narrow/mobile overlay (full-height, 100dvh) stay
-// as they were.
+// The right sidebar (#artifact-pane) as Focus overlay.
+//
+// Box: on a desktop viewport the overlay pane is 92vh tall (inset 4vh 5vw,
+// centred). That was already true on main from the inset stretch of a fixed,
+// height:auto box (CSS 2.1 §10.6.4: 100vh - 4vh - 4vh = 92vh); the rule now
+// also states the height explicitly (same box) so it cannot depend on content.
+//
+// Content area: the Focus overlay's own height floor for the artifact paper,
+// `.artifact-pane.mode-overlay .artifact-paper { min-height: calc(92vh - 7rem) }`,
+// was dead on main: the later, higher-specificity
+// `.artifact-pane.mode-overlay #side-artifacts .artifact-paper { min-height: 0 }`
+// rule (written for the docked tab) also matched mode-overlay and reset the
+// floor to 0. The fix splits that rule by mode and corrects the stale floor
+// (7rem predates the tab strip and overflows the pane by ~8px; 8rem fits).
+// Dock mode (100vh grid column, resizable) and the narrow/mobile overlay
+// (full-height 100dvh, hidden resize handle) stay as they were.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -24,11 +35,37 @@ const DESKTOP_VIEWPORTS = [
   { width: 1024, height: 768, label: "small desktop" },
 ];
 const NARROW_WIDTH = 840;
+const ROOT_FONT_PX = 16; // no font-size on html/body in app.css
+
+// Space the overlay chrome takes above the artifact paper, from the CSS values:
+// header (actions 2.25rem + tab row ~1.875rem + gap 0.35rem + head padding
+// 0.15rem = 4.625rem) + pane padding/border (0.85 + 1rem + 2px = 1.85rem + 2px)
+// + pane gap 0.55rem + paper margin-top 0.35rem.
+const PAPER_CHROME_REM = 4.625 + 1.85 + 0.55 + 0.35; // 7.375rem
+const PAPER_CHROME_PX = 2; // pane top + bottom border
 
 // --- Minimal CSS reader: rules with their media context, in source order -----
 
 function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+}
+
+function splitSelectorList(head) {
+  const parts = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of head) {
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    if (ch === "," && depth === 0) {
+      parts.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  parts.push(cur.trim());
+  return parts.filter(Boolean);
 }
 
 function parseRules(text, { narrow = false } = {}) {
@@ -76,25 +113,6 @@ function parseRules(text, { narrow = false } = {}) {
   return out;
 }
 
-// Split a selector list on top-level commas (not inside :is()/:not()).
-function splitSelectorList(head) {
-  const parts = [];
-  let depth = 0;
-  let cur = "";
-  for (const ch of head) {
-    if (ch === "(") depth++;
-    else if (ch === ")") depth--;
-    if (ch === "," && depth === 0) {
-      parts.push(cur.trim());
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  parts.push(cur.trim());
-  return parts.filter(Boolean);
-}
-
 const rules = parseRules(stripComments(css));
 
 function specificity(selector) {
@@ -104,9 +122,11 @@ function specificity(selector) {
   return ids * 100 + classes * 10 + tags;
 }
 
-// Last-declared value of `prop` among rules whose selector is one of
-// `selectors`, ignoring rules inside the narrow media query (or only those).
-function declared(prop, selectors, { narrow = false } = {}) {
+// Effective value of `prop` for an element in the given mode whose matching
+// rules are `selectors`: highest specificity wins, later source order breaks a
+// tie (the CSS cascade). `narrow` restricts to rules inside/outside the
+// max-width: 840px block. Returns { value, selector, spec } or null.
+function effective(prop, selectors, { narrow = false } = {}) {
   let winner = null;
   rules.forEach((rule, order) => {
     if (rule.narrow !== narrow) return;
@@ -114,10 +134,10 @@ function declared(prop, selectors, { narrow = false } = {}) {
     if (!(prop in rule.decls)) return;
     const spec = specificity(rule.selector);
     if (!winner || spec > winner.spec || (spec === winner.spec && order > winner.order)) {
-      winner = { value: rule.decls[prop], spec, order, selector: rule.selector };
+      winner = { value: rule.decls[prop], selector: rule.selector, spec, order };
     }
   });
-  return winner && winner.value;
+  return winner;
 }
 
 function expandBoxShorthand(value, props) {
@@ -129,8 +149,8 @@ function expandBoxShorthand(value, props) {
   return { [props[0]]: t, [props[1]]: r, [props[2]]: b, [props[3]]: l };
 }
 
-// Resolve the effective box edges of the overlay pane at desktop width. Scoped
-// to the two rules that shape the pane plus the base rule it inherits from.
+// Merge the base .artifact-pane rule with the desktop overlay rule (the only
+// two rules that shape the overlay pane's box) in cascade order.
 function overlayPaneStyle() {
   const base = rules.filter((r) => !r.narrow && r.selector === ".artifact-pane");
   assert.equal(base.length, 1, "expected one base .artifact-pane rule");
@@ -138,8 +158,7 @@ function overlayPaneStyle() {
   assert.equal(overlay.length, 1, "expected one desktop .artifact-pane.mode-overlay rule");
   assert.ok(specificity(".artifact-pane.mode-overlay") > specificity(".artifact-pane"), "overlay rule must outrank the base rule");
   const merged = {};
-  const props = Object.keys(base[0].decls);
-  for (const prop of props) {
+  for (const prop of Object.keys(base[0].decls)) {
     if (prop === "inset") Object.assign(merged, expandBoxShorthand(base[0].decls.inset, ["top", "right", "bottom", "left"]));
     else merged[prop] = base[0].decls[prop];
   }
@@ -160,10 +179,17 @@ function vw(value) {
   return m ? Number(m[1]) : null;
 }
 
-// Lay out the overlay box like the browser would: a fixed box with top/left/
-// right/bottom and a height. If height is definite, it wins (bottom is then
-// over-constrained and ignored); if it is auto, the inset stretch fills the
-// viewport minus the insets. Returns the geometry in px.
+// `calc(92vh - 8rem)` -> { baseVh: 92, subtractRem: 8 } for px at a viewport.
+function calcVhRem(value) {
+  const m = /^calc\(\s*(-?\d+(?:\.\d+)?)vh\s*-\s*(-?\d+(?:\.\d+)?)rem\s*\)$/.exec(String(value).trim());
+  if (!m) return null;
+  return { baseVh: Number(m[1]), subtractRem: Number(m[2]) };
+}
+
+// Lay out the overlay box like the browser would: fixed box with top/bottom
+// insets. A definite height wins (bottom is then over-constrained and ignored);
+// with height:auto the inset stretch fills the viewport minus the insets
+// (CSS 2.1 §10.6.4: 100vh - 4vh - 4vh = 92vh).
 function overlayBox(style, viewport) {
   const top = vh(style.top);
   const bottom = vh(style.bottom);
@@ -201,20 +227,24 @@ function overlayBox(style, viewport) {
   };
 }
 
-test("the Focus overlay pane carries a definite ~92vh height, centred in the viewport", () => {
+test("the Focus overlay pane box is ~92vh, centred in the desktop viewport", () => {
   const { style, overlayDecls } = overlayPaneStyle();
   assert.equal(style.position, "fixed");
   assert.equal(style.top, "4vh");
   assert.equal(style.bottom, "4vh");
   assert.equal(style.left, "5vw");
   assert.equal(style.right, "5vw");
-  // Regression guard: the base rule's 100vh floor is reset, so the overlay
-  // must bring its own definite height instead of falling back to content.
-  assert.equal(style["min-height"], "0");
+  assert.equal(style["min-height"], "0", "the base rule's 100vh floor is reset in the overlay");
   assert.equal(style["max-height"], "none");
-  assert.equal(style.height, "92vh", "overlay height must be definite (92vh), not content-driven");
+  assert.equal(style.width, "auto");
   assert.match(overlayDecls.border, /1px solid var\(--line\)/);
   assert.match(overlayDecls["box-shadow"], /0 18px 48px/);
+  // The height is either stated (92vh) or, as on main, left to the inset
+  // stretch; either way the laid-out box below must be 92vh.
+  const heightToken = overlayDecls.height;
+  if (heightToken !== "auto") {
+    assert.equal(heightToken, "92vh", "a stated overlay height must be 92vh");
+  }
 
   for (const viewport of DESKTOP_VIEWPORTS) {
     const box = overlayBox(style, viewport);
@@ -226,38 +256,55 @@ test("the Focus overlay pane carries a definite ~92vh height, centred in the vie
   }
 });
 
-test("overlay content area fills the definite-height pane for every tab", () => {
-  // .side-panel (all tabs) is the flex child that grows inside the pane.
+test("the artifact content area keeps its own height floor in the Focus overlay", () => {
+  // Effective min-height of .artifact-paper inside the overlay, resolved through
+  // the cascade of the rules that match an .artifact-pane.mode-overlay element:
+  // base, the overlay rule, and the #side-artifacts overlay rule.
+  const selectors = [
+    ".artifact-paper",
+    ".artifact-pane.mode-overlay .artifact-paper",
+    ".artifact-pane.mode-overlay #side-artifacts .artifact-paper",
+  ];
+  const floor = effective("min-height", selectors);
+  assert.ok(floor, "missing min-height for .artifact-paper");
+  // Regression guard: on main the later, higher-specificity #side-artifacts rule
+  // listed mode-overlay too and reset this floor to 0.
+  const parsed = calcVhRem(floor.value);
+  assert.ok(parsed, `overlay paper floor must be a vh-based floor, got "${floor.value}" (${floor.selector})`);
+
+  for (const viewport of DESKTOP_VIEWPORTS) {
+    const floorPx = (viewport.height * parsed.baseVh) / 100 - parsed.subtractRem * ROOT_FONT_PX;
+    // A real floor: the content area keeps most of the viewport height (the
+    // pane itself is 92vh; the chrome above the paper takes ~7.4rem).
+    assert.ok(floorPx >= 0.7 * viewport.height, `${viewport.label}: paper floor ${floorPx}px must be at least 70% of ${viewport.height}px`);
+    // It must fit under the overlay chrome, so the paper cannot overflow the pane.
+    const paneHeightPx = 0.92 * viewport.height;
+    const availablePx = paneHeightPx - PAPER_CHROME_REM * ROOT_FONT_PX - PAPER_CHROME_PX;
+    assert.ok(availablePx > 0, `${viewport.label}: no room left for the paper (${availablePx}px)`);
+    assert.ok(floorPx <= availablePx + 0.01, `${viewport.label}: paper floor ${floorPx}px must fit in the ${availablePx}px left under the overlay chrome`);
+    // With flex: 1 1 auto the paper fills the space under the chrome.
+    assert.ok(availablePx >= 0.7 * viewport.height, `${viewport.label}: filled paper ${availablePx}px must keep most of the viewport height`);
+  }
+
+  // The paper still grows: flex 1 1 auto on the paper and on its .side-panel, so
+  // the content area fills the definite 92vh pane for every tab.
+  const paperFlex = effective("flex", selectors);
+  assert.match(paperFlex.value, /^1\s+1\s+auto$/);
   const sidePanel = rules.filter((r) => r.selector === ".side-panel");
   assert.equal(sidePanel.length, 1, "expected one .side-panel rule");
   assert.match(sidePanel[0].decls.flex, /^1\s+1\s+auto$/);
   assert.equal(sidePanel[0].decls["min-height"], "0");
   assert.equal(sidePanel[0].decls.display, "flex");
   assert.equal(sidePanel[0].decls["flex-direction"], "column");
-
-  // The artifacts paper is a growing flex child of #side-artifacts (.side-panel);
-  // the later, higher-specificity override only drops its min-height and keeps
-  // flex-grow, so with the definite 92vh pane it fills instead of collapsing.
-  const paperRule = declared("flex", [
-    ".artifact-pane.mode-dock #side-artifacts .artifact-paper",
-    ".artifact-pane.mode-overlay #side-artifacts .artifact-paper",
-  ]);
-  assert.match(paperRule, /^1\s+1\s+auto$/);
-  const paperMin = declared("min-height", [
-    ".artifact-pane.mode-dock #side-artifacts .artifact-paper",
-    ".artifact-pane.mode-overlay #side-artifacts .artifact-paper",
-  ]);
-  assert.equal(paperMin, "0", "paper min-height must not invent a height that can overflow the pane");
-  // The paper's own overlay rule stays as the documented 92vh-based floor; the
-  // #side-artifacts rule only has to win on min-height/flex, not on height.
-  assert.equal(declared("min-height", [".artifact-pane.mode-overlay .artifact-paper"]), "calc(92vh - 7rem)");
-  // The iframe/empty state fill the paper.
-  assert.match(declared("flex", [".artifact-frame"]), /^1\s+1\s+auto$/);
-  assert.match(declared("flex", [".artifact-empty"]), /^1\s+1\s+auto$/);
-  // The overlay pane is itself a column flex container, so .side-panel grows.
-  const paneFlex = declared("display", [".artifact-pane"]);
-  assert.equal(paneFlex, "flex");
-  assert.equal(declared("flex-direction", [".artifact-pane"]), "column");
+  assert.equal(effective("display", [".artifact-pane"]).value, "flex");
+  assert.equal(effective("flex-direction", [".artifact-pane"]).value, "column");
+  // The iframe and empty state fill the paper.
+  assert.match(effective("flex", [".artifact-frame"]).value, /^1\s+1\s+auto$/);
+  assert.match(effective("flex", [".artifact-empty"]).value, /^1\s+1\s+auto$/);
+  // The justified overlay paper floor is compact enough for the dock too: in
+  // dock the paper keeps flex 1 1 auto with min-height 0.
+  assert.match(effective("flex", [".artifact-pane.mode-dock #side-artifacts .artifact-paper"]).value, /^1\s+1\s+auto$/);
+  assert.equal(effective("min-height", [".artifact-pane.mode-dock #side-artifacts .artifact-paper"]).value, "0");
 
   // Backdrop sits under the pane.
   const backdrop = rules.filter((r) => !r.narrow && r.selector === ".artifact-backdrop")[0];
@@ -282,41 +329,39 @@ test("counter-case: dock mode keeps its 100vh grid column and resize handle", ()
   const dockRules = rules.filter((r) => r.selector === ".artifact-pane.mode-dock");
   assert.equal(dockRules.filter((r) => !r.narrow).length, 0);
   assert.equal(dockRules.filter((r) => r.narrow).length, 1);
-  // Dock keeps the 3-column shell grid and the paper's 100vh-based min-height.
-  assert.match(declared("grid-template-columns", [".shell.artifact-open:not(.artifact-overlay)"]), /var\(--artifact-width\)/);
-  assert.equal(declared("min-height", [".artifact-pane.mode-dock .artifact-paper"]), "calc(100vh - var(--paper-top) - 4.25rem)");
+  // Dock keeps the 3-column shell grid and the paper's 100vh-based min-height
+  // declaration (the #side-artifacts dock rule supplies the effective layout).
+  assert.match(effective("grid-template-columns", [".shell.artifact-open:not(.artifact-overlay)"]).value, /var\(--artifact-width\)/);
+  assert.equal(effective("min-height", [".artifact-pane.mode-dock .artifact-paper"]).value, "calc(100vh - var(--paper-top) - 4.25rem)");
   // Resize handle: hidden only in overlay, present in dock.
-  assert.equal(declared("display", [".artifact-pane.mode-overlay .artifact-resize"]), "none");
+  assert.equal(effective("display", [".artifact-pane.mode-overlay .artifact-resize"]).value, "none");
   const resize = rules.filter((r) => r.selector === ".artifact-resize")[0].decls;
   assert.equal(resize.position, "absolute");
   assert.equal(resize.cursor, "col-resize");
 });
 
 test("counter-case: narrow mode keeps the full-height overlay and drawer", () => {
-  const narrowOverlay = [
-    ".artifact-pane.mode-overlay",
-  ];
-  assert.equal(declared("position", narrowOverlay, { narrow: true }), "fixed");
-  assert.equal(declared("inset", narrowOverlay, { narrow: true }), "0");
-  assert.equal(declared("height", narrowOverlay, { narrow: true }), "100dvh");
-  assert.equal(declared("max-height", narrowOverlay, { narrow: true }), "100dvh");
-  assert.equal(declared("min-height", narrowOverlay, { narrow: true }), "0");
-  assert.equal(declared("border", narrowOverlay, { narrow: true }), "0");
-  assert.equal(declared("box-shadow", narrowOverlay, { narrow: true }), "none");
-  assert.equal(declared("overflow", narrowOverlay, { narrow: true }), "hidden");
+  const narrowOverlay = [".artifact-pane.mode-overlay"];
+  assert.equal(effective("position", narrowOverlay, { narrow: true }).value, "fixed");
+  assert.equal(effective("inset", narrowOverlay, { narrow: true }).value, "0");
+  assert.equal(effective("height", narrowOverlay, { narrow: true }).value, "100dvh");
+  assert.equal(effective("max-height", narrowOverlay, { narrow: true }).value, "100dvh");
+  assert.equal(effective("min-height", narrowOverlay, { narrow: true }).value, "0");
+  assert.equal(effective("border", narrowOverlay, { narrow: true }).value, "0");
+  assert.equal(effective("box-shadow", narrowOverlay, { narrow: true }).value, "none");
+  assert.equal(effective("overflow", narrowOverlay, { narrow: true }).value, "hidden");
   // Narrow dock is a right-hand drawer.
-  assert.equal(declared("width", [".artifact-pane.mode-dock"], { narrow: true }), "80vw");
-  assert.equal(declared("height", [".artifact-pane.mode-dock"], { narrow: true }), "100dvh");
-  assert.equal(declared("right", [".artifact-pane.mode-dock"], { narrow: true }), "0");
+  assert.equal(effective("width", [".artifact-pane.mode-dock"], { narrow: true }).value, "80vw");
+  assert.equal(effective("height", [".artifact-pane.mode-dock"], { narrow: true }).value, "100dvh");
+  assert.equal(effective("right", [".artifact-pane.mode-dock"], { narrow: true }).value, "0");
   // Resize handles are hidden on narrow screens.
-  assert.equal(declared("display", [".artifact-resize"], { narrow: true }), "none");
-  assert.equal(declared("display", [".nav-resize"], { narrow: true }), "none");
+  assert.equal(effective("display", [".artifact-resize"], { narrow: true }).value, "none");
+  assert.equal(effective("display", [".nav-resize"], { narrow: true }).value, "none");
   // The narrow paper drops margin/border and grows.
-  assert.equal(declared("border", [".artifact-pane.mode-overlay .artifact-paper"], { narrow: true }), "0");
-  assert.equal(declared("min-height", [".artifact-pane.mode-overlay .artifact-paper"], { narrow: true }), "0");
+  assert.equal(effective("border", [".artifact-pane.mode-overlay .artifact-paper"], { narrow: true }).value, "0");
+  assert.equal(effective("min-height", [".artifact-pane.mode-overlay .artifact-paper"], { narrow: true }).value, "0");
   // The narrow media query is narrow-only: its query must not match a desktop width.
-  const narrowQuery = /@media \(max-width: 840px\)/.exec(css);
-  assert.ok(narrowQuery, "narrow media query must be max-width: 840px");
+  assert.ok(/@media \(max-width: 840px\)/.test(css), "narrow media query must be max-width: 840px");
   for (const viewport of DESKTOP_VIEWPORTS) {
     assert.ok(viewport.width > NARROW_WIDTH, `${viewport.label} must be desktop-sized`);
   }

@@ -3561,12 +3561,11 @@ body.media-overlay-open { overflow: hidden; }
   background: var(--chrome);
   box-sizing: border-box;
 }
-/* The overlay carries its own height: the base rule's 100vh min/max-height
-   floor is reset below, so without a definite height the pane falls back to
-   its content height (the paper min-height floor at l.4202 is reset to 0 for
-   the artifacts tab and the other tabs have no paper). 4vh top + 92vh height
-   leaves the same 4vh below (inset bottom is over-constrained and ignored),
-   so the pane stays centred at 92vh for every tab. */
+/* The overlay pane carries its own definite 92vh height. The base rule's
+   100vh min/max-height floor is reset below and the height no longer depends on
+   the inset stretch or on tab content; 4vh top + 92vh height leaves 4vh below
+   (the inset bottom is over-constrained and ignored), so the box is centred at
+   92vh for every tab. */
 .artifact-pane.mode-overlay {
   position: fixed;
   inset: 4vh 5vw;
@@ -3654,8 +3653,13 @@ body.media-overlay-open { overflow: hidden; }
   margin-top: var(--paper-top);
   min-height: calc(100vh - var(--paper-top) - 4.25rem);
 }
+/* The Focus overlay keeps a height floor for the artifact content area. The
+   header (actions 2.25rem + tab row ~1.875rem + gaps/padding ~0.5rem) plus the
+   pane padding/border (1.85rem + 2px), pane gap (0.55rem) and paper
+   margin-top (0.35rem) take ~7.375rem, so the old 7rem value overflowed the
+   pane by ~8px; 8rem lands just under the space left. */
 .artifact-pane.mode-overlay .artifact-paper {
-  min-height: calc(92vh - 7rem);
+  min-height: calc(92vh - 8rem);
 }
 .artifact-switch {
   flex: 0 0 auto;
@@ -4205,10 +4209,15 @@ body.media-overlay-open { overflow: hidden; }
 #side-context .context-body { min-width: 0; max-width: 100%; }
 #side-context .context-panel,
 #side-instructions .context-panel { padding-top: 0.35rem; }
-.artifact-pane.mode-dock #side-artifacts .artifact-paper,
-.artifact-pane.mode-overlay #side-artifacts .artifact-paper {
+.artifact-pane.mode-dock #side-artifacts .artifact-paper {
   margin-top: 0.35rem;
   min-height: 0;
+  flex: 1 1 auto;
+}
+/* In the Focus overlay the paper keeps its own height floor (above); the
+   later, higher-specificity rule must not reset it to 0. */
+.artifact-pane.mode-overlay #side-artifacts .artifact-paper {
+  margin-top: 0.35rem;
   flex: 1 1 auto;
 }
 /* Fullscreen is a cinema surface in both schemes. Avoid grouping browser-specific
