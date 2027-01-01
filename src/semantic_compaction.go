@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -57,94 +58,93 @@ func compactionOutputCeiling(input string, ceiling int) int {
 	return dynamic
 }
 
+// errCompactionNeedsMoreRoom signals a completed-but-truncated (or empty)
+// compaction answer: the caller raises the output ceiling and asks again.
+var errCompactionNeedsMoreRoom = errors.New("compaction needs more output room")
+
 // compactionAsk deliberately does not impose a target summary length. Its output
 // ceiling is a transport safety limit, not a requested compression ratio.
+// Transient model API failures are retried by the shared model retry policy;
+// separately, a truncated (incomplete max_output_tokens) or empty answer raises
+// the ceiling and asks again, up to three rounds.
 func (c *Client) compactionAsk(ctx context.Context, model, instructions, input string, outputCeiling int) (string, error) {
 	if apiFamily(c.BaseURL) != apiResponses {
 		return c.oneShot(ctx, model, instructions, input)
 	}
 	outputCeiling = compactionOutputCeiling(input, outputCeiling)
-	buildPayload := func() []byte {
-		p := map[string]any{"model": model, "store": false, "instructions": instructions, "input": []map[string]any{{"role": "user", "content": input}}, "max_output_tokens": outputCeiling}
-		c.pinOpenRouterProvider(p)
-		b, _ := json.Marshal(p)
-		return b
-	}
-	payload := buildPayload()
 	overall, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
 	client := *c.HTTP
 	client.Timeout = 0
-	for attempt := 0; attempt < 3; attempt++ {
-		one, done := context.WithTimeout(overall, 4*time.Minute)
-		req, err := http.NewRequestWithContext(one, "POST", c.endpoint("responses"), bytes.NewReader(payload))
-		if err != nil {
-			done()
-			return "", err
-		}
-		c.authorize(req)
-		req.Header.Set("Content-Type", "application/json")
-		res, err := client.Do(req)
-		if err != nil {
-			done()
-			if overall.Err() != nil {
-				return "", overall.Err()
-			}
-			if attempt == 2 {
+	var lastErr error
+	for round := 0; round < 3; round++ {
+		payload := map[string]any{"model": model, "store": false, "instructions": instructions, "input": []map[string]any{{"role": "user", "content": input}}, "max_output_tokens": outputCeiling}
+		c.pinOpenRouterProvider(payload)
+		encoded, _ := json.Marshal(payload)
+		out, err := withModelRetry(overall, func(attempt int) (string, error) {
+			one, done := context.WithTimeout(overall, 4*time.Minute)
+			defer done()
+			req, err := http.NewRequestWithContext(one, "POST", c.endpoint("responses"), bytes.NewReader(encoded))
+			if err != nil {
 				return "", err
 			}
-			continue
-		}
-		data, readErr := io.ReadAll(io.LimitReader(res.Body, 8<<20))
-		res.Body.Close()
-		done()
-		if readErr != nil {
-			return "", readErr
-		}
-		if res.StatusCode/100 != 2 {
-			err = fmt.Errorf("compaction HTTP %d: %s", res.StatusCode, truncate(string(data), 400))
-			if attempt < 2 && retryableCompactionStatus(res.StatusCode) {
-				continue
+			c.authorize(req)
+			req.Header.Set("Content-Type", "application/json")
+			res, err := client.Do(req)
+			if err != nil {
+				if overall.Err() != nil {
+					return "", overall.Err()
+				}
+				return "", err
 			}
-			return "", err
-		}
-		var parsed Response
-		if err = json.Unmarshal(data, &parsed); err != nil {
-			return "", err
-		}
-		if parsed.Status != "completed" {
-			if parsed.Status == "incomplete" && bytes.Contains(parsed.Incomplete, []byte("max_output_tokens")) && attempt < 2 {
-				outputCeiling = min(131072, outputCeiling*2)
-				payload = buildPayload()
-				continue
+			data, readErr := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+			res.Body.Close()
+			if readErr != nil {
+				return "", &nonRetryableError{readErr}
 			}
-			return "", fmt.Errorf("compaction response status=%s incomplete_details=%s", parsed.Status, string(parsed.Incomplete))
-		}
-		var parts []string
-		for _, raw := range parsed.Output {
-			var item Item
-			if json.Unmarshal(raw, &item) != nil {
-				continue
+			if res.StatusCode/100 != 2 {
+				msg := fmt.Sprintf("compaction HTTP %d: %s", res.StatusCode, truncate(string(data), 400))
+				return "", newModelHTTPError(msg, res.StatusCode, res.Header)
 			}
-			for _, part := range item.Content {
-				if part.Type == "output_text" {
-					parts = append(parts, part.Text)
+			var parsed Response
+			if err = json.Unmarshal(data, &parsed); err != nil {
+				return "", err
+			}
+			if parsed.Status != "completed" {
+				if parsed.Status == "incomplete" && bytes.Contains(parsed.Incomplete, []byte("max_output_tokens")) {
+					return "", fmt.Errorf("%w: status=%s incomplete_details=%s", errCompactionNeedsMoreRoom, parsed.Status, string(parsed.Incomplete))
+				}
+				return "", fmt.Errorf("compaction response status=%s incomplete_details=%s", parsed.Status, string(parsed.Incomplete))
+			}
+			var parts []string
+			for _, raw := range parsed.Output {
+				var item Item
+				if json.Unmarshal(raw, &item) != nil {
+					continue
+				}
+				for _, part := range item.Content {
+					if part.Type == "output_text" {
+						parts = append(parts, part.Text)
+					}
 				}
 			}
-		}
-		out := strings.TrimSpace(strings.Join(parts, "\n"))
-		if out == "" {
-			if attempt < 2 {
-				outputCeiling = min(131072, outputCeiling*2)
-				payload = buildPayload()
-				continue
+			text := strings.TrimSpace(strings.Join(parts, "\n"))
+			if text == "" {
+				return "", fmt.Errorf("%w: compaction response had no output text", errCompactionNeedsMoreRoom)
 			}
-			return "", fmt.Errorf("compaction response had no output text (after 3 attempts)")
+			c.accountUsage("compaction", model, responseUsageToUsage(parsed.Usage))
+			return text, nil
+		})
+		if err == nil {
+			return out, nil
 		}
-		c.accountUsage("compaction", model, responseUsageToUsage(parsed.Usage))
-		return out, nil
+		if !errors.Is(err, errCompactionNeedsMoreRoom) {
+			return "", err
+		}
+		lastErr = err
+		outputCeiling = min(131072, outputCeiling*2)
 	}
-	return "", fmt.Errorf("compaction request failed")
+	return "", fmt.Errorf("compaction failed after 3 attempts: %w", lastErr)
 }
 
 // Validate the entire model-authored tree before using any of its ranges.

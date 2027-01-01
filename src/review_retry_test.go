@@ -13,15 +13,18 @@ import (
 	"time"
 )
 
-// shortenReviewBackoff keeps the retry tests fast and restores the real pauses.
-func shortenReviewBackoff(t *testing.T, pauses ...time.Duration) func() {
+// shortenModelRetry keeps the retry tests fast by shrinking the shared policy
+// to millisecond waits and restores the real one afterwards. Pass a config to
+// test a specific policy.
+func shortenModelRetry(t *testing.T, cfg ...modelRetryConfig) func() {
 	t.Helper()
-	if len(pauses) == 0 {
-		pauses = []time.Duration{time.Millisecond, time.Millisecond}
+	old := modelRetry
+	if len(cfg) > 0 {
+		modelRetry = cfg[0]
+	} else {
+		modelRetry = modelRetryConfig{MaxAttempts: old.MaxAttempts, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}
 	}
-	old := reviewBackoff
-	reviewBackoff = pauses
-	return func() { reviewBackoff = old }
+	return func() { modelRetry = old }
 }
 
 func writeReviewVerdict(w http.ResponseWriter, decision, reason string) {
@@ -43,9 +46,70 @@ func askReview(c *Client, ctx context.Context) (Verdict, error) {
 	return c.Review(ctx, "review-model", "", "exec", `{"command":"ls"}`, "/work", "", "", nil, false)
 }
 
+// A reviewer 429 with Retry-After is retried through the shared policy, and
+// the review settles only after that budget is exhausted.
+func TestReviewRetries429WithRetryAfterThroughSharedPolicy(t *testing.T) {
+	lines := useModelRetry(t, modelRetryConfig{MaxAttempts: 4, BaseDelay: time.Millisecond, MaxDelay: 5 * time.Millisecond})
+	calls := 0
+	c := reviewTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+			return
+		}
+		writeReviewVerdict(w, "approve", "routine work")
+	})
+	verdict, err := askReview(c, context.Background())
+	if err != nil || verdict.Decision != "approve" || calls != 2 {
+		t.Fatalf("decision=%q calls=%d err=%v", verdict.Decision, calls, err)
+	}
+	if len(*lines) != 1 || !strings.Contains((*lines)[0], "retry 1/3 in 5ms") {
+		t.Fatalf("progress lines = %v", *lines)
+	}
+}
+
+// The decision-model review path uses the shared policy too: a 503 is retried,
+// a 400 is not.
+func TestReviewDecisionUsesSharedPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		status   int
+		wantCall int64
+	}{
+		{http.StatusServiceUnavailable, 2},
+		{http.StatusBadRequest, 1},
+	} {
+		fastModelRetry(t)
+		var calls int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls++; calls == 1 {
+				http.Error(w, "nope", tc.status)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"answers":[{"type":"choice","name":"decision","choice":"approve","confidence":0.91}]}`)
+		}))
+		c := NewClient("key")
+		c.BaseURL = srv.URL + "/v1"
+		c.HTTP = srv.Client()
+		v, err := c.ReviewDecision(context.Background(), "ms/decision-1.1", "", "exec", `{"command":"ls"}`, "/tmp", "", "", nil, true)
+		srv.Close()
+		if calls != tc.wantCall {
+			t.Fatalf("status %d: calls=%d want %d", tc.status, calls, tc.wantCall)
+		}
+		if tc.status == http.StatusServiceUnavailable {
+			if err != nil || v.Decision != "approve" {
+				t.Fatalf("status %d: verdict=%+v err=%v", tc.status, v, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "review HTTP 400") {
+			t.Fatalf("status %d: err=%v", tc.status, err)
+		}
+	}
+}
+
 // A short reviewer outage is retried, so a hiccup no longer ends the plan.
 func TestReviewRetriesATransientOutage(t *testing.T) {
-	defer shortenReviewBackoff(t)()
+	defer shortenModelRetry(t)()
 	calls := 0
 	c := reviewTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -61,16 +125,16 @@ func TestReviewRetriesATransientOutage(t *testing.T) {
 	}
 }
 
-// Two retries, then the outage stands and the caller decides.
-func TestReviewGivesUpAfterTwoRetries(t *testing.T) {
-	defer shortenReviewBackoff(t)()
+// The shared budget is retried first; then the outage stands and the caller decides.
+func TestReviewGivesUpAfterTheSharedBudget(t *testing.T) {
+	defer shortenModelRetry(t)()
 	calls := 0
 	c := reviewTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		http.Error(w, "server error", http.StatusInternalServerError)
 	})
 	verdict, err := askReview(c, context.Background())
-	if err == nil || !strings.Contains(err.Error(), "review HTTP 500") || calls != 3 {
+	if err == nil || !strings.Contains(err.Error(), "review HTTP 500") || calls != modelRetry.MaxAttempts {
 		t.Fatalf("calls=%d err=%v", calls, err)
 	}
 	human := settleReview(true, true, verdict.Decision, verdict.Reason, err)
@@ -106,7 +170,7 @@ func TestReviewSpeaksTheEndpointsWireFormat(t *testing.T) {
 
 // A canceled run does not wait out the backoff.
 func TestReviewBackoffStopsWhenTheContextIsCanceled(t *testing.T) {
-	defer shortenReviewBackoff(t, 5*time.Second)()
+	defer shortenModelRetry(t, modelRetryConfig{MaxAttempts: modelRetry.MaxAttempts, BaseDelay: 5 * time.Second, MaxDelay: 5 * time.Second})()
 	calls := 0
 	c := reviewTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -164,7 +228,7 @@ func TestReviewOutageAsksTheHumanUnlessNobodyCanAnswer(t *testing.T) {
 
 // The card shows the review before the gate passes, and the run only after it.
 func TestReviewedCallEmitsReviewThenGo(t *testing.T) {
-	defer shortenReviewBackoff(t)()
+	defer shortenModelRetry(t)()
 	c := reviewTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		writeReviewVerdict(w, "approve", "routine work")
 	})
@@ -194,7 +258,7 @@ func TestReviewedCallEmitsReviewThenGo(t *testing.T) {
 
 // A review that asks refuses an agent run, and no go phase follows.
 func TestRefusedCallEmitsReviewWithoutGo(t *testing.T) {
-	defer shortenReviewBackoff(t)()
+	defer shortenModelRetry(t)()
 	c := reviewTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		writeReviewVerdict(w, "ask", "touches the network")
 	})

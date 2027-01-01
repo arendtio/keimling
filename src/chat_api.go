@@ -117,38 +117,25 @@ func (c *Client) apiAuth(req *http.Request, family string) {
 }
 
 // openChatAPI sends one request and hands back the open response so streaming
-// answers stay live. The body is never mutated between retries.
+// answers stay live. The body is never mutated between retries; retrying a
+// transient failure is the shared helper's job in respondFamily.
 func (c *Client) openChatAPI(ctx context.Context, url string, body []byte, family string) (*http.Response, error) {
-	var lastErr error
-	for attempt := 0; attempt <= 3; attempt++ {
-		request, e := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(string(body)))
-		if e != nil {
-			return nil, e
-		}
-		c.apiAuth(request, family)
-		streamHTTP := *c.HTTP
-		streamHTTP.Timeout = 0
-		fireSendHook(ctx)
-		res, e := streamHTTP.Do(request)
-		if e == nil {
-			return res, nil
-		}
+	request, e := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(string(body)))
+	if e != nil {
+		return nil, e
+	}
+	c.apiAuth(request, family)
+	streamHTTP := *c.HTTP
+	streamHTTP.Timeout = 0
+	fireSendHook(ctx)
+	res, e := streamHTTP.Do(request)
+	if e != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		lastErr = e
-		if !retryableNetworkError(e) || attempt == 3 {
-			return nil, lastErr
-		}
-		delay := time.Second * time.Duration(1<<attempt)
-		fmt.Printf("\nAPI: transient error; retry %d/3 in %s\n", attempt+1, delay)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(delay):
-		}
+		return nil, e
 	}
-	return nil, lastErr
+	return res, nil
 }
 
 // sseEvents walks a text/event-stream body and hands each event's joined data
@@ -191,10 +178,11 @@ func chatReadAnswer(res *http.Response, family string) ([]byte, error) {
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
 	if err != nil {
-		return nil, err
+		return nil, &nonRetryableError{err}
 	}
 	if res.StatusCode/100 != 2 {
-		return data, chatStatusError(family, res.StatusCode, data)
+		msg := fmt.Sprintf("%s API HTTP %d: %s", family, res.StatusCode, truncate(string(data), 1000))
+		return data, newModelHTTPError(msg, res.StatusCode, res.Header)
 	}
 	return data, nil
 }
@@ -492,11 +480,12 @@ func responseText(resp Response) string {
 }
 
 // respondFamily sends one request in the wire format the endpoint documents,
-// and asks once more when the stream closes before any delta: nothing reached
-// the caller, so the same request is safe to repeat.
+// retrying transient failures (network, transient HTTP status or API code, and
+// a stream that closed before any content reached the caller) under the shared
+// model retry policy.
 func (c *Client) respondFamily(ctx context.Context, model, instructions string, history []json.RawMessage, tools []map[string]any) (Response, error) {
 	family := apiFamily(c.BaseURL)
-	call := func() (Response, error) {
+	return withModelRetry(ctx, func(attempt int) (Response, error) {
 		switch family {
 		case apiChatCompletions:
 			return c.respondChatCompletions(ctx, model, instructions, history, tools)
@@ -506,13 +495,7 @@ func (c *Client) respondFamily(ctx context.Context, model, instructions string, 
 			return c.respondGemini(ctx, model, instructions, history, tools)
 		}
 		return Response{}, fmt.Errorf("unsupported endpoint for this request")
-	}
-	out, err := call()
-	if emptyStreamAnswer(err) {
-		fmt.Printf("\nAPI: %s stream ended without content; retrying once\n", family)
-		out, err = call()
-	}
-	return out, err
+	})
 }
 
 // oneShot asks one model one instruction on whichever wire format its endpoint
@@ -565,8 +548,4 @@ func jsonObjectText(s string) string {
 		return s[i : j+1]
 	}
 	return s
-}
-
-func chatStatusError(family string, status int, data []byte) error {
-	return fmt.Errorf("%s API HTTP %d: %s", family, status, truncate(string(data), 1000))
 }

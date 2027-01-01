@@ -247,48 +247,51 @@ Return ONLY JSON matching the schema.`
 	}
 	client.pinOpenRouterProvider(payload)
 	raw, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.endpoint("responses"), bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	client.authorize(req)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.HTTP.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("review HTTP %d: %s", resp.StatusCode, truncate(string(data), 200))
-	}
-	text := ""
-	var result struct {
-		Output []struct {
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"output"`
-	}
-	if json.Unmarshal(data, &result) == nil {
-		for _, item := range result.Output {
-			for _, part := range item.Content {
-				if part.Type == "output_text" && part.Text != "" {
-					text = part.Text
-					break
+	return withModelRetry(ctx, func(attempt int) (*SkillReview, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.endpoint("responses"), bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		client.authorize(req)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.HTTP.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return nil, &nonRetryableError{err}
+		}
+		if resp.StatusCode/100 != 2 {
+			msg := fmt.Sprintf("review HTTP %d: %s", resp.StatusCode, truncate(string(data), 200))
+			return nil, newModelHTTPError(msg, resp.StatusCode, resp.Header)
+		}
+		text := ""
+		var result struct {
+			Output []struct {
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"output"`
+		}
+		if json.Unmarshal(data, &result) == nil {
+			for _, item := range result.Output {
+				for _, part := range item.Content {
+					if part.Type == "output_text" && part.Text != "" {
+						text = part.Text
+						break
+					}
 				}
 			}
 		}
-	}
-	var review SkillReview
-	if err := json.Unmarshal([]byte(text), &review); err != nil {
-		return nil, fmt.Errorf("invalid review JSON: %w", err)
-	}
-	return finishSkillReview(p, review), nil
+		var review SkillReview
+		if err := json.Unmarshal([]byte(text), &review); err != nil {
+			return nil, fmt.Errorf("invalid review JSON: %w", err)
+		}
+		return finishSkillReview(p, review), nil
+	})
 }
 
 // finishSkillReview clamps the risk level a model may invent and remembers the

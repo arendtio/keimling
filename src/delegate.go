@@ -498,50 +498,53 @@ func (c *Client) Delegate(ctx context.Context, model, effort string, a DelegateA
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("responses"), bytes.NewReader(encoded))
-	if err != nil {
-		return "", err
-	}
-	c.authorize(req)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("delegate API HTTP %d: %s", resp.StatusCode, truncate(string(raw), 500))
-	}
-	var parsed Response
-	if err = json.Unmarshal(raw, &parsed); err != nil {
-		return "", err
-	}
-	c.accountUsage("delegate", model, responseUsageToUsage(parsed.Usage))
-	if parsed.Status != "completed" {
-		return "", fmt.Errorf("delegate status %s", parsed.Status)
-	}
-	var texts []string
-	for _, r := range parsed.Output {
-		var item Item
-		if json.Unmarshal(r, &item) != nil {
-			continue
+	return withModelRetry(ctx, func(attempt int) (string, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("responses"), bytes.NewReader(encoded))
+		if err != nil {
+			return "", err
 		}
-		if item.Type != "message" {
-			continue
+		c.authorize(req)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.HTTP.Do(req)
+		if err != nil {
+			return "", err
 		}
-		for _, part := range item.Content {
-			if part.Type == "output_text" && part.Text != "" {
-				texts = append(texts, part.Text)
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		if err != nil {
+			return "", &nonRetryableError{err}
+		}
+		if resp.StatusCode/100 != 2 {
+			msg := fmt.Sprintf("delegate API HTTP %d: %s", resp.StatusCode, truncate(string(raw), 500))
+			return "", newModelHTTPError(msg, resp.StatusCode, resp.Header)
+		}
+		var parsed Response
+		if err = json.Unmarshal(raw, &parsed); err != nil {
+			return "", err
+		}
+		c.accountUsage("delegate", model, responseUsageToUsage(parsed.Usage))
+		if parsed.Status != "completed" {
+			return "", fmt.Errorf("delegate status %s", parsed.Status)
+		}
+		var texts []string
+		for _, r := range parsed.Output {
+			var item Item
+			if json.Unmarshal(r, &item) != nil {
+				continue
+			}
+			if item.Type != "message" {
+				continue
+			}
+			for _, part := range item.Content {
+				if part.Type == "output_text" && part.Text != "" {
+					texts = append(texts, part.Text)
+				}
 			}
 		}
-	}
-	answer := strings.TrimSpace(strings.Join(texts, "\n"))
-	if answer == "" {
-		return "", errors.New("delegate returned empty answer")
-	}
-	return truncate(answer, 12000), nil
+		answer := strings.TrimSpace(strings.Join(texts, "\n"))
+		if answer == "" {
+			return "", errors.New("delegate returned empty answer")
+		}
+		return truncate(answer, 12000), nil
+	})
 }
