@@ -191,3 +191,13 @@ The side area is the place for what the user looks at beside the chat. Artifacts
 - **Fit criterion:** An idle chat with a pending time watch or a running process watch shows the yellow lamp and the tooltip "Waiting for a watch". Switching that watch off, deleting it, an ended command watch, or a one-shot past the replay window turns the lamp grey without a reload. While a run is active the lamp stays green even with active watches. A chat with no watch file stays grey. Stopping keeps its own lamp. `GET /api/threads` returns the `waiting` field on both the workspace and host paths, and the thread JSON on disk carries no watch flag.
 - **Priority:** shall
 - **Status:** confirmed
+
+## REQ-SB-19 The Focus overlay fills about 92vh and is centred
+
+- **Bin:** explicit requirement
+- **Statement:** On a desktop-size window, the side area switched to Focus overlay shall be about 92 percent of the viewport height and 90 percent of its width, centred horizontally and vertically with a visible backdrop and the panel's border and shadow, and its height shall not depend on which tab is open or how tall that tab's content is. The overlay pane shall carry its own definite height (`height: 92vh` with `inset: 4vh 5vw`); the content area (`.side-panel`, the artifacts `.artifact-paper`) fills that definite height. Dock beside the chat (100vh grid column, resizable, width restored) and the narrow/mobile mode (full-height overlay, hidden resize handle) shall stay as they are.
+- **Origin:** User, 2027-01-01 (quote: "Wenn man die rechte Sidebar per Focus-Button als Overlay öffnet, ist die Höhe viel zu gering.").
+- **Rationale:** With the base rule's `min-height: 100vh`/`max-height: 100vh` reset to `0`/`none` for the overlay and no height of its own, the Focus overlay had no height floor: the artifacts paper's `min-height: calc(92vh - 7rem)` was reset to `0` by the later, higher-specificity `#side-artifacts .artifact-paper` rule and the other tabs carry no paper, so the box fell back to content height instead of filling the window.
+- **Fit criterion:** In Focus overlay on a desktop viewport the pane is ~92vh tall (≥ 80 % of the viewport), sits 4vh from the top and bottom and 5vw from the sides, shows the backdrop, border and shadow, and the content area fills it for every tab. Opening Focus via `#artifact-mode-overlay` sets `mode-overlay` on `#artifact-pane` and removes `artifact-open` / sets `artifact-overlay` on the shell; Dock (`#artifact-mode-dock`) and closing restore the dock/open state, and narrow windows keep the full-height (`100dvh`, `inset: 0`) overlay and drawer.
+- **Priority:** shall
+- **Status:** confirmed

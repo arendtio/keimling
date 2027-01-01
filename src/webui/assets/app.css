@@ -3561,14 +3561,20 @@ body.media-overlay-open { overflow: hidden; }
   background: var(--chrome);
   box-sizing: border-box;
 }
+/* The overlay carries its own height: the base rule's 100vh min/max-height
+   floor is reset below, so without a definite height the pane falls back to
+   its content height (the paper min-height floor at l.4202 is reset to 0 for
+   the artifacts tab and the other tabs have no paper). 4vh top + 92vh height
+   leaves the same 4vh below (inset bottom is over-constrained and ignored),
+   so the pane stays centred at 92vh for every tab. */
 .artifact-pane.mode-overlay {
   position: fixed;
   inset: 4vh 5vw;
   z-index: 30;
   width: auto;
+  height: 92vh;
   min-height: 0;
   max-height: none;
-  height: auto;
   padding: 0.85rem 1rem 1rem;
   border: 1px solid var(--line);
   border-radius: calc(var(--radius) + 2px);
