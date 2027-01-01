@@ -48,7 +48,7 @@ func clearThreadRun(workspaceID, threadID string) {
 
 // interruptedRunText is the wake a restarted process gives to a thread whose
 // run it lost. It asks for inspection instead of a blind retry.
-const interruptedRunText = "The process restarted while your previous turn was running. A tool call may have been cut off; its result is marked INTERRUPTED. Inspect the live state before repeating anything with side effects, then continue the task."
+const interruptedRunText = "The process restarted while your previous turn was running. If a tool call was cut off, its result is marked INTERRUPTED. Inspect the live state before repeating anything with side effects, then continue the task."
 
 // resumeInterruptedRuns queues that wake for every thread that still carries a
 // run marker. A marker whose journal shows no unfinished task is stale and only
@@ -67,13 +67,14 @@ func resumeInterruptedRuns(workspaceID string) []string {
 		if _, err := os.Stat(threadRunMarkerPath(workspaceID, th.ID)); err != nil {
 			continue
 		}
-		clearThreadRun(workspaceID, th.ID)
 		if _, pending := pendingTask(threadSessionPath(workspaceID, th.ID)); !pending {
+			clearThreadRun(workspaceID, th.ID)
 			continue
 		}
 		if err := enqueueThreadItem(workspaceID, th.ID, AgentQueueItem{Text: interruptedRunText, From: "restart", Kind: "restart"}); err != nil {
 			continue
 		}
+		clearThreadRun(workspaceID, th.ID)
 		woken = append(woken, th.ID)
 	}
 	return woken
