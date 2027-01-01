@@ -735,15 +735,11 @@ func (s *appServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// isBusy is the eviction fact: a run holds some chat of this worker right now.
 func (s *appServer) isBusy() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.runs) > 0
-}
-
-// anyBusy is true while any chat runs.
-func (s *appServer) anyBusy() bool {
-	return s.isBusy()
 }
 
 func (s *appServer) requireSecret(next http.Handler) http.Handler {

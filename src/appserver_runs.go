@@ -548,6 +548,9 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 			s.settleThreadWake(ws, threadID, item, finished)
 			s.pumpAgentWakes()
 			s.drainThreadQueue()
+			if hook := s.testRunFinished; hook != nil {
+				hook(threadID)
+			}
 		}()
 		err := agent.Run(ctx, text, bufio.NewReader(strings.NewReader("")))
 		if err != nil && ctx.Err() != nil {
@@ -665,17 +668,6 @@ func (s *appServer) threadIDsRunning() []string {
 	return out
 }
 
-func (s *appServer) otherBusy(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for tid := range s.runs {
-		if tid != id {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *appServer) steerThread(id, text string) (bool, error) {
 	s.mu.Lock()
 	var agent *Agent
@@ -750,6 +742,9 @@ func (s *appServer) startForkedRunWake(threadID, text, ws string, item AgentQueu
 			}
 			s.hub.Broadcast("status", map[string]string{"state": "idle", "thread_id": threadID})
 			s.settleThreadWake(ws, threadID, item, finished)
+			if hook := s.testRunFinished; hook != nil {
+				hook(threadID)
+			}
 		}()
 		preloadMCPForRun(b)
 		err := b.Run(ctx, text, bufio.NewReader(strings.NewReader("")))

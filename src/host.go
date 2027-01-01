@@ -95,6 +95,12 @@ type Host struct {
 	// same authorization path as network clients.
 	handlerOnce sync.Once
 	handler     http.Handler
+	// mcp is the one MCP manager of this process. Every worker points at it;
+	// StopAll closes it once at process end.
+	mcp       *MCPManager
+	mcpCtx    context.Context
+	mcpCancel context.CancelFunc
+	mcpOnce   sync.Once
 }
 
 func newHost(secret, configPath string) (*Host, error) {
@@ -108,12 +114,38 @@ func newHost(secret, configPath string) (*Host, error) {
 	// Watch processes of the previous run are nobody's child now. Kill them
 	// before a resumed watch starts a second copy of the same command.
 	reapStaleWatches()
+	mcpCtx, mcpCancel := context.WithCancel(context.Background())
 	return &Host{
 		secret:     secret,
 		config:     configPath,
 		workers:    map[string]*hostWorker{},
 		searchJobs: map[string]*overviewSearchJob{},
+		mcp:        NewMCPManager(),
+		mcpCtx:     mcpCtx,
+		mcpCancel:  mcpCancel,
 	}, nil
+}
+
+// startMCP runs the start script and the initial connect pass once for the
+// process. Workers opened later share the connected manager instead of
+// starting the servers again.
+func (h *Host) startMCP(ctx context.Context) {
+	if h == nil || h.mcp == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	h.mcpOnce.Do(func() {
+		configs, sources, names := loadMCPServers(h.config)
+		h.mcp.setConfigured(configs, sources, names)
+		h.mcp.setStartScript(readMCPStart(h.config))
+		h.mcp.beginStart()
+		go func() {
+			defer h.mcp.finishStart()
+			h.mcp.ConnectAll(ctx, configs)
+		}()
+	})
 }
 
 func (h *Host) Secret() string { return h.secret }
@@ -207,7 +239,7 @@ func (h *Host) startWorkspace(workspaceID string) (*hostWorker, error) {
 	if err != nil {
 		return nil, err
 	}
-	agent, cancel, err := openRuntimeAgent(h.config, workspaceID, "")
+	agent, cancel, err := openRuntimeAgent(h.config, workspaceID, "", h.mcp)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +262,7 @@ func (h *Host) startAgent(instanceID string) (*hostWorker, error) {
 	if err != nil {
 		return nil, err
 	}
-	agent, cancel, err := openRuntimeAgent(h.config, "", instanceID)
+	agent, cancel, err := openRuntimeAgent(h.config, "", instanceID, h.mcp)
 	if err != nil {
 		return nil, err
 	}
@@ -252,9 +284,6 @@ func (h *Host) closeWorker(w *hostWorker) {
 		w.cancel()
 	}
 	if w.Agent != nil {
-		if w.Agent.MCP != nil {
-			w.Agent.MCP.Close()
-		}
 		if w.Agent.Journal != nil {
 			_ = w.Agent.Journal.Close()
 		}
@@ -454,6 +483,14 @@ func (h *Host) StopAll() {
 	for _, w := range all {
 		h.closeWorker(w)
 	}
+	// The MCP manager belongs to the process, so it closes once here, not
+	// with each worker.
+	if h.mcpCancel != nil {
+		h.mcpCancel()
+	}
+	if h.mcp != nil {
+		h.mcp.Close()
+	}
 }
 
 var errHangUpFirst = errors.New("hang up the call first")
@@ -557,10 +594,16 @@ func (h *Host) focusWorkspaceID() string {
 
 type workerPulse struct {
 	Busy           bool
+	Activity       unitActivity
+	Waiting        string
 	Call           bool
 	RunningThreads []string
 }
 
+// workerPulse reads the worker's own shared activity computation from
+// /api/health. The worker decides its state (active / waiting / inactive) from
+// its unit facts; the host does not re-derive it. An unreachable worker or one
+// without an activity field counts as inactive (empty Activity).
 func (h *Host) workerPulse(ctx context.Context, w *hostWorker) workerPulse {
 	if w == nil {
 		return workerPulse{}
@@ -571,12 +614,17 @@ func (h *Host) workerPulse(ctx context.Context, w *hostWorker) workerPulse {
 	}
 	defer res.Body.Close()
 	var body struct {
-		State          string   `json:"state"`
+		Activity       string   `json:"activity"`
+		Waiting        string   `json:"waiting"`
 		Call           bool     `json:"call"`
 		RunningThreads []string `json:"running_threads"`
 	}
 	_ = json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&body)
-	return workerPulse{Busy: body.State == "running", Call: body.Call, RunningThreads: body.RunningThreads}
+	act := unitActivity(strings.TrimSpace(body.Activity))
+	if !act.valid() {
+		act = ""
+	}
+	return workerPulse{Busy: act == activityActive, Activity: act, Waiting: strings.TrimSpace(body.Waiting), Call: body.Call, RunningThreads: body.RunningThreads}
 }
 
 func (h *Host) workersBusy(ctx context.Context, workers map[string]*hostWorker) map[string]bool {
@@ -864,13 +912,19 @@ func (h *Host) handleHostThreads(w http.ResponseWriter, r *http.Request) {
 		for i := range list {
 			list[i].Active = current != "" && list[i].ID == current
 		}
+		now := time.Now()
+		// The host serves the thread list from disk and holds no run of its
+		// threads, so the shared computation sees no active thread here and the
+		// state is idle. The waiting map lists every thread with a pending wake
+		// source (message, alarm, watch, approval) from the same computation.
+		state := unitStateLabel(unitActivityState(unitActivityFacts{}))
 		writeJSON(w, map[string]any{
 			"workspace_id": wsID,
 			"current":      current,
-			"state":        "idle",
+			"state":        state,
 			"query":        q,
 			"threads":      list,
-			"waiting":      threadWaitingMap(wsID, list, time.Now()),
+			"waiting":      threadDiskWaitingMap(wsID, list, now, h.threadApprovalFunc(r.Context(), wsID)),
 		})
 	case http.MethodPost:
 		// Create thread on the workspace worker (not an attached agent).

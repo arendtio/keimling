@@ -124,6 +124,18 @@ test("a chat with active watches shows the yellow waiting lamp and tooltip", () 
   assert.equal(lampOf(list, "newer").title, "");
 });
 
+test("the waiting tooltip names the wake source from the shared state", () => {
+  const message = makeList(rows, [], { older: "message" });
+  assert.equal(lampOf(message, "older").className, "thread-status waiting");
+  assert.equal(lampOf(message, "older").title, "Waiting for a message");
+  const alarm = makeList(rows, [], { older: "alarm" });
+  assert.equal(lampOf(alarm, "older").className, "thread-status waiting");
+  assert.equal(lampOf(alarm, "older").title, "Waiting for an alarm");
+  const approval = makeList(rows, [], { older: "approval" });
+  assert.equal(lampOf(approval, "older").className, "thread-status waiting");
+  assert.equal(lampOf(approval, "older").title, "Waiting for approval");
+});
+
 test("a running chat keeps the green lamp even with active watches", () => {
   const list = makeList(rows, ["older"], { older: "watch" });
   const lamp = lampOf(list, "older");

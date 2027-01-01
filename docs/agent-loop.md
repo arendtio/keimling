@@ -244,3 +244,35 @@ directory the new instance works in (`path`), which is how a developer agent
 gets its own git worktree; the workspace the call came from stays in its ACL, so
 the sidebar entry and contact discovery keep working. Messaging the instance
 works the same way: `message_agent` starts its worker when a line is waiting.
+
+## Unit activity state
+
+A **unit** is a chat thread or an agent instance. One computation,
+`unitActivityState` in `src/activity_state.go`, decides what it is doing, with
+three values and the precedence active > waiting > inactive:
+
+- **active** — a run/turn executes a model or tool step for the unit, **or** a
+  background exec job started by that unit is still running (even after the turn
+  that started it ended). A job of another unit does not count.
+- **waiting** — nothing executes, but something will wake the unit: a queued
+  message, a due alarm, a wake-capable watch, or a pending approval
+  (Needs-you). `unitWaitKind` names the reason in that order
+  (`message`, `alarm`, `watch`, `approval`).
+- **inactive** — neither. Wakes held (`paused`) is not a fourth state: the
+  agent board phase keeps "paused", and a paused unit is inactive because
+  nothing will wake it until it is resumed.
+
+Every consumer derives from that one function instead of keeping its own busy
+flag: `/api/health` (`state`, plus additive `activity` and `waiting`),
+`/api/session` (`state`, `busy` = active, `background_busy` = another chat is
+active, plus `activity` and `waiting`), `/api/threads` (`state` and the
+`waiting` map, worker, host and agent-instance paths), `/api/agents/instances`
+(`busy`, `running`, `phase`, `waiting` and the additive `state` field), the
+host `workerPulse` / `workersBusy`, the overview and the web UI lamps and
+labels. An agent worker reports its own three-way state in `/api/health` so the
+host reads the worker's computation instead of re-deriving it. The older `state`
+fields keep their `running` / `idle` wire values (running only while active);
+the new `state` field on `/api/agents/instances` carries `active`, `waiting` or
+`inactive` and is what the supervisor reconciler can read instead of `busy`.
+`running_threads` still lists only threads a run holds, so the sidebar lamp is
+green only while a run holds the thread and yellow while it waits.

@@ -200,9 +200,10 @@ func (h *Host) buildOverview(ctx context.Context, now time.Time, minutes int) ma
 	for _, m := range instances {
 		updated := lastActivity(m.UpdatedAt, agentInstanceSessionPath(m.ID))
 		pulse := agentPulse[m.ID]
-		phase, waiting := agentBoardPhase(m, pulse.Busy, now)
 		tool := agentApproval[m.ID]
-		active := pulse.Busy || pulse.Call || phase == "waiting"
+		act, waitKind := instanceBoardActivity(m, pulse, tool != "", now)
+		phase, waiting := agentBoardPhase(m, act, waitKind)
+		active := act == activityActive || pulse.Call || phase == "waiting"
 		if updated.Before(cutoff) && !active && tool == "" {
 			continue
 		}

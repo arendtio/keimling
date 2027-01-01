@@ -17,6 +17,7 @@ func (s *appServer) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m := s.agent.ensureMCP()
+	configs, sources, names := loadMCPServers(s.agent.Cfg.ConfigPath)
 	// A script holds the connect lock for minutes. Token refresh waits on
 	// that lock, so the header poll would not learn that the script is running.
 	if !m.ScriptBusy() {
@@ -24,7 +25,7 @@ func (s *appServer) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	body := map[string]any{
-		"servers": m.Status(),
+		"servers": m.StatusWith(configs, sources, names),
 		"path":    defaultUserMCPPath(),
 		"start":   readMCPStart(s.agent.Cfg.ConfigPath),
 	}
@@ -57,11 +58,14 @@ func (s *appServer) handleMCPStart(w http.ResponseWriter, r *http.Request) {
 	}
 	m := s.agent.ensureMCP()
 	m.setStartScript(command)
+	configs, sources, names := loadMCPServers(s.agent.Cfg.ConfigPath)
+	m.setServerSources(sources, names)
 	w.Header().Set("Content-Type", "application/json")
 	if command != "" {
 		if err := m.runStart(r.Context(), true); err != nil {
-			configs, sources, names := loadMCPServers(s.agent.Cfg.ConfigPath)
-			m.setServerSources(sources, names)
+			// A failed start script blocks every enabled server. Unaffected
+			// servers cannot stay connected in that case.
+			m.setConfigured(configs, sources, names)
 			m.Close()
 			for name, cfg := range configs {
 				if cfg.Disabled {
@@ -80,10 +84,10 @@ func (s *appServer) handleMCPStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	configs, sources, names := loadMCPServers(s.agent.Cfg.ConfigPath)
-	m.setServerSources(sources, names)
-	m.Close()
-	m.connectAll(r.Context(), configs, false)
+	// Saving the start script touches only the servers affected by it: a
+	// server blocked by the previous script is tried again, unchanged
+	// connected servers keep their session.
+	m.Reconcile(r.Context(), configs)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":      true,
 		"start":   command,
@@ -224,7 +228,7 @@ func (s *appServer) handleMCPRemove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.agent.reloadMCP(r.Context())
+	s.agent.reconcileMCP(r.Context())
 	var warning string
 	for _, st := range s.agent.ensureMCP().Status() {
 		if st.Name == name && st.Source == "plugin" {

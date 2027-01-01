@@ -14,6 +14,10 @@ import (
 // the chat history into that run agent, or the request lacks the tools the
 // thread already used.
 func TestRunStartPreloadsMCPToolsIntoRunAgent(t *testing.T) {
+	// A fresh run builds the full instruction set and reaches the model over
+	// HTTP. This ceiling only bounds a hang: it is generous for slow I/O and
+	// parallel go test load, not a timing assumption.
+	const runRequestWait = 90 * time.Second
 	cases := []struct {
 		name  string
 		start func(*appServer, string, string) error
@@ -52,6 +56,7 @@ func TestRunStartPreloadsMCPToolsIntoRunAgent(t *testing.T) {
 				t.Fatal(err)
 			}
 			toolsCh := make(chan []string, 1)
+			finishedCh := make(chan string, 1)
 			httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var payload struct {
 					Tools []struct {
@@ -81,6 +86,7 @@ func TestRunStartPreloadsMCPToolsIntoRunAgent(t *testing.T) {
 			}
 			a.Client.BaseURL = httpSrv.URL + "/v1"
 			srv := newAppServer(appServerOpts{AccessSecret: "s", Agent: a})
+			srv.testRunFinished = func(string) { finishedCh <- th.ID }
 			if err := tc.start(srv, ws.ID, th.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -95,7 +101,7 @@ func TestRunStartPreloadsMCPToolsIntoRunAgent(t *testing.T) {
 				if !found {
 					t.Fatalf("run request lacked preloaded MCP tool: %s", strings.Join(names, ", "))
 				}
-			case <-time.After(10 * time.Second):
+			case <-time.After(runRequestWait):
 				t.Fatal("run did not send a model request")
 			}
 			srv.mu.Lock()
@@ -103,6 +109,16 @@ func TestRunStartPreloadsMCPToolsIntoRunAgent(t *testing.T) {
 				run.Cancel()
 			}
 			srv.mu.Unlock()
+			// Wait for the run goroutine to finish before the server closes and
+			// the subtest restores its temp homes. Otherwise the goroutine can
+			// still write into the data home after the test (and even during a
+			// later test's TempDir cleanup), which failed the test with
+			// "TempDir RemoveAll cleanup: directory not empty".
+			select {
+			case <-finishedCh:
+			case <-time.After(runRequestWait):
+				t.Fatal("cancelled run did not finish")
+			}
 		})
 	}
 }

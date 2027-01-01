@@ -12,7 +12,7 @@ func (s *appServer) applyPluginChange(r *http.Request) {
 		return
 	}
 	s.agent.Skills = LoadSkillRegistry(s.agent.skillCwd())
-	s.agent.reloadMCP(r.Context())
+	s.agent.reconcileMCP(r.Context())
 }
 
 func (s *appServer) handlePlugins(w http.ResponseWriter, r *http.Request) {

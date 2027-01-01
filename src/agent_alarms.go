@@ -54,6 +54,12 @@ func agentInstanceWatchesPath(id string) string {
 	return filepath.Join(agentInstanceDir(id), "watches.json")
 }
 
+// agentInstanceWatchPlace is the watch place of one agent instance. Its key is
+// the instance id, which is also the unit key of the instance's activity state.
+func agentInstanceWatchPlace(id string) watchPlace {
+	return watchPlace{key: id, path: agentInstanceWatchesPath(id), instance: id}
+}
+
 // threadWatchesPath is where a workspace thread keeps its watches.
 func threadWatchesPath(workspaceID, threadID string) string {
 	return filepath.Join(threadDir(workspaceID, threadID), "watches.json")
@@ -84,7 +90,7 @@ func (a *Agent) watchPlace() (watchPlace, bool) {
 		return watchPlace{}, false
 	}
 	if id := strings.TrimSpace(a.Cfg.AgentInstanceID); id != "" {
-		return watchPlace{key: id, path: agentInstanceWatchesPath(id), instance: id}, true
+		return agentInstanceWatchPlace(id), true
 	}
 	ws := strings.TrimSpace(a.Cfg.WorkspaceID)
 	thread := strings.TrimSpace(a.Cfg.ThreadID)
@@ -395,30 +401,6 @@ func watchFileCanWake(path string, now time.Time) bool {
 		return false
 	}
 	return watchListCanWake(list, now)
-}
-
-// threadWaitingMap is the response-only "waiting" field of GET /api/threads:
-// thread id → "watch" for every thread whose watches can still wake it. It is
-// derived from the thread watch files on each request and never stored in
-// ThreadMeta or thread.json.
-func threadWaitingMap(workspaceID string, list []ThreadMeta, now time.Time) map[string]string {
-	waiting := map[string]string{}
-	for _, th := range list {
-		if watchFileCanWake(threadWatchesPath(workspaceID, th.ID), now) {
-			waiting[th.ID] = "watch"
-		}
-	}
-	return waiting
-}
-
-// instanceWaitingMap is the same response-only "waiting" field for an agent
-// instance's fixed main thread, read from the agent instance's watch file.
-func instanceWaitingMap(instanceID string, now time.Time) map[string]string {
-	waiting := map[string]string{}
-	if watchFileCanWake(agentInstanceWatchesPath(instanceID), now) {
-		waiting["main"] = "watch"
-	}
-	return waiting
 }
 
 // threadWakeDue reports a due time watch of one thread without touching it.

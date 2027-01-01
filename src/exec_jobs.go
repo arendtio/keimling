@@ -62,8 +62,12 @@ type execJobStore struct {
 }
 
 type execJob struct {
-	ID       string
-	watchID  string
+	ID      string
+	watchID string
+	// unitKey is the unit (chat thread or agent instance) that started the job,
+	// fixed when the job starts so its activity state follows the job even after
+	// the run that started it ends.
+	unitKey  string
 	Command  string
 	Dir      string
 	Started  time.Time
@@ -97,6 +101,7 @@ func (s *execJobStore) add(pgid int, command, dir string, started time.Time, tim
 	id := fmt.Sprintf("job-%d", s.seq)
 	job := &execJob{
 		ID:      id,
+		unitKey: unitActivityKeyForAgent(s.agent),
 		Command: command,
 		Dir:     dir,
 		Started: started,
@@ -110,6 +115,9 @@ func (s *execJobStore) add(pgid int, command, dir string, started time.Time, tim
 	}
 	s.jobs[id] = job
 	s.ids = append(s.ids, id)
+	// The unit's activity state counts a running background job as active, even
+	// after the turn that started it has ended.
+	noteUnitJobRunning(job.unitKey, job, true)
 	return job
 }
 
@@ -136,6 +144,9 @@ func (s *execJobStore) supervise(job *execJob, done <-chan error, remaining time
 	job.exitCode = exit
 	job.errText = errText
 	job.finished = time.Now()
+	// A finished job no longer makes its unit active; clear it before done is
+	// closed so a waiter sees the state settled.
+	noteUnitJobRunning(job.unitKey, job, false)
 	close(job.done)
 	s.mu.Unlock()
 }

@@ -46,6 +46,16 @@ test("overview status names what is running, waiting, or needs you", () => {
   assert.equal(sandbox.overviewStatus({ kind: "agent", phase: "running" }).cls, "running");
 });
 
+test("agent phase label names every waiting reason", () => {
+  assert.equal(sandbox.agentPhaseLabel({ phase: "running" }), "Running");
+  assert.equal(sandbox.agentPhaseLabel({ phase: "paused" }), "Paused");
+  assert.equal(sandbox.agentPhaseLabel({ phase: "idle" }), "Idle");
+  assert.equal(sandbox.agentPhaseLabel({ phase: "waiting", waiting: "message" }), "Waiting for a message");
+  assert.equal(sandbox.agentPhaseLabel({ phase: "waiting", waiting: "alarm" }), "Waiting for an alarm");
+  assert.equal(sandbox.agentPhaseLabel({ phase: "waiting", waiting: "watch" }), "Waiting for a watch");
+  assert.equal(sandbox.agentPhaseLabel({ phase: "waiting", waiting: "approval" }), "Waiting for approval");
+});
+
 test("overview order stays frozen while open until reset", () => {
   const stable = { groups: [], items: [] };
   const first = sandbox.overviewGroups({

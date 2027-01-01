@@ -153,3 +153,16 @@ func approvalString(p map[string]any, key string) string {
 	s, _ := p[key].(string)
 	return strings.TrimSpace(s)
 }
+
+// threadApprovalFunc reports pending approvals of one workspace's chat threads
+// from the live workers; it feeds the waiting map of the host's GET /api/threads
+// into the shared unit activity computation.
+func (h *Host) threadApprovalFunc(ctx context.Context, workspaceID string) func(threadID string) bool {
+	pending := map[string]bool{}
+	for _, a := range h.listApprovals(ctx) {
+		if a.Kind == "workspace" && a.Ref == workspaceID && a.ThreadID != "" {
+			pending[a.ThreadID] = true
+		}
+	}
+	return func(threadID string) bool { return pending[threadID] }
+}

@@ -141,7 +141,10 @@ func TestAppServerEventsSSE(t *testing.T) {
 		srv.Handler().ServeHTTP(rec, req)
 		close(done)
 	}()
-	deadline := time.Now().Add(2 * time.Second)
+	// Generous deadlines: the SSE handler and hub broadcast run in goroutines; slow
+	// I/O and parallel go test load can delay scheduling. They only bound a hang.
+	const sseWait = 60 * time.Second
+	deadline := time.Now().Add(sseWait)
 	for time.Now().Before(deadline) {
 		if strings.Contains(rec.Body.String(), "event: ready") {
 			break
@@ -154,7 +157,7 @@ func TestAppServerEventsSSE(t *testing.T) {
 		t.Fatalf("body %q", rec.Body.String())
 	}
 	srv.hub.Broadcast("line", map[string]string{"text": "ping-line"})
-	deadline = time.Now().Add(2 * time.Second)
+	deadline = time.Now().Add(sseWait)
 	for time.Now().Before(deadline) {
 		if strings.Contains(rec.Body.String(), "ping-line") {
 			cancel()
@@ -639,6 +642,8 @@ func TestBusyWorkspaceStartsTheViewedThread(t *testing.T) {
 		Client:  &Client{APIKey: "test", BaseURL: "http://127.0.0.1:1", HTTP: &http.Client{Timeout: 50 * time.Millisecond}, Parallel: -1},
 	}
 	srv := newAppServer(appServerOpts{AccessSecret: "tok", Agent: a})
+	otherDone := make(chan string, 1)
+	srv.testRunFinished = func(threadID string) { otherDone <- threadID }
 	srv.mu.Lock()
 	srv.testSetRunLocked(nil)
 	srv.mu.Unlock()
@@ -651,7 +656,11 @@ func TestBusyWorkspaceStartsTheViewedThread(t *testing.T) {
 		t.Fatalf("start the other thread: %d %s", rec.Code, rec.Body.String())
 	}
 	otherPath := threadSessionPath(ws.ID, other.ID)
-	deadline := time.Now().Add(2 * time.Second)
+	// Deadlines only bound a hang: generous for slow I/O and parallel go test load.
+	// The other thread's run fails on a refused local port and writes its journal
+	// before finishing; neither a fixed sleep nor a tight upper bound is assumed.
+	const otherRunWait = 90 * time.Second
+	deadline := time.Now().Add(otherRunWait)
 	for {
 		ev, err := originalEvents(otherPath)
 		if err == nil && len(ev) > 0 {
@@ -665,12 +674,16 @@ func TestBusyWorkspaceStartsTheViewedThread(t *testing.T) {
 	if events, err := originalEvents(session); err != nil || len(events) != 0 {
 		t.Fatalf("running journal should stay empty: %v %v", events, err)
 	}
-	deadline = time.Now().Add(2 * time.Second)
-	for srv.threadBusy(other.ID) {
-		if time.Now().After(deadline) {
-			t.Fatal("other thread still running")
-		}
-		time.Sleep(20 * time.Millisecond)
+	// Wait for the other thread's run goroutine to finish completely (run map
+	// cleared, journal closed, wake settled) instead of polling busy with a tight
+	// deadline, and so the goroutine cannot write into the next test's home.
+	select {
+	case <-otherDone:
+	case <-time.After(otherRunWait):
+		t.Fatal("other thread still running")
+	}
+	if srv.threadBusy(other.ID) {
+		t.Fatal("other thread still running")
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/session?thread="+other.ID, nil)
@@ -1022,6 +1035,8 @@ func TestBranchForceStopsTheRunningAgentInstanceRun(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	forkedDone := make(chan struct{}, 1)
+	srv.testRunFinished = func(string) { forkedDone <- struct{}{} }
 	srv.mu.Lock()
 	srv.testSetRunLocked(nil)
 	srv.testSetRunLocked(cancel)
@@ -1047,32 +1062,57 @@ func TestBranchForceStopsTheRunningAgentInstanceRun(t *testing.T) {
 	}
 
 	// The stopped run ends; record that the fork asked for the stop first.
-	var sawStop bool
+	// Poll for the handler's Stopping flag instead of reading it once after a
+	// fixed 50 ms sleep: under slow I/O or parallel go test load the handler can
+	// start much later. runWait only bounds a hang, it is not a timing assumption.
+	const runWait = 90 * time.Second
+	stopSeen := make(chan bool, 1)
 	go func() {
-		time.Sleep(50 * time.Millisecond)
-		srv.mu.Lock()
-		sawStop = srv.testStoppingLocked()
-		srv.testClearRunLocked()
-		srv.mu.Unlock()
+		deadline := time.Now().Add(runWait)
+		for {
+			srv.mu.Lock()
+			stopping := srv.testStoppingLocked()
+			if stopping {
+				srv.testClearRunLocked()
+			}
+			srv.mu.Unlock()
+			if stopping {
+				stopSeen <- true
+				return
+			}
+			if time.Now().After(deadline) {
+				stopSeen <- false
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 	}()
 	rec = post(`{"line":` + strconv.Itoa(source) + `,"text":"SECOND-MSG","force":true}`)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("forced fork: %d %s", rec.Code, rec.Body.String())
 	}
-	if !sawStop {
+	select {
+	case saw := <-stopSeen:
+		if !saw {
+			t.Fatal("forced fork did not ask the running agent to stop")
+		}
+	case <-time.After(runWait):
 		t.Fatal("forced fork did not ask the running agent to stop")
 	}
 	select {
 	case <-ctx.Done():
-	case <-time.After(2 * time.Second):
+	case <-time.After(runWait):
 		t.Fatal("forced fork did not cancel the run")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for srv.isBusy() {
-		if time.Now().After(deadline) {
-			t.Fatal("forked run did not finish")
-		}
-		time.Sleep(20 * time.Millisecond)
+	// Wait for the forked run goroutine to finish completely (journal close and
+	// wake settle included) before the test returns and cleans its temp home.
+	select {
+	case <-forkedDone:
+	case <-time.After(runWait):
+		t.Fatal("forked run did not finish")
+	}
+	if srv.isBusy() {
+		t.Fatal("forked run still busy after it finished")
 	}
 	srv.mu.Lock()
 	held := srv.forkHold

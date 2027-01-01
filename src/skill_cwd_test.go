@@ -66,7 +66,7 @@ func TestRuntimeAgentLoadsWorkspaceSkills(t *testing.T) {
 	}
 	writeWorkspaceSkill(t, ws.Root, "demo")
 
-	agent, cancel, err := openRuntimeAgent(cfgPath, ws.ID, "")
+	agent, cancel, err := openRuntimeAgent(cfgPath, ws.ID, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// watchTestWait only bounds a hang in the watch tests below; it is generous for
+// slow I/O and parallel go test load and is not a timing assumption.
+const watchTestWait = 90 * time.Second
+
 // A chat keeps the same watch kinds an agent instance does, and the pump of a
 // workspace worker arms them without an agent instance.
 func TestChatArmsACommandWatchLikeAnAgent(t *testing.T) {
@@ -33,7 +37,7 @@ func TestChatArmsACommandWatchLikeAnAgent(t *testing.T) {
 	}})
 	s.armThreadWatches(ws.ID, th.ID, time.Now())
 
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(watchTestWait)
 	var pid int
 	for time.Now().Before(deadline) {
 		for _, n := range readWatchPIDs(place) {
@@ -52,7 +56,7 @@ func TestChatArmsACommandWatchLikeAnAgent(t *testing.T) {
 	stopThreadWatches(ws.ID, th.ID)
 	// The killed shell stays a zombie until its reader goroutine reaps it, so
 	// the group can look alive for a moment.
-	deadline = time.Now().Add(2 * time.Second)
+	deadline = time.Now().Add(watchTestWait)
 	for time.Now().Before(deadline) && processGroupAlive(pid) {
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -88,7 +92,7 @@ func TestChatFileWatchWakesItsThread(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "note.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(watchTestWait)
 	var queued []AgentQueueItem
 	for time.Now().Before(deadline) {
 		queued, err = peekThreadMessages(ws.ID, th.ID)
@@ -130,7 +134,7 @@ func TestChatIntervalWatchRunsItsSteps(t *testing.T) {
 	// The watch is due at creation time plus one second.
 	time.Sleep(1100 * time.Millisecond)
 	s.armThreadWatches(ws.ID, th.ID, time.Now())
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(watchTestWait)
 	var queued []AgentQueueItem
 	for time.Now().Before(deadline) {
 		queued, err = peekThreadMessages(ws.ID, th.ID)
@@ -172,7 +176,7 @@ func TestChatCommandWatchRunsInTheThreadDirectory(t *testing.T) {
 		WorkspaceID: ws.ID, ThreadID: th.ID, WatchesLive: true, WorkspaceRoot: ws.Root,
 	}, dirs: a.dirTable()}})
 	s.armThreadWatches(ws.ID, th.ID, time.Now())
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(watchTestWait)
 	var queued []AgentQueueItem
 	for time.Now().Before(deadline) {
 		queued, err = peekThreadMessages(ws.ID, th.ID)

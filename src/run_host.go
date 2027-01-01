@@ -20,6 +20,7 @@ func runHostServer(listen, secret, configPath, initialWorkspace string) error {
 	}
 	h.baseURL = hostBaseForWorkers(listen)
 	h.publishLoopback()
+	h.startMCP(h.mcpCtx)
 	defer h.StopAll()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -86,6 +87,7 @@ func runHostGUI(secret, configPath, initialWorkspace string) error {
 	addr := ln.Addr().String()
 	h.baseURL = "http://" + addr
 	h.publishLoopback()
+	h.startMCP(h.mcpCtx)
 	go h.wakeQueuedAgentsLoop(stopWake)
 	srv := &http.Server{
 		Handler:           h.Handler(),

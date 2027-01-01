@@ -34,7 +34,7 @@ func handleMCPCommand(a *Agent, arg string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		a.reloadMCP(ctx)
+		a.reconcileMCP(ctx)
 		fmt.Printf("Added MCP server %q\n", name)
 		printMCPStatus(a)
 		return
@@ -50,7 +50,7 @@ func handleMCPCommand(a *Agent, arg string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		a.reloadMCP(ctx)
+		a.reconcileMCP(ctx)
 		fmt.Printf("Removed MCP server %q\n", name)
 		return
 	}
