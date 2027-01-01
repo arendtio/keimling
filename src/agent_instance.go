@@ -621,16 +621,17 @@ func definitionPeersAllow(a, b AgentInstanceMeta) bool {
 }
 
 // agentsMayContact is true when either instance lists the other, their
-// definitions declare the contact, one spawned the other, or both belong to
-// the same team. A saved link works in both directions so the receiver can
-// reply.
+// definitions declare the contact, one is an ancestor or descendant of the
+// other through the spawner chain, or both belong to the same team. A saved
+// link works in both directions so the receiver can reply.
 func agentsMayContact(a, b AgentInstanceMeta) bool {
 	if a.ID == "" || b.ID == "" || a.ID == b.ID {
 		return false
 	}
-	// Lineage is contact: a spawner and the instance it started reach each
-	// other even when the peer link was never written.
-	if a.Spawner == b.ID || b.Spawner == a.ID {
+	// Lineage is contact: a spawner and its descendants reach each other even
+	// when the peer link was never written. Walking both chains keeps it
+	// bidirectional.
+	if lineageRelated(a, b) {
 		return true
 	}
 	if sameAgentTeam(a, b) {
@@ -640,6 +641,32 @@ func agentsMayContact(a, b AgentInstanceMeta) bool {
 		return true
 	}
 	return definitionPeersAllow(a, b)
+}
+
+// lineageRelated reports whether one instance is an ancestor or descendant of
+// the other. The visited set stops a corrupt metadata cycle.
+func lineageRelated(a, b AgentInstanceMeta) bool {
+	return hasAncestor(a, b.ID) || hasAncestor(b, a.ID)
+}
+
+func hasAncestor(start AgentInstanceMeta, ancestorID string) bool {
+	ancestorID = strings.TrimSpace(ancestorID)
+	if ancestorID == "" {
+		return false
+	}
+	seen := map[string]bool{strings.TrimSpace(start.ID): true}
+	for id := strings.TrimSpace(start.Spawner); id != "" && !seen[id]; {
+		if id == ancestorID {
+			return true
+		}
+		seen[id] = true
+		meta, err := readAgentInstanceMeta(id)
+		if err != nil {
+			return false
+		}
+		id = strings.TrimSpace(meta.Spawner)
+	}
+	return false
 }
 
 func sameAgentTeam(a, b AgentInstanceMeta) bool {
