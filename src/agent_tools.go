@@ -40,6 +40,8 @@ func (a *Agent) listCredentialsTool(argsJSON string) string {
 
 // chatExtraTools is the extra tool list on a chat request: loaded MCP tools,
 // the credential tool, and agent tools. The context view uses the same list.
+// Workspace tools (create_workspace, remove_workspace) are offered to every
+// caller; the instance grant decides whether an agent may run them.
 func (a *Agent) chatExtraTools() []map[string]any {
 	if a == nil {
 		return nil
@@ -47,9 +49,8 @@ func (a *Agent) chatExtraTools() []map[string]any {
 	extra := append(a.mcpToolDefs(), a.credentialToolDefs()...)
 	extra = append(extra, traceToolDefs()...)
 	extra = append(extra, a.agentExtraTools()...)
-	if strings.TrimSpace(a.Cfg.AgentInstanceID) == "" {
-		extra = append(extra, workspaceToolDefs()...)
-	}
+	extra = append(extra, workspaceToolDefs()...)
+	extra = append(extra, a.hostAPIToolDef())
 	if !a.Cfg.SkillsOff {
 		extra = append(extra, skillMarketToolDefs()...)
 	}
@@ -448,7 +449,7 @@ func (a *Agent) deliverThreadToAgent(meta AgentInstanceMeta, text string) string
 		fromName = strings.TrimSpace(tm.Title)
 	}
 	payload := map[string]string{"id": meta.ID, "text": text, "from": thread, "from_name": fromName, "workspace": ws, "kind": "thread"}
-	if _, _, err := postHostJSON("/api/agents/instances/message", payload); err == nil {
+	if _, _, err := a.postHostJSON("/api/agents/instances/message", payload); err == nil {
 		return fmt.Sprintf("Sent to %s: %s", meta.Name, text)
 	} else if !errors.Is(err, errNoHost) {
 		return "message_agent error: " + err.Error()
@@ -465,7 +466,7 @@ func (a *Agent) stopAgentTool(argsJSON string) string {
 	if err != nil {
 		return err.Error()
 	}
-	if _, _, err := postHostJSON("/api/agents/instances/stop", map[string]string{"id": meta.ID}); err == nil {
+	if _, _, err := a.postHostJSON("/api/agents/instances/stop", map[string]string{"id": meta.ID}); err == nil {
 		return "stopped " + meta.Name
 	} else if !errors.Is(err, errNoHost) {
 		return "stop_agent error: " + err.Error()
@@ -481,7 +482,7 @@ func (a *Agent) deleteAgentTool(argsJSON string) string {
 	if err != nil {
 		return err.Error()
 	}
-	if _, _, err := postHostJSON("/api/agents/instances/delete", map[string]string{"id": meta.ID}); err == nil {
+	if _, _, err := a.postHostJSON("/api/agents/instances/delete", map[string]string{"id": meta.ID}); err == nil {
 		return "deleted " + meta.Name
 	} else if !errors.Is(err, errNoHost) {
 		return "delete_agent error: " + err.Error()
@@ -532,7 +533,7 @@ func (a *Agent) controllableAgentArg(argsJSON, tool string) (AgentInstanceMeta, 
 }
 
 func (a *Agent) deliverThreadMessage(self AgentInstanceMeta, workspaceID, threadID, title, text string) string {
-	if err := deliverAgentTextToThread(self, workspaceID, threadID, text); err != nil {
+	if err := a.deliverAgentTextToThread(self, workspaceID, threadID, text); err != nil {
 		return "message_agent error: " + err.Error()
 	}
 	a.recordPeerSent(title, text)
@@ -568,12 +569,12 @@ func resolveThreadAddress(self AgentInstanceMeta, ref string) (workspaceID, thre
 	return "", "", "", false
 }
 
-func deliverAgentTextToThread(from AgentInstanceMeta, workspaceID, threadID, text string) error {
+func (a *Agent) deliverAgentTextToThread(from AgentInstanceMeta, workspaceID, threadID, text string) error {
 	name := strings.TrimSpace(from.Name)
 	if name == "" {
 		name = from.ID
 	}
-	if postThreadDeliver(workspaceID, threadID, name, from.ID, text) == nil {
+	if a.postThreadDeliver(workspaceID, threadID, name, from.ID, text) == nil {
 		return nil
 	}
 	return appendSessionItem(threadSessionPath(workspaceID, threadID), map[string]any{
@@ -584,10 +585,18 @@ func deliverAgentTextToThread(from AgentInstanceMeta, workspaceID, threadID, tex
 	})
 }
 
-func postThreadDeliver(workspaceID, threadID, fromName, fromID, text string) error {
+// postThreadDeliver delivers a message to a workspace thread through the host.
+// It authenticates with this caller's own credential, not the host secret.
+func (a *Agent) postThreadDeliver(workspaceID, threadID, fromName, fromID, text string) error {
 	base := strings.TrimRight(strings.TrimSpace(os.Getenv("KEIMLING_HOST")), "/")
-	secret := strings.TrimSpace(os.Getenv("KEIMLING_SECRET"))
-	if base == "" || secret == "" {
+	var token string
+	if a != nil {
+		if base == "" {
+			base = strings.TrimRight(strings.TrimSpace(a.HostURL), "/")
+		}
+		token = strings.TrimSpace(a.HostToken)
+	}
+	if base == "" || token == "" {
 		return fmt.Errorf("no host")
 	}
 	body, err := json.Marshal(map[string]string{
@@ -604,7 +613,7 @@ func postThreadDeliver(workspaceID, threadID, fromName, fromID, text string) err
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set(agentTokenHeader, token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {

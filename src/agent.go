@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,13 +16,19 @@ import (
 )
 
 type Agent struct {
-	Cfg                  Config
-	Client               *Client
-	Journal              *Journal
-	History              []json.RawMessage
-	Charter              *Charter
-	Skills               *SkillRegistry
-	MCP                  *MCPManager
+	Cfg     Config
+	Client  *Client
+	Journal *Journal
+	History []json.RawMessage
+	Charter *Charter
+	Skills  *SkillRegistry
+	MCP     *MCPManager
+	// HostToken is this worker's per-caller host API credential. The host sets
+	// it when the worker starts; HostURL is the loopback base and HostHandler
+	// the in-process host handler host_api calls. None of it is process env.
+	HostToken            string
+	HostURL              string
+	HostHandler          http.Handler
 	TaskActive           bool
 	TaskDone             bool
 	TaskBlocked          bool

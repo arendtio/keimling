@@ -43,8 +43,11 @@ type hostWorker struct {
 
 func (h *Host) publishLoopback() {
 	if base := strings.TrimSpace(h.baseURL); base != "" {
+		// Only the base URL is published. The access secret stays in this
+		// process (h.secret) and is never exported to the process environment:
+		// exec children inherit os.Environ, and agents call the host with their
+		// own per-caller credential instead of the secret.
 		_ = os.Setenv("KEIMLING_HOST", base)
-		_ = os.Setenv("KEIMLING_SECRET", h.secret)
 	}
 }
 
@@ -83,6 +86,15 @@ type Host struct {
 	baseURL        string // http://127.0.0.1:port this process serves
 	searchMu       sync.Mutex
 	searchJobs     map[string]*overviewSearchJob
+	// credOver is the mutex around credentials; credByToken maps an issued
+	// caller token to its identity, tokenByKey keeps one token per worker.
+	credMu      sync.Mutex
+	credByToken map[string]hostCredential
+	tokenByKey  map[string]string
+	// handlerOnce caches the host mux so in-process callers (host_api) use the
+	// same authorization path as network clients.
+	handlerOnce sync.Once
+	handler     http.Handler
 }
 
 func newHost(secret, configPath string) (*Host, error) {
@@ -199,6 +211,7 @@ func (h *Host) startWorkspace(workspaceID string) (*hostWorker, error) {
 	if err != nil {
 		return nil, err
 	}
+	h.bindWorkerCredential(agent, workspaceWorkerKey(workspaceID), hostCredential{Kind: "workspace", WorkspaceID: workspaceID})
 	srv := newAppServer(appServerOpts{AccessSecret: h.secret, Agent: agent})
 	w := &hostWorker{
 		Key: workspaceWorkerKey(workspaceID), Kind: "workspace", Ref: workspaceID, Root: meta.Root,
@@ -221,6 +234,7 @@ func (h *Host) startAgent(instanceID string) (*hostWorker, error) {
 	if err != nil {
 		return nil, err
 	}
+	h.bindWorkerCredential(agent, agentWorkerKey(instanceID), hostCredential{Kind: "agent", InstanceID: instanceID})
 	srv := newAppServer(appServerOpts{AccessSecret: h.secret, Agent: agent})
 	w := &hostWorker{
 		Key: agentWorkerKey(instanceID), Kind: "agent", Ref: instanceID, Root: ws.Root,
@@ -647,6 +661,11 @@ func (h *Host) proxy() http.Handler {
 }
 
 func (h *Host) Handler() http.Handler {
+	h.handlerOnce.Do(func() { h.handler = h.buildHandler() })
+	return h.handler
+}
+
+func (h *Host) buildHandler() http.Handler {
 	mux := http.NewServeMux()
 	ui, err := fsSubWebUI()
 	if err != nil {
@@ -666,7 +685,7 @@ func (h *Host) Handler() http.Handler {
 	})
 
 	auth := func(next http.HandlerFunc) http.Handler {
-		return h.requireSecret(next)
+		return h.requireHostAuth(next)
 	}
 	mux.Handle("/ui", auth(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -731,22 +750,26 @@ func fsSubWebUI() (fs.FS, error) {
 
 func (h *Host) requireSecret(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-		if got == "" {
-			got = strings.TrimSpace(r.Header.Get("X-Keimling-Access-Secret"))
-		}
-		if got == "" {
-			got = strings.TrimSpace(r.URL.Query().Get("access_secret"))
-		}
-		if subtle.ConstantTimeCompare([]byte(got), []byte(h.secret)) == 1 {
-			next(w, r)
+		if !h.secretMatchesRequest(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		next(w, r)
 	})
 }
 
+// secretMatchesRequest reports whether r carries the human/UI access secret
+// in one of its accepted places.
+func (h *Host) secretMatchesRequest(r *http.Request) bool {
+	got := accessSecretFromRequest(r)
+	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(h.secret)) == 1
+}
+
 func (h *Host) handleWorkspaces(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		h.handleWorkspaceCreate(w, r)
+		return
+	}
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -778,6 +801,31 @@ func (h *Host) handleWorkspaces(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, map[string]any{"current": cur, "workspaces": out})
+}
+
+// handleWorkspaceCreate registers an existing folder as a workspace. It is the
+// route behind the create_workspace tool grant (POST /api/workspaces).
+func (h *Host) handleWorkspaceCreate(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Root         string `json:"root"`
+		Name         string `json:"name"`
+		Instructions string `json:"instructions"`
+	}
+	if !decodeJSONBody(w, r, &body, 1<<16) {
+		return
+	}
+	ws, err := ensureWorkspaceNamed(body.Root, body.Name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(body.Instructions) != "" {
+		if ws, err = setWorkspaceInstructions(ws.ID, body.Instructions); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	writeJSON(w, map[string]any{"ok": true, "id": ws.ID, "name": ws.Name, "root": ws.Root, "instructions": ws.Instructions})
 }
 
 func (h *Host) handleHostThreads(w http.ResponseWriter, r *http.Request) {

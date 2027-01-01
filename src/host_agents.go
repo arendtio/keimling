@@ -400,6 +400,8 @@ func (h *Host) handleAgentDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// The instance credential dies with the instance.
+	h.revokeCredential(agentWorkerKey(id))
 	// A workspace a developer had for a worktree is a leftover once the folder
 	// and the instance are gone; drop it with the instance.
 	keep := map[string]bool{}

@@ -754,6 +754,21 @@ func specificCommand(cmd string) bool {
 
 func callCommands(name, args string) []string {
 	switch name {
+	case "host_api":
+		var x struct {
+			Method string `json:"method"`
+			Path   string `json:"path"`
+		}
+		if json.Unmarshal([]byte(args), &x) != nil {
+			return nil
+		}
+		method := strings.ToUpper(strings.TrimSpace(x.Method))
+		path := strings.TrimSpace(x.Path)
+		if method == "" || path == "" {
+			return nil
+		}
+		// The job must name the concrete route, for example POST /api/workspaces/hide.
+		return []string{method + " " + path}
 	case "exec":
 		var x struct {
 			Command string `json:"command"`

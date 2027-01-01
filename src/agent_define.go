@@ -203,7 +203,7 @@ func (a *Agent) spawnAgentTool(args string) string {
 	if err != nil {
 		return "spawn_agent error: " + err.Error()
 	}
-	started, body, err := postHostJSON("/api/agents/instances", map[string]any{
+	started, body, err := a.postHostJSON("/api/agents/instances", map[string]any{
 		"recipe_id":          rec.ID,
 		"name":               strings.TrimSpace(x.Name),
 		"path":               strings.TrimSpace(x.Path),
@@ -392,7 +392,7 @@ func (a *Agent) spawnTeamTool(args string) string {
 	if err != nil {
 		return "spawn_team error: " + err.Error()
 	}
-	started, body, err := postHostJSON("/api/agents/teams/spawn", map[string]string{
+	started, body, err := a.postHostJSON("/api/agents/teams/spawn", map[string]string{
 		"id":           team.ID,
 		"path":         strings.TrimSpace(x.Path),
 		"workspace_id": ws,
@@ -590,12 +590,21 @@ var errNoHost = fmt.Errorf("no host")
 
 var hostAPIClient = &http.Client{Timeout: 60 * time.Second}
 
-// postHostJSON asks the host to create and start an instance. errNoHost means
-// this process has no host to call, so the caller saves the instance itself.
-func postHostJSON(path string, payload any) (bool, []byte, error) {
+// postHostJSON asks the host to act for this caller (for example create and
+// start an instance). It authenticates with this worker's own credential in
+// X-Keimling-Agent-Token; the host access secret never leaves the host
+// process. errNoHost means no host is configured for this caller, so the
+// caller saves the instance itself.
+func (a *Agent) postHostJSON(path string, payload any) (bool, []byte, error) {
 	base := strings.TrimRight(strings.TrimSpace(os.Getenv("KEIMLING_HOST")), "/")
-	secret := strings.TrimSpace(os.Getenv("KEIMLING_SECRET"))
-	if base == "" || secret == "" {
+	if base == "" && a != nil {
+		base = strings.TrimRight(strings.TrimSpace(a.HostURL), "/")
+	}
+	token := ""
+	if a != nil {
+		token = strings.TrimSpace(a.HostToken)
+	}
+	if base == "" || token == "" {
 		return false, nil, errNoHost
 	}
 	body, err := json.Marshal(payload)
@@ -606,7 +615,7 @@ func postHostJSON(path string, payload any) (bool, []byte, error) {
 	if err != nil {
 		return false, nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set(agentTokenHeader, token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := hostAPIClient.Do(req)
 	if err != nil {

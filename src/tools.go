@@ -206,9 +206,11 @@ func executeToolWithEnv(ctx context.Context, name, args string, extraEnv []strin
 			if dir != "" {
 				cmd.Dir = dir
 			}
-			if len(extraEnv) > 0 || binDir != "" {
-				cmd.Env = commandEnv(extraEnv, binDir)
-			}
+			cmd.Env = commandEnv(extraEnv, binDir)
+		} else {
+			// The devcontainer command gets extraEnv via docker -e, so only the
+			// host environment is stripped here.
+			cmd.Env = commandEnv(nil, "")
 		}
 		// sudo prompts use /dev/tty during a separate credential refresh.
 		if dcCmd == nil && commandUsesSudo(x.Command) {

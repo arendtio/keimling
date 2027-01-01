@@ -447,6 +447,15 @@ func toolCommandLabel(name, args string) string {
 	if name == "list_agents" {
 		return "list_agents"
 	}
+	if name == "host_api" {
+		var a struct {
+			Method string `json:"method"`
+			Path   string `json:"path"`
+		}
+		if json.Unmarshal([]byte(args), &a) == nil && strings.TrimSpace(a.Path) != "" {
+			return strings.ToUpper(strings.TrimSpace(a.Method)) + " " + strings.TrimSpace(a.Path)
+		}
+	}
 	if name == "delegate" {
 		if label := delegateLabel(args); label != "" {
 			return label

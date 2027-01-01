@@ -24,9 +24,12 @@ func interactiveExec(ctx context.Context, shell, command string, timeout time.Du
 		if dir := threadDirFrom(ctx); dir != "" {
 			cmd.Dir = dir
 		}
-		if len(extraEnv) > 0 {
-			cmd.Env = overlayEnv(os.Environ(), extraEnv)
-		}
+		// commandEnv strips the host secret and agent token variables from
+		// the child, also for the interactive path.
+		cmd.Env = commandEnv(extraEnv, "")
+	} else {
+		// A devcontainer command gets extraEnv via docker -e; only strip here.
+		cmd.Env = commandEnv(nil, "")
 	}
 	return withFallbackNotice(interactiveExecCmd(ctx, cmd, shell, timeout), notice)
 }

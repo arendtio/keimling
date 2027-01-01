@@ -460,6 +460,8 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 		return a.createWorkspaceTool(item.Arguments), ""
 	case "remove_workspace":
 		return a.removeWorkspaceTool(item.Arguments), ""
+	case "host_api":
+		return a.hostAPITool(item.Arguments), ""
 	case "create_watch":
 		return a.createWatch(item.Arguments), ""
 	case "list_watches":

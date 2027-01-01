@@ -70,3 +70,11 @@ investments are precise text-based file editing, lightweight extensible skills,
 reliable agent and autopilot orchestration, and semantically structured,
 reversible context management. Powerful but heavyweight specialist capabilities
 belong in optional external integrations rather than in the core.
+
+## Host secret and caller identity (2026-01-01)
+
+- The host access secret lives only in the host process (and the operator's own configuration). `publishLoopback()` exports only `KEIMLING_HOST`; it does not write `KEIMLING_SECRET` into the process environment. `commandEnv` strips `KEIMLING_SECRET`, `KEIMLING_ACCESS_SECRET` and `KEIMLING_AGENT_TOKEN` from every child process (exec, interactive exec, devcontainer CLI, plugin hooks).
+- Every agent instance and workspace worker holds its own random credential issued by the host (`X-Keimling-Agent-Token`). The host resolves it per request to the instance's identity (instance id, definition, team, workspaces) or the workspace, and authorizes the route by looking up its capability in `apiCapabilityTable()` (`src/agent_access.go`) and checking it against the effective instance tool grant. Unknown or missing tokens get 401; valid tokens without the capability, or routes not in the table, get 403. The human/UI access secret is unchanged and keeps full rights.
+- The `host_api` tool executes in-process through the same host handler and the same authorization path.
+- **Honest limit:** a same-UID `exec` child can still inspect process memory (`/proc/<pid>/mem`), the host CLI arguments, or files the host can read. The isolation is not an OS sandbox; the goal is that an agent no longer needs the host secret and cannot read it from its environment.
+- `/run/secrets/keimling_secret`: the repository documents it as the Compose secret path for `KEIMLING_SECRET_FILE` (`Dockerfile` header comment, `commands.md`), and `envOrFile` (`src/envfile.go`) reads it. Nothing in the repository creates that file or sets its mode; a mode of 0644 comes from the external container/deployment setup and is not fixed here. Setting it to 0400/0600 belongs to the deployment owner.

@@ -59,6 +59,7 @@ func everyToolDefinition() []map[string]any {
 	extra = append(extra, traceToolDefs()...)
 	extra = append(extra, dataLangTools()...)
 	extra = append(extra, findToolsDef())
+	extra = append(extra, (&Agent{Cfg: Config{WorkspaceID: "w"}}).hostAPIToolDef())
 	return definitions(true, false, extra)
 }
 

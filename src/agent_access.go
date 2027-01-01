@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -47,6 +48,8 @@ func agentToolCatalog() []agentTool {
 		{Name: "web_search", Label: "Search the web"},
 		{Name: "list_credentials", Label: "List credentials"},
 		{Name: "change_workspace", Label: "Switch workspace"},
+		{Name: "create_workspace", Label: "Create workspace"},
+		{Name: "remove_workspace", Label: "Remove workspace"},
 		{Name: "create_watch", Label: "Create a watch"},
 		{Name: "list_watches", Label: "List watches"},
 		{Name: "cancel_watch", Label: "Cancel a watch"},
@@ -85,13 +88,123 @@ func agentToolGroups() []agentToolGroup {
 		{ID: "plan", Label: "Plan", Read: []string{}, Write: []string{"replace_plan", "update_plan", "finish_task"}},
 		{ID: "web", Label: "Web", Read: []string{"web_search"}, Write: []string{}},
 		{ID: "credentials", Label: "Credentials", Read: []string{"list_credentials"}, Write: []string{}},
-		{ID: "workspace", Label: "Workspace", Read: []string{}, Write: []string{"change_workspace"}},
+		{ID: "workspace", Label: "Workspace", Read: []string{}, Write: []string{"change_workspace", "create_workspace", "remove_workspace"}},
 		{ID: "watches", Label: "Watches", Read: []string{"list_watches"}, Write: []string{"create_watch", "cancel_watch"}},
 		{ID: "agents", Label: "Agents", Read: []string{"list_agents"}, Write: []string{"message_agent", "stop_agent", "delete_agent", "escalate"}},
 		{ID: "define", Label: "Define agents", Read: []string{"agent_instructions"}, Write: []string{"save_agent", "spawn_agent", "save_team", "spawn_team"}},
 		{ID: "models", Label: "Models", Read: []string{}, Write: []string{"delegate"}},
 		{ID: "desktop", Label: "Desktop", Read: []string{"camera_snapshot", "screen_frame", "screen_annotate"}, Write: []string{"screen_click", "screen_scroll", "screen_key", "screen_type", "screen_actions"}},
 	}
+}
+
+// apiRoute is one host API route a tool grant unlocks. Method and path form
+// the route key; Desc, Body and Effect feed the host_api tool description.
+type apiRoute struct {
+	Method string
+	Path   string
+	Desc   string
+	Body   string
+	Effect string // "read" or "write"
+}
+
+// apiCapability maps one catalog tool grant to the host API routes it unlocks.
+// It is the single table behind HTTP authorization, host_api's allowlist and
+// docs; the definition's tools list stays the only grant source.
+type apiCapability struct {
+	Tool   string
+	Routes []apiRoute
+}
+
+// apiCapabilityTable is the one place that says which API routes a tool grant
+// allows. Routes without an entry are not reachable with an agent credential.
+func apiCapabilityTable() []apiCapability {
+	post := func(path, desc, body string) apiRoute {
+		return apiRoute{Method: http.MethodPost, Path: path, Desc: desc, Body: body, Effect: "write"}
+	}
+	get := func(path, desc string) apiRoute {
+		return apiRoute{Method: http.MethodGet, Path: path, Desc: desc, Effect: "read"}
+	}
+	return []apiCapability{
+		{Tool: "create_workspace", Routes: []apiRoute{
+			post("/api/workspaces", "Register an existing folder as a workspace and optionally set its instructions", "{root, name, instructions}"),
+		}},
+		{Tool: "remove_workspace", Routes: []apiRoute{
+			post("/api/workspaces/hide", "Take a workspace out of the menu; its agents and watches stop and every file on disk stays", "{id}"),
+		}},
+		{Tool: "change_workspace", Routes: []apiRoute{
+			post("/api/workspaces/switch", "Switch the caller to another allowed workspace", "{id}"),
+		}},
+		{Tool: "list_agents", Routes: []apiRoute{
+			get("/api/agents/instances", "List agent instances (query: workspace=<id> or all=1)"),
+		}},
+		{Tool: "message_agent", Routes: []apiRoute{
+			post("/api/agents/instances/message", "Deliver text to an agent instance and wake it", "{id, text, from, from_name, workspace, kind}"),
+			post("/api/threads/deliver", "Deliver text to a workspace thread", "{workspace_id, thread_id, from_name, from_id, text}"),
+		}},
+		{Tool: "stop_agent", Routes: []apiRoute{
+			post("/api/agents/instances/stop", "Stop an agent instance; its run ends and it does not wake until messaged", "{id}"),
+		}},
+		{Tool: "delete_agent", Routes: []apiRoute{
+			post("/api/agents/instances/delete", "Delete an agent instance; the definition stays", "{id}"),
+		}},
+		{Tool: "save_agent", Routes: []apiRoute{
+			post("/api/agents/recipes", "Create an agent definition", "{name, instructions, tools, ...}"),
+			post("/api/agents/recipes/update", "Update an agent definition", "{id, ...}"),
+		}},
+		{Tool: "spawn_agent", Routes: []apiRoute{
+			post("/api/agents/instances", "Spawn an agent instance from a definition", "{recipe_id, name, path, workspace_id, team, spawner_id, peers}"),
+		}},
+		{Tool: "save_team", Routes: []apiRoute{
+			post("/api/agents/teams", "Save a team of definitions", "{name, definition_ids, counts, storage}"),
+		}},
+		{Tool: "spawn_team", Routes: []apiRoute{
+			post("/api/agents/teams/spawn", "Spawn every member of a team", "{id, path, workspace_id, spawner_id}"),
+		}},
+	}
+}
+
+// apiCapabilityForRoute returns the tool grants that unlock method+path. known
+// is false when no capability table entry covers the route.
+func apiCapabilityForRoute(method, path string) (caps []string, known bool) {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	path = strings.TrimSpace(path)
+	for _, entry := range apiCapabilityTable() {
+		for _, r := range entry.Routes {
+			if r.Method == method && r.Path == path {
+				caps = append(caps, entry.Tool)
+				known = true
+			}
+		}
+	}
+	return caps, known
+}
+
+// hostAPIRoutesForGrant lists every table route whose tool grant is granted.
+// The order is the table order. host_api's allowlist and description are
+// generated from this list, never from a second route table.
+func hostAPIRoutesForGrant(grant []string) []apiRoute {
+	var out []apiRoute
+	for _, entry := range apiCapabilityTable() {
+		if !toolNameGranted(grant, entry.Tool) {
+			continue
+		}
+		out = append(out, entry.Routes...)
+	}
+	return out
+}
+
+// chatToolGrant is the catalog tool set a plain workspace chat (no agent
+// instance) is offered: every catalog tool except the instance-only ones.
+func chatToolGrant() []string {
+	names := allAgentToolNames()
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if n == "escalate" || n == "change_workspace" {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 // mcpServerGrantID is the stored choice for one MCP server. It grants every
@@ -349,7 +462,7 @@ func toolNameGranted(grant []string, name string) bool {
 	if name == "set_agent_limit" {
 		name = "save_agent"
 	}
-	if name == "data_processing" || name == "data_processing_help" || name == "find_tools" {
+	if name == "data_processing" || name == "data_processing_help" || name == "find_tools" || name == "host_api" {
 		return true
 	}
 	if name == "mcp_tools" {

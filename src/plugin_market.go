@@ -941,11 +941,11 @@ func runOneHook(src pluginRecord, unit pluginUnit, code pluginCodeEntry, payload
 	cmd.Stdin = strings.NewReader(payload)
 	data := pluginDataDir(src.ID)
 	_ = os.MkdirAll(data, 0o700)
-	cmd.Env = append(os.Environ(),
-		"PLUGIN_ROOT="+unit.Root,
-		"PLUGIN_DATA="+data,
-		"KEIMLING_HOOK_EVENT="+code.Event,
-	)
+	cmd.Env = commandEnv([]string{
+		"PLUGIN_ROOT=" + unit.Root,
+		"PLUGIN_DATA=" + data,
+		"KEIMLING_HOOK_EVENT=" + code.Event,
+	}, "")
 	var output limitedBuffer
 	output.Limit = 4 << 10
 	cmd.Stdout = &output
@@ -1026,7 +1026,7 @@ func overlayEnv(base, extra []string) []string {
 }
 
 func commandEnv(extra []string, binDir string) []string {
-	env := append(os.Environ(), extra...)
+	env := stripAgentSecretEnv(append(os.Environ(), extra...))
 	if binDir == "" {
 		return env
 	}
@@ -1038,6 +1038,29 @@ func commandEnv(extra []string, binDir string) []string {
 		}
 	}
 	return append(env, "PATH="+binDir)
+}
+
+// agentSecretEnvNames are the environment variables an exec child must never
+// see: the host access secret and any per-instance agent token variable. The
+// host secret stays in the host process; agents call the host with their own
+// credential, which travels in a header, not in the environment.
+var agentSecretEnvNames = map[string]bool{
+	"KEIMLING_SECRET":        true,
+	"KEIMLING_ACCESS_SECRET": true,
+	agentTokenEnv:            true,
+}
+
+// stripAgentSecretEnv removes the secret variables from an environment list.
+func stripAgentSecretEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		key, _, _ := strings.Cut(kv, "=")
+		if agentSecretEnvNames[strings.TrimSpace(key)] {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 func startPluginAgent(sourceID, agentName, workspaceID string) (AgentInstanceMeta, error) {

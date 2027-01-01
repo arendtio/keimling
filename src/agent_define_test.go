@@ -280,8 +280,12 @@ func TestSpawnAgentAsksTheHostToStart(t *testing.T) {
 	}
 	var got map[string]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer secret" {
+		if r.Header.Get(agentTokenHeader) != "agent-tok" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("Authorization") != "" {
+			http.Error(w, "the host secret must not be sent by the agent", http.StatusBadRequest)
 			return
 		}
 		if r.URL.Path != "/api/agents/instances" {
@@ -299,7 +303,7 @@ func TestSpawnAgentAsksTheHostToStart(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("KEIMLING_HOST", srv.URL)
 	t.Setenv("KEIMLING_SECRET", "secret")
-	a := &Agent{Cfg: Config{WorkspaceID: ws.ID}}
+	a := &Agent{Cfg: Config{WorkspaceID: ws.ID}, HostToken: "agent-tok"}
 	out := a.runDefineAgentTool("spawn_agent", `{"definition":"`+rec.ID+`","name":"Runner"}`)
 	if !strings.Contains(out, "agent-host") || !strings.Contains(out, "started") {
 		t.Fatal(out)
