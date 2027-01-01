@@ -64,7 +64,9 @@ func addEscalation(agentID, agentName, text string) (Escalation, error) {
 }
 
 // listEscalations returns the newest entries first. A malformed line is skipped:
-// one broken write must not hide the rest.
+// one broken write must not hide the rest. It reads the file as it is: done
+// entries are kept, including ones the sidebar no longer shows (see
+// visibleEscalations).
 func listEscalations(limit int) []Escalation {
 	out := []Escalation{}
 	f, err := os.Open(escalationPath())
@@ -87,6 +89,36 @@ func listEscalations(limit int) []Escalation {
 	}
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// escalationDoneVisible is how long a done entry stays in the sidebar list
+// after it was marked done, so it can still be reopened. Older done entries
+// stay in escalations.jsonl; they are only hidden when the list is read.
+const escalationDoneVisible = 5 * time.Minute
+
+// visibleEscalations returns the entries the sidebar shows: everything open,
+// plus done entries whose done_at is younger than escalationDoneVisible. The
+// limit applies to the visible list, newest first.
+func visibleEscalations(limit int) []Escalation {
+	return visibleEscalationsAt(limit, time.Now().UTC())
+}
+
+// visibleEscalationsAt is visibleEscalations with an injectable clock. A done
+// entry whose done_at is exactly the window old counts as expired; a done entry
+// without done_at stays visible (nothing says when it was finished).
+func visibleEscalationsAt(limit int, now time.Time) []Escalation {
+	all := listEscalations(0)
+	out := []Escalation{}
+	for _, e := range all {
+		if e.Done && !e.DoneAt.IsZero() && now.Sub(e.DoneAt) >= escalationDoneVisible {
+			continue
+		}
+		out = append(out, e)
 	}
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
@@ -119,8 +151,10 @@ func markEscalationDone(id string, done bool) error {
 		return fmt.Errorf("unknown escalation %q", id)
 	}
 	var b strings.Builder
-	for _, e := range list {
-		line, err := json.Marshal(e)
+	// list is newest-first; write it oldest-first so the file keeps its append
+	// order and the next read still returns newest first.
+	for i := len(list) - 1; i >= 0; i-- {
+		line, err := json.Marshal(list[i])
 		if err != nil {
 			return err
 		}
@@ -165,13 +199,14 @@ func openEscalations() int {
 	return n
 }
 
-// handleEscalations serves the list the sidebar shows.
+// handleEscalations serves the list the sidebar shows: open entries and done
+// entries still inside the reopen window, at most 50 newest first.
 func (h *Host) handleEscalations(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	writeJSON(w, map[string]any{"escalations": listEscalations(50)})
+	writeJSON(w, map[string]any{"escalations": visibleEscalations(50)})
 }
 
 func escalationToolDefs() []map[string]any {

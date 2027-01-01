@@ -5140,6 +5140,8 @@
       if (sideTab === "agents" || sideTab === "now") loadAgentBoard();
       if (sideTab === "now") loadNowWatches();
       loadApprovals();
+      // "Needs you" also lists open escalations, so the Now tab refreshes them too.
+      if (sideTab === "now") loadEscalations();
       if (overviewIsOpen() && !overviewSearchActive()) loadOverview();
       if (artifactPane && !artifactPane.hidden) {
         if (sideTab === "gateways") loadGateways();
@@ -11864,6 +11866,7 @@
       loadAgentBoard();
       loadNowWatches();
       loadApprovals();
+      loadEscalations();
     }
     if (tab === "timings") {
       renderTimingsView();
@@ -12597,41 +12600,50 @@
       return;
     }
     list.forEach(function (e) {
-      var li = document.createElement("li");
-      li.className = "escalation-item" + (e.done ? " escalation-done" : "");
-      var open = document.createElement("button");
-      open.type = "button";
-      open.className = "escalation-open";
-      open.title = e.agent_id ? "Open this agent" : "";
-      var head = document.createElement("div");
-      head.className = "escalation-head";
-      var who = document.createElement("strong");
-      who.textContent = e.agent_name || e.agent_id || "agent";
-      var when = document.createElement("span");
-      when.className = "hint";
-      when.textContent = e.created_at ? new Date(e.created_at).toLocaleString() : "";
-      head.appendChild(who);
-      head.appendChild(when);
-      var body = document.createElement("div");
-      body.className = "escalation-body md-body";
-      body.innerHTML = renderAssistantHTML(e.text || "");
-      open.appendChild(head);
-      open.appendChild(body);
-      open.addEventListener("click", function () {
-        if (e.agent_id) attachAgent(e.agent_id);
-      });
-      li.appendChild(open);
-      var actions = document.createElement("div");
-      actions.className = "escalation-actions";
-      var toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "ghost";
-      toggle.textContent = e.done ? "Reopen" : "Done";
-      toggle.addEventListener("click", function () { setEscalationDone(e.id, !e.done); });
-      actions.appendChild(toggle);
-      li.appendChild(actions);
-      mount.appendChild(li);
+      mount.appendChild(escalationRow(e, e.done ? "Reopen" : "Done", function () {
+        setEscalationDone(e.id, !e.done);
+      }));
     });
+  }
+
+  // One escalation row, shared by the Escalations tab and the Now tab's
+  // "Needs you" list: head (name + time), markdown body, click opens the agent,
+  // and one action button whose label and handler the caller chooses.
+  function escalationRow(e, toggleLabel, onToggle) {
+    var li = document.createElement("li");
+    li.className = "escalation-item" + (e.done ? " escalation-done" : "");
+    var open = document.createElement("button");
+    open.type = "button";
+    open.className = "escalation-open";
+    open.title = e.agent_id ? "Open this agent" : "";
+    var head = document.createElement("div");
+    head.className = "escalation-head";
+    var who = document.createElement("strong");
+    who.textContent = e.agent_name || e.agent_id || "agent";
+    var when = document.createElement("span");
+    when.className = "hint";
+    when.textContent = e.created_at ? new Date(e.created_at).toLocaleString() : "";
+    head.appendChild(who);
+    head.appendChild(when);
+    var body = document.createElement("div");
+    body.className = "escalation-body md-body";
+    body.innerHTML = renderAssistantHTML(e.text || "");
+    open.appendChild(head);
+    open.appendChild(body);
+    open.addEventListener("click", function () {
+      if (e.agent_id) attachAgent(e.agent_id);
+    });
+    li.appendChild(open);
+    var actions = document.createElement("div");
+    actions.className = "escalation-actions";
+    var toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "ghost";
+    toggle.textContent = toggleLabel;
+    toggle.addEventListener("click", function () { onToggle(e); });
+    actions.appendChild(toggle);
+    li.appendChild(actions);
+    return li;
   }
 
   function setEscalationDone(id, done) {
@@ -12651,12 +12663,14 @@
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j && j.error) || r.status); return j; }); })
       .then(function (j) {
         var list = (j && j.escalations) || [];
+        nowEscalations = list;
         renderEscalations(list);
+        renderNeedsYou();
         var open = list.filter(function (e) { return !e.done; }).length;
         var btn = document.querySelector('#sidebar-tabs button[data-side="escalations"]');
         if (btn) btn.textContent = open ? "Escalations (" + open + ")" : "Escalations";
       })
-      .catch(function () { renderEscalations([]); });
+      .catch(function () { nowEscalations = []; renderEscalations([]); renderNeedsYou(); });
   }
 
   function openApproval(item) {
@@ -12690,52 +12704,74 @@
       .catch(function (err) { appendLive("\n[approvals] " + err + "\n"); });
   }
 
-  function renderApprovals(list) {
+  // The Now tab's "Needs you" list shows approvals and open escalations
+  // together; each fetch keeps its latest answer here so either refresh
+  // repaints the shared list and its counter.
+  var nowApprovals = [];
+  var nowEscalations = [];
+
+  function approvalRow(item) {
+    var li = document.createElement("li");
+    li.className = "escalation-item";
+    var open = document.createElement("button");
+    open.type = "button";
+    open.className = "escalation-open";
+    var head = document.createElement("div");
+    head.className = "escalation-head";
+    var who = document.createElement("strong");
+    who.textContent = item.name || item.ref || "waiting";
+    var tool = document.createElement("span");
+    tool.className = "hint";
+    tool.textContent = (item.tool || "approval") + (item.thread_id ? " · " + item.thread_id : "");
+    head.appendChild(who);
+    head.appendChild(tool);
+    var body = document.createElement("p");
+    body.textContent = item.reason || item.command || "Needs a decision.";
+    open.appendChild(head);
+    open.appendChild(body);
+    open.addEventListener("click", function () { openApproval(item); });
+    var actions = document.createElement("div");
+    actions.className = "escalation-actions";
+    var allow = document.createElement("button");
+    allow.type = "button";
+    allow.textContent = "Allow";
+    allow.addEventListener("click", function (ev) { ev.stopPropagation(); decideApproval(item, true); });
+    var deny = document.createElement("button");
+    deny.type = "button";
+    deny.className = "ghost";
+    deny.textContent = "Deny";
+    deny.addEventListener("click", function (ev) { ev.stopPropagation(); decideApproval(item, false); });
+    actions.appendChild(deny);
+    actions.appendChild(allow);
+    li.appendChild(open);
+    li.appendChild(actions);
+    return li;
+  }
+
+  // Paints the Now tab's "Needs you" list: approvals first (with Allow/Deny),
+  // then open escalations newest first (same row as the Escalations tab, with
+  // a Done button). The tab counter counts both.
+  function renderNeedsYou() {
     var mount = document.getElementById("now-approvals");
     var empty = document.getElementById("now-approvals-empty");
     if (!mount) return;
+    var openEscalations = nowEscalations.filter(function (e) { return !e.done; });
+    var total = nowApprovals.length + openEscalations.length;
     mount.textContent = "";
-    list = list || [];
-    if (empty) empty.hidden = list.length > 0;
+    if (empty) empty.hidden = total > 0;
     var btn = document.querySelector('#sidebar-tabs button[data-side="now"]');
-    if (btn) btn.textContent = list.length ? "Now (" + list.length + ")" : "Now";
-    list.forEach(function (item) {
-      var li = document.createElement("li");
-      li.className = "escalation-item";
-      var open = document.createElement("button");
-      open.type = "button";
-      open.className = "escalation-open";
-      var head = document.createElement("div");
-      head.className = "escalation-head";
-      var who = document.createElement("strong");
-      who.textContent = item.name || item.ref || "waiting";
-      var tool = document.createElement("span");
-      tool.className = "hint";
-      tool.textContent = (item.tool || "approval") + (item.thread_id ? " · " + item.thread_id : "");
-      head.appendChild(who);
-      head.appendChild(tool);
-      var body = document.createElement("p");
-      body.textContent = item.reason || item.command || "Needs a decision.";
-      open.appendChild(head);
-      open.appendChild(body);
-      open.addEventListener("click", function () { openApproval(item); });
-      var actions = document.createElement("div");
-      actions.className = "escalation-actions";
-      var allow = document.createElement("button");
-      allow.type = "button";
-      allow.textContent = "Allow";
-      allow.addEventListener("click", function (ev) { ev.stopPropagation(); decideApproval(item, true); });
-      var deny = document.createElement("button");
-      deny.type = "button";
-      deny.className = "ghost";
-      deny.textContent = "Deny";
-      deny.addEventListener("click", function (ev) { ev.stopPropagation(); decideApproval(item, false); });
-      actions.appendChild(deny);
-      actions.appendChild(allow);
-      li.appendChild(open);
-      li.appendChild(actions);
-      mount.appendChild(li);
+    if (btn) btn.textContent = total ? "Now (" + total + ")" : "Now";
+    nowApprovals.forEach(function (item) {
+      mount.appendChild(approvalRow(item));
     });
+    openEscalations.forEach(function (e) {
+      mount.appendChild(escalationRow(e, "Done", function () { setEscalationDone(e.id, true); }));
+    });
+  }
+
+  function renderApprovals(list) {
+    nowApprovals = list || [];
+    renderNeedsYou();
   }
 
   function loadApprovals() {
