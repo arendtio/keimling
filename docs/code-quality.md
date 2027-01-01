@@ -55,3 +55,21 @@ Useful external references for wording and metrics:
   and lazy secondary sidebar loading are the next architectural step.
 - `openRuntimeAgent` still builds the full runtime synchronously; splitting cheap metadata
   from lazy services remains open.
+
+## One retry policy for transient model API errors
+
+- Model API calls share one retry/backoff helper in `src/model_retry.go`: `withModelRetry`
+  with `modelRetry` (8 attempts including the first call, 1 s base delay doubling to a
+  30 s cap per wait = 91 s worst-case wait; a `Retry-After` header on 429/503 replaces the
+  step but is capped at 30 s). The progress line is
+  `API: transient error; retry n/N in <delay>` (`modelRetryProgress`).
+- Transient means HTTP 408/409/429/5xx, a failed Responses answer with `server_error`,
+  `rate_limit_exceeded` or `temporarily_unavailable`, a `retryableNetworkError`, or a
+  stream that closed before any content reached the caller. Everything else, including
+  errors after a stream already showed text (`nonRetryableError`), is returned at once.
+- Every model call path goes through the helper: `Respond` (all wire formats),
+  `respondFamily`/`oneShot`, `FilterOutput`, `Summarize`, `compactionAsk`, review
+  (`reviewDecision`, `reviewJSONDecision`), autopilot, delegate and web search. Do not
+  add another local retry loop; change the shared policy or add a case to the classifier.
+  MCP reconnect backoff (`src/mcp.go`) is a different domain and stays separate.
+- Requirements: `requirements/features/06-providers-and-models.md` REQ-PM-18.

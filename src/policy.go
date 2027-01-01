@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 )
 
 type Verdict struct {
@@ -636,13 +635,9 @@ func settleReview(agent, askHuman bool, decision, reason string, reviewErr error
 	return toolGate{Ask: true, Reason: reason}
 }
 
-// reviewBackoff is the pause before each retry of a failed reviewer call. A
-// short network hiccup must not end a work plan, so the reviewer is asked again
-// before the caller settles for a refusal.
-var reviewBackoff = []time.Duration{300 * time.Millisecond, 900 * time.Millisecond}
-
-// Review asks the reviewer model and retries a failed call with a short
-// backoff. The last error is returned; a canceled context stops the retries.
+// Review asks the reviewer model. Transient failures (network, 408/409/429,
+// 5xx, transient API codes, Retry-After) are retried by the shared model retry
+// policy inside the reviewer call; the caller settles only after that budget.
 func (c *Client) Review(ctx context.Context, model, policy, tool, args, cwd, purpose, trigger string, suspicion *SoftSuspicion, replace bool) (Verdict, error) {
 	return c.reviewApproval(ctx, model, policy, tool, args, cwd, purpose, trigger, suspicion, replace, false)
 }
@@ -653,26 +648,16 @@ func (c *Client) ReviewDecision(ctx context.Context, model, policy, tool, args, 
 	return c.reviewApproval(ctx, model, policy, tool, args, cwd, purpose, trigger, suspicion, replace, true)
 }
 
+// reviewApproval asks the reviewer model once; the reviewer call applies the
+// shared model retry policy, so settleReview asks the user or denies only after
+// the shared budget is exhausted.
 func (c *Client) reviewApproval(ctx context.Context, model, policy, tool, args, cwd, purpose, trigger string, suspicion *SoftSuspicion, replace, forceDecision bool) (Verdict, error) {
 	rules, evidence := reviewRulesAndEvidence(policy, tool, args, cwd, purpose, trigger, suspicion, replace)
 	user := evidence + "\nReturn only JSON: {\"decision\":\"approve\" or \"ask\",\"reason\":\"short English reason\"}."
-	decision := forceDecision || isDecisionFamily(c.BaseURL)
-	ask := func() (Verdict, error) {
-		if decision {
-			return c.reviewDecision(ctx, model, rules, evidence)
-		}
-		return c.reviewJSONDecision(ctx, model, rules, user)
+	if forceDecision || isDecisionFamily(c.BaseURL) {
+		return c.reviewDecision(ctx, model, rules, evidence)
 	}
-	verdict, err := ask()
-	for attempt := 0; err != nil && attempt < len(reviewBackoff); attempt++ {
-		select {
-		case <-ctx.Done():
-			return verdict, err
-		case <-time.After(reviewBackoff[attempt]):
-		}
-		verdict, err = ask()
-	}
-	return verdict, err
+	return c.reviewJSONDecision(ctx, model, rules, user)
 }
 
 func reviewRulesAndEvidence(policy, tool, args, cwd, purpose, trigger string, suspicion *SoftSuspicion, replace bool) (string, string) {
@@ -860,24 +845,27 @@ func (c *Client) reviewDecision(ctx context.Context, model, instructions, eviden
 	if err != nil {
 		return Verdict{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(b))
-	if err != nil {
-		return Verdict{}, err
-	}
-	c.apiAuth(req, family)
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return Verdict{}, err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return Verdict{}, err
-	}
-	if resp.StatusCode/100 != 2 {
-		return Verdict{}, fmt.Errorf("review HTTP %d: %s", resp.StatusCode, truncate(string(data), 200))
-	}
-	return parseDecisionVerdict(data)
+	return withModelRetry(ctx, func(attempt int) (Verdict, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(b))
+		if err != nil {
+			return Verdict{}, err
+		}
+		c.apiAuth(req, family)
+		resp, err := c.HTTP.Do(req)
+		if err != nil {
+			return Verdict{}, err
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return Verdict{}, &nonRetryableError{err}
+		}
+		if resp.StatusCode/100 != 2 {
+			msg := fmt.Sprintf("review HTTP %d: %s", resp.StatusCode, truncate(string(data), 200))
+			return Verdict{}, newModelHTTPError(msg, resp.StatusCode, resp.Header)
+		}
+		return parseDecisionVerdict(data)
+	})
 }
 
 func parseDecisionVerdict(data []byte) (Verdict, error) {
@@ -978,51 +966,54 @@ func (c *Client) reviewJSONDecision(ctx context.Context, model, instructions, us
 	}
 	c.pinOpenRouterProvider(payload)
 	b, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, "POST", c.endpoint("responses"), bytes.NewReader(b))
-	if err != nil {
-		return Verdict{}, err
-	}
-	c.authorize(req)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return Verdict{}, err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return Verdict{}, err
-	}
-	if resp.StatusCode/100 != 2 {
-		return Verdict{}, fmt.Errorf("review HTTP %d: %s", resp.StatusCode, truncate(string(data), 200))
-	}
-	var result struct {
-		Output []struct {
-			Type    string `json:"type"`
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"output"`
-		Usage *responseUsage `json:"usage"`
-	}
-	if err = json.Unmarshal(data, &result); err != nil {
-		return Verdict{}, err
-	}
-	if result.Usage != nil {
-		c.accountUsage("review", model, responseUsageToUsage(*result.Usage))
-	}
-	for _, item := range result.Output {
-		for _, part := range item.Content {
-			if part.Type == "output_text" {
-				var v Verdict
-				if json.Unmarshal([]byte(part.Text), &v) == nil && (v.Decision == "approve" || v.Decision == "ask") {
-					return v, nil
+	return withModelRetry(ctx, func(attempt int) (Verdict, error) {
+		req, err := http.NewRequestWithContext(ctx, "POST", c.endpoint("responses"), bytes.NewReader(b))
+		if err != nil {
+			return Verdict{}, err
+		}
+		c.authorize(req)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.HTTP.Do(req)
+		if err != nil {
+			return Verdict{}, err
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return Verdict{}, &nonRetryableError{err}
+		}
+		if resp.StatusCode/100 != 2 {
+			msg := fmt.Sprintf("review HTTP %d: %s", resp.StatusCode, truncate(string(data), 200))
+			return Verdict{}, newModelHTTPError(msg, resp.StatusCode, resp.Header)
+		}
+		var result struct {
+			Output []struct {
+				Type    string `json:"type"`
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"output"`
+			Usage *responseUsage `json:"usage"`
+		}
+		if err = json.Unmarshal(data, &result); err != nil {
+			return Verdict{}, err
+		}
+		if result.Usage != nil {
+			c.accountUsage("review", model, responseUsageToUsage(*result.Usage))
+		}
+		for _, item := range result.Output {
+			for _, part := range item.Content {
+				if part.Type == "output_text" {
+					var v Verdict
+					if json.Unmarshal([]byte(part.Text), &v) == nil && (v.Decision == "approve" || v.Decision == "ask") {
+						return v, nil
+					}
 				}
 			}
 		}
-	}
-	return Verdict{}, fmt.Errorf("invalid reviewer response")
+		return Verdict{}, fmt.Errorf("invalid reviewer response")
+	})
 }
 
 // agentPurposeTaskLimit caps the task text after the role prompt in the review

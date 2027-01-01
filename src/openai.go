@@ -338,19 +338,10 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 	}
 	b, _ := json.Marshal(reqBody)
 	c.builtChatBody = append([]byte(nil), b...)
-	req, err := http.NewRequestWithContext(ctx, "POST", c.endpoint("responses"), bytes.NewReader(b))
-	if err != nil {
-		return Response{}, err
-	}
-	c.authorize(req)
-	req.Header.Set("Content-Type", "application/json")
-	// Retry only transient server/provider failures. Retain the same immutable
-	// request body; do not append anything to conversation history until success.
-	var lastErr error
-	for attempt := 0; attempt <= 5; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return Response{}, err
-		}
+	// Retry only transient server/provider failures through the shared policy.
+	// Retain the same immutable request body; do not append anything to
+	// conversation history until success.
+	return withModelRetry(ctx, func(attempt int) (Response, error) {
 		request, e := http.NewRequestWithContext(ctx, "POST", c.endpoint("responses"), bytes.NewReader(b))
 		if e != nil {
 			return Response{}, e
@@ -361,67 +352,54 @@ func (c *Client) Respond(ctx context.Context, model, reasoning string, history [
 		streamHTTP.Timeout = 0 // Long-running streams use the task context for cancellation.
 		fireSendHook(ctx)
 		res, e := streamHTTP.Do(request)
-		retry := false
 		if e != nil {
 			if ctx.Err() != nil {
 				return Response{}, ctx.Err()
 			}
-			lastErr = e
-			retry = retryableNetworkError(e)
+			return Response{}, e
+		}
+		var data []byte
+		var readErr error
+		var streamed Response
+		if res.StatusCode/100 == 2 && strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "text/event-stream") {
+			streamed, readErr = c.readResponseStream(ctx, res.Body)
 		} else {
-			var data []byte
-			var readErr error
-			var streamed Response
-			if res.StatusCode/100 == 2 && strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "text/event-stream") {
-				streamed, readErr = c.readResponseStream(ctx, res.Body)
-			} else {
-				data, readErr = io.ReadAll(io.LimitReader(res.Body, 4<<20))
-			}
-			res.Body.Close()
-			if readErr != nil {
-				return Response{}, readErr
-			}
-			if res.StatusCode/100 != 2 {
-				lastErr = fmt.Errorf("Responses API HTTP %d at %s: %s", res.StatusCode, endpointDisplay(request.URL.String()), truncate(string(data), 1000))
-				retry = retryableCompactionStatus(res.StatusCode)
-			} else {
-				var out Response
-				if len(data) == 0 && streamed.Status != "" {
-					out = streamed
-				} else if e := json.Unmarshal(data, &out); e != nil {
-					return out, e
-				}
-				// Account every successful HTTP response once, including failed generations.
-				c.accountUsage("chat", model, responseUsageToUsage(out.Usage))
-				if out.Usage.InputTokens > 0 || out.Usage.OutputTokens > 0 {
-					c.LastMainUsage = MainUsage{Available: true, InputTokens: out.Usage.InputTokens, OutputTokens: out.Usage.OutputTokens, CachedTokens: out.Usage.InputDetails.CachedTokens, ReasoningTokens: out.Usage.OutputDetails.ReasoningTokens, EstimatedBefore: estimatedBefore}
-				}
-				if out.Status == "completed" {
-					return out, nil
-				}
-				lastErr = fmt.Errorf("Responses status=%s error=%s incomplete=%s", out.Status, string(out.Error), string(out.Incomplete))
-				if out.Status == "failed" {
-					var apiErr struct {
-						Code string `json:"code"`
-					}
-					_ = json.Unmarshal(out.Error, &apiErr)
-					retry = apiErr.Code == "server_error" || apiErr.Code == "rate_limit_exceeded" || apiErr.Code == "temporarily_unavailable"
-				}
-			}
+			data, readErr = io.ReadAll(io.LimitReader(res.Body, 4<<20))
 		}
-		if !retry || attempt == 5 {
-			return Response{}, lastErr
+		res.Body.Close()
+		if readErr != nil {
+			// A stream that broke after headers may already have shown text to
+			// the user; repeating the request would duplicate it.
+			return Response{}, &nonRetryableError{readErr}
 		}
-		delay := time.Second * time.Duration(1<<attempt)
-		fmt.Printf("\nAPI: transient error; retry %d/5 in %s\n", attempt+1, delay)
-		select {
-		case <-ctx.Done():
-			return Response{}, ctx.Err()
-		case <-time.After(delay):
+		if res.StatusCode/100 != 2 {
+			msg := fmt.Sprintf("Responses API HTTP %d at %s: %s", res.StatusCode, endpointDisplay(request.URL.String()), truncate(string(data), 1000))
+			return Response{}, newModelHTTPError(msg, res.StatusCode, res.Header)
 		}
-	}
-	return Response{}, lastErr
-
+		var out Response
+		if len(data) == 0 && streamed.Status != "" {
+			out = streamed
+		} else if e := json.Unmarshal(data, &out); e != nil {
+			return out, e
+		}
+		// Account every successful HTTP response once, including failed generations.
+		c.accountUsage("chat", model, responseUsageToUsage(out.Usage))
+		if out.Usage.InputTokens > 0 || out.Usage.OutputTokens > 0 {
+			c.LastMainUsage = MainUsage{Available: true, InputTokens: out.Usage.InputTokens, OutputTokens: out.Usage.OutputTokens, CachedTokens: out.Usage.InputDetails.CachedTokens, ReasoningTokens: out.Usage.OutputDetails.ReasoningTokens, EstimatedBefore: estimatedBefore}
+		}
+		if out.Status == "completed" {
+			return out, nil
+		}
+		msg := fmt.Sprintf("Responses status=%s error=%s incomplete=%s", out.Status, string(out.Error), string(out.Incomplete))
+		if out.Status == "failed" {
+			var apiErr struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(out.Error, &apiErr)
+			return Response{}, newModelCodeError(msg, apiErr.Code)
+		}
+		return Response{}, errors.New(msg)
+	})
 }
 
 // pinOpenRouterProvider adds OpenRouter's provider routing object so a pinned
@@ -630,79 +608,61 @@ func (c *Client) Summarize(ctx context.Context, model, source string, targetToke
 	defer cancel()
 	client := *c.HTTP
 	client.Timeout = 0 // per-attempt context handles timeout; do not inherit the 180s global limit
-	var lastErr error
-	for attempt := 1; attempt <= 3; attempt++ {
-		if err := overallCtx.Err(); err != nil {
-			return "", err
-		}
+	summary, err := withModelRetry(overallCtx, func(attempt int) (string, error) {
 		attemptCtx, attemptCancel := context.WithTimeout(overallCtx, 4*time.Minute)
+		defer attemptCancel()
 		req, err := http.NewRequestWithContext(attemptCtx, "POST", c.endpoint("responses"), bytes.NewReader(b))
 		if err != nil {
-			attemptCancel()
 			return "", err
 		}
 		c.authorize(req)
 		req.Header.Set("Content-Type", "application/json")
 		res, err := client.Do(req)
 		if err != nil {
-			attemptCancel()
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
-			lastErr = err
-			if !retryableNetworkError(err) {
-				return "", err
+			return "", err
+		}
+		data, readErr := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+		res.Body.Close()
+		if readErr != nil {
+			return "", &nonRetryableError{readErr}
+		}
+		if res.StatusCode/100 != 2 {
+			msg := fmt.Sprintf("Summarization HTTP %d: %s", res.StatusCode, truncate(string(data), 500))
+			return "", newModelHTTPError(msg, res.StatusCode, res.Header)
+		}
+		var parsed Response
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			return "", err
+		}
+		if parsed.Status != "completed" {
+			return "", fmt.Errorf("summarization status %s", parsed.Status)
+		}
+		var parts []string
+		for _, raw := range parsed.Output {
+			var i Item
+			if json.Unmarshal(raw, &i) != nil {
+				continue
 			}
-		} else {
-			data, readErr := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-			res.Body.Close()
-			attemptCancel()
-			if readErr != nil {
-				lastErr = readErr
-			} else if res.StatusCode/100 != 2 {
-				lastErr = fmt.Errorf("Summarization HTTP %d: %s", res.StatusCode, truncate(string(data), 500))
-				if !retryableCompactionStatus(res.StatusCode) {
-					return "", lastErr
+			for _, part := range i.Content {
+				if part.Type == "output_text" {
+					parts = append(parts, part.Text)
 				}
-			} else {
-				var parsed Response
-				if err := json.Unmarshal(data, &parsed); err != nil {
-					return "", err
-				}
-				if parsed.Status != "completed" {
-					return "", fmt.Errorf("summarization status %s", parsed.Status)
-				}
-				var parts []string
-				for _, raw := range parsed.Output {
-					var i Item
-					if json.Unmarshal(raw, &i) != nil {
-						continue
-					}
-					for _, part := range i.Content {
-						if part.Type == "output_text" {
-							parts = append(parts, part.Text)
-						}
-					}
-				}
-				summary := strings.TrimSpace(strings.Join(parts, "\n"))
-				if summary == "" {
-					return "", fmt.Errorf("summarization returned no text")
-				}
-				c.accountUsage("compaction", model, responseUsageToUsage(parsed.Usage))
-				return summary, nil
 			}
 		}
-		if attempt < 3 {
-			fmt.Printf("\nContext: transient compaction error (attempt %d/3); retrying…\n", attempt)
-			delay := time.Duration(1<<attempt) * time.Second
-			select {
-			case <-overallCtx.Done():
-				return "", overallCtx.Err()
-			case <-time.After(delay):
-			}
+		summary := strings.TrimSpace(strings.Join(parts, "\n"))
+		if summary == "" {
+			return "", fmt.Errorf("summarization returned no text")
 		}
+		c.accountUsage("compaction", model, responseUsageToUsage(parsed.Usage))
+		return summary, nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("compaction failed: %w", err)
 	}
-	return "", fmt.Errorf("compaction failed after 3 attempts: %w", lastErr)
+	return summary, nil
 }
 
 // retryableNetworkError handles failures before an HTTP response arrives, including
@@ -723,10 +683,6 @@ func retryableNetworkError(err error) bool {
 	return errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET)
 }
 
-func retryableCompactionStatus(status int) bool {
-	return status == 408 || status == 409 || status == 429 || status >= 500
-}
-
 // FilterOutput returns a task-focused, lossy extraction for a large tool transcript.
 // No filesystem archive is created. A failure returns an error so the caller can
 // preserve the original output rather than silently discarding useful diagnostics.
@@ -739,46 +695,49 @@ func (c *Client) FilterOutput(ctx context.Context, model, task, command, focus, 
 	payload := map[string]any{"model": model, "store": false, "instructions": instructions, "input": []map[string]any{{"role": "user", "content": question}}, "max_output_tokens": 512}
 	c.pinOpenRouterProvider(payload)
 	data, _ := json.Marshal(payload)
-	req, e := http.NewRequestWithContext(ctx, "POST", c.endpoint("responses"), bytes.NewReader(data))
-	if e != nil {
-		return "", e
-	}
-	c.authorize(req)
-	req.Header.Set("Content-Type", "application/json")
-	res, e := c.HTTP.Do(req)
-	if e != nil {
-		return "", e
-	}
-	defer res.Body.Close()
-	body, e := io.ReadAll(io.LimitReader(res.Body, 2<<20))
-	if e != nil {
-		return "", e
-	}
-	if res.StatusCode/100 != 2 {
-		return "", fmt.Errorf("filter HTTP %d: %s", res.StatusCode, truncate(string(body), 300))
-	}
-	var parsed Response
-	if e = json.Unmarshal(body, &parsed); e != nil {
-		return "", e
-	}
-	if parsed.Status != "completed" {
-		return "", fmt.Errorf("filter status: %s", parsed.Status)
-	}
-	var parts []string
-	for _, raw := range parsed.Output {
-		var item Item
-		if json.Unmarshal(raw, &item) == nil {
-			for _, part := range item.Content {
-				if part.Type == "output_text" {
-					parts = append(parts, part.Text)
+	return withModelRetry(ctx, func(attempt int) (string, error) {
+		req, e := http.NewRequestWithContext(ctx, "POST", c.endpoint("responses"), bytes.NewReader(data))
+		if e != nil {
+			return "", e
+		}
+		c.authorize(req)
+		req.Header.Set("Content-Type", "application/json")
+		res, e := c.HTTP.Do(req)
+		if e != nil {
+			return "", e
+		}
+		defer res.Body.Close()
+		body, e := io.ReadAll(io.LimitReader(res.Body, 2<<20))
+		if e != nil {
+			return "", &nonRetryableError{e}
+		}
+		if res.StatusCode/100 != 2 {
+			msg := fmt.Sprintf("filter HTTP %d: %s", res.StatusCode, truncate(string(body), 300))
+			return "", newModelHTTPError(msg, res.StatusCode, res.Header)
+		}
+		var parsed Response
+		if e = json.Unmarshal(body, &parsed); e != nil {
+			return "", e
+		}
+		if parsed.Status != "completed" {
+			return "", fmt.Errorf("filter status: %s", parsed.Status)
+		}
+		var parts []string
+		for _, raw := range parsed.Output {
+			var item Item
+			if json.Unmarshal(raw, &item) == nil {
+				for _, part := range item.Content {
+					if part.Type == "output_text" {
+						parts = append(parts, part.Text)
+					}
 				}
 			}
 		}
-	}
-	text := strings.TrimSpace(strings.Join(parts, "\n"))
-	if text == "" {
-		return "", fmt.Errorf("empty filtered output")
-	}
-	c.accountUsage("filter", model, responseUsageToUsage(parsed.Usage))
-	return text, nil
+		text := strings.TrimSpace(strings.Join(parts, "\n"))
+		if text == "" {
+			return "", fmt.Errorf("empty filtered output")
+		}
+		c.accountUsage("filter", model, responseUsageToUsage(parsed.Usage))
+		return text, nil
+	})
 }

@@ -88,35 +88,38 @@ func (c *Client) speechScriptAsk(ctx context.Context, model, input string) (stri
 		"input":             []map[string]any{{"role": "user", "content": input}},
 		"max_output_tokens": compactionOutputCeiling(input, 16384),
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("responses"), bytes.NewReader(payload))
-	if err != nil {
-		return "", err
-	}
-	c.authorize(req)
-	req.Header.Set("Content-Type", "application/json")
-	res, err := c.HTTP.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	if err != nil {
-		return "", err
-	}
-	if res.StatusCode/100 != 2 {
-		return "", fmt.Errorf("speech rewrite HTTP %d: %s", res.StatusCode, truncate(string(data), 300))
-	}
-	var parsed Response
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return "", err
-	}
-	if parsed.Status != "completed" {
-		return "", fmt.Errorf("speech rewrite status %s", parsed.Status)
-	}
-	text := strings.TrimSpace(responseText(parsed))
-	if text == "" {
-		return "", fmt.Errorf("speech rewrite returned no text")
-	}
-	c.accountUsage("speech_rewrite", model, responseUsageToUsage(parsed.Usage))
-	return text, nil
+	return withModelRetry(ctx, func(attempt int) (string, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("responses"), bytes.NewReader(payload))
+		if err != nil {
+			return "", err
+		}
+		c.authorize(req)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := c.HTTP.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer res.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+		if err != nil {
+			return "", &nonRetryableError{err}
+		}
+		if res.StatusCode/100 != 2 {
+			msg := fmt.Sprintf("speech rewrite HTTP %d: %s", res.StatusCode, truncate(string(data), 300))
+			return "", newModelHTTPError(msg, res.StatusCode, res.Header)
+		}
+		var parsed Response
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			return "", err
+		}
+		if parsed.Status != "completed" {
+			return "", fmt.Errorf("speech rewrite status %s", parsed.Status)
+		}
+		text := strings.TrimSpace(responseText(parsed))
+		if text == "" {
+			return "", fmt.Errorf("speech rewrite returned no text")
+		}
+		c.accountUsage("speech_rewrite", model, responseUsageToUsage(parsed.Usage))
+		return text, nil
+	})
 }

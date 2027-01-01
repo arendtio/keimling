@@ -56,54 +56,57 @@ func (c *Client) Pilot(ctx context.Context, model, reasoning, objective, report,
 	request := map[string]any{"model": model, "store": false, "input": []map[string]string{{"role": "user", "content": input}}, "tool_choice": "none", "reasoning": map[string]any{"effort": reasoning}, "instructions": instructions}
 	c.pinOpenRouterProvider(request)
 	payload, _ := json.Marshal(request)
-	req, e := http.NewRequestWithContext(ctx, "POST", c.endpoint("responses"), bytes.NewReader(payload))
-	if e != nil {
-		return PilotDecision{}, e
-	}
-	c.authorize(req)
-	req.Header.Set("Content-Type", "application/json")
-	res, e := c.HTTP.Do(req)
-	if e != nil {
-		return PilotDecision{}, e
-	}
-	defer res.Body.Close()
-	data, e := io.ReadAll(io.LimitReader(res.Body, 2<<20))
-	if e != nil {
-		return PilotDecision{}, e
-	}
-	if res.StatusCode/100 != 2 {
-		return PilotDecision{}, fmt.Errorf("autopilot HTTP %d: %s", res.StatusCode, truncate(string(data), 600))
-	}
-	var out Response
-	if e = json.Unmarshal(data, &out); e != nil {
-		return PilotDecision{}, e
-	}
-	c.accountUsage("autopilot", model, responseUsageToUsage(out.Usage))
-	if out.Status == "failed" || out.Status == "incomplete" {
-		return PilotDecision{}, fmt.Errorf("autopilot response status %s", out.Status)
-	}
-	var lastErr error
-	for _, r := range out.Output {
-		var item Item
-		if json.Unmarshal(r, &item) != nil {
-			continue
+	return withModelRetry(ctx, func(attempt int) (PilotDecision, error) {
+		req, e := http.NewRequestWithContext(ctx, "POST", c.endpoint("responses"), bytes.NewReader(payload))
+		if e != nil {
+			return PilotDecision{}, e
 		}
-		for _, p := range item.Content {
-			if p.Type != "output_text" {
+		c.authorize(req)
+		req.Header.Set("Content-Type", "application/json")
+		res, e := c.HTTP.Do(req)
+		if e != nil {
+			return PilotDecision{}, e
+		}
+		defer res.Body.Close()
+		data, e := io.ReadAll(io.LimitReader(res.Body, 2<<20))
+		if e != nil {
+			return PilotDecision{}, &nonRetryableError{e}
+		}
+		if res.StatusCode/100 != 2 {
+			msg := fmt.Sprintf("autopilot HTTP %d: %s", res.StatusCode, truncate(string(data), 600))
+			return PilotDecision{}, newModelHTTPError(msg, res.StatusCode, res.Header)
+		}
+		var out Response
+		if e = json.Unmarshal(data, &out); e != nil {
+			return PilotDecision{}, e
+		}
+		c.accountUsage("autopilot", model, responseUsageToUsage(out.Usage))
+		if out.Status == "failed" || out.Status == "incomplete" {
+			return PilotDecision{}, fmt.Errorf("autopilot response status %s", out.Status)
+		}
+		var lastErr error
+		for _, r := range out.Output {
+			var item Item
+			if json.Unmarshal(r, &item) != nil {
 				continue
 			}
-			dec, e := parsePilotDecision(p.Text)
-			if e != nil {
-				lastErr = e
-				continue
+			for _, p := range item.Content {
+				if p.Type != "output_text" {
+					continue
+				}
+				dec, e := parsePilotDecision(p.Text)
+				if e != nil {
+					lastErr = e
+					continue
+				}
+				return dec, nil
 			}
-			return dec, nil
 		}
-	}
-	if lastErr != nil {
-		return PilotDecision{}, lastErr
-	}
-	return PilotDecision{}, fmt.Errorf("autopilot returned no valid JSON decision")
+		if lastErr != nil {
+			return PilotDecision{}, lastErr
+		}
+		return PilotDecision{}, fmt.Errorf("autopilot returned no valid JSON decision")
+	})
 }
 
 // parsePilotDecision reads the supervisor's JSON answer, with or without a

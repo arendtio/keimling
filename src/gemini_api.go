@@ -34,7 +34,12 @@ func (c *Client) respondGemini(ctx context.Context, model, instructions string, 
 	}
 	if res.StatusCode/100 == 2 && strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "text/event-stream") {
 		defer res.Body.Close()
-		return c.readGeminiStream(model, res.Body)
+		out, err := c.readGeminiStream(model, res.Body)
+		if err != nil && !emptyStreamAnswer(err) {
+			// Text may already have streamed to the user; do not repeat the call.
+			return Response{}, &nonRetryableError{err}
+		}
+		return out, err
 	}
 	data, err := chatReadAnswer(res, apiGemini)
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type speechTestFrame struct {
@@ -295,6 +296,7 @@ func TestSpeechEndpointRewritesTextBeforeSynthesis(t *testing.T) {
 }
 
 func TestSpeechRewriteFailureIsReported(t *testing.T) {
+	useModelRetry(t, modelRetryConfig{MaxAttempts: 2, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond})
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
