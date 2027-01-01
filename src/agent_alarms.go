@@ -373,6 +373,54 @@ func watchActive(w AgentWatch, now time.Time) bool {
 	return !w.FiredAt.IsZero() || !w.FireAt.Add(missedWakeMaxAge).Before(now)
 }
 
+// watchListCanWake reports whether a chat's watch list holds at least one
+// watch that can still wake it. The rule is watchActive over every watch kind,
+// so a pending time watch counts as well as a running process watch.
+func watchListCanWake(list []AgentWatch, now time.Time) bool {
+	for _, w := range list {
+		if watchActive(w, now) {
+			return true
+		}
+	}
+	return false
+}
+
+// watchFileCanWake reads one chat's watch file and reports whether it holds a
+// watch that can still wake the chat. A missing file means no watches; an
+// unreadable or malformed file counts as none too, the same way threadWakeDue
+// and agentWatchNeedsProcess treat a read error.
+func watchFileCanWake(path string, now time.Time) bool {
+	list, err := readWatches(path)
+	if err != nil {
+		return false
+	}
+	return watchListCanWake(list, now)
+}
+
+// threadWaitingMap is the response-only "waiting" field of GET /api/threads:
+// thread id → "watch" for every thread whose watches can still wake it. It is
+// derived from the thread watch files on each request and never stored in
+// ThreadMeta or thread.json.
+func threadWaitingMap(workspaceID string, list []ThreadMeta, now time.Time) map[string]string {
+	waiting := map[string]string{}
+	for _, th := range list {
+		if watchFileCanWake(threadWatchesPath(workspaceID, th.ID), now) {
+			waiting[th.ID] = "watch"
+		}
+	}
+	return waiting
+}
+
+// instanceWaitingMap is the same response-only "waiting" field for an agent
+// instance's fixed main thread, read from the agent instance's watch file.
+func instanceWaitingMap(instanceID string, now time.Time) map[string]string {
+	waiting := map[string]string{}
+	if watchFileCanWake(agentInstanceWatchesPath(instanceID), now) {
+		waiting["main"] = "watch"
+	}
+	return waiting
+}
+
 // threadWakeDue reports a due time watch of one thread without touching it.
 func threadWakeDue(workspaceID, threadID string, now time.Time) bool {
 	list, err := readWatches(threadWatchesPath(workspaceID, threadID))

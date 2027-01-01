@@ -18,10 +18,10 @@ function section(start, end) {
 const code = [
   "const THREAD_RECENT_LIMIT = 12;",
   section("  function visibleThreads(", "  function chatRefAddress("),
-  section("  var threadListDrawn = \"\";", "  function renderThreadList("),
+  section("  var threadListDrawn = \"\";", "  function loadThreads("),
 ].join("\n");
 
-function makeList(threads, running) {
+function makeList(threads, running, waiting) {
   class El {
     constructor(tag) {
       this.tag = tag;
@@ -47,6 +47,9 @@ function makeList(threads, running) {
     threadShowAllEl: showAllBtn,
     threadListHintEl: hint,
     threadsCache: threads,
+    threadsWaiting: waiting || {},
+    threadsListState: "idle",
+    agentState: "idle",
     threadsShowAll: false,
     threadsSearchActive: false,
     currentThreadID: "newer",
@@ -110,4 +113,66 @@ test("few threads hide the show all controls", () => {
   const list = makeList(rows, []);
   assert.equal(list.showAllBtn.hidden, true);
   assert.equal(list.hint.hidden, true);
+});
+
+test("a chat with active watches shows the yellow waiting lamp and tooltip", () => {
+  const list = makeList(rows, [], { older: "watch" });
+  const lamp = lampOf(list, "older");
+  assert.equal(lamp.className, "thread-status waiting");
+  assert.equal(lamp.title, "Waiting for a watch");
+  assert.equal(lampOf(list, "newer").className, "thread-status");
+  assert.equal(lampOf(list, "newer").title, "");
+});
+
+test("a running chat keeps the green lamp even with active watches", () => {
+  const list = makeList(rows, ["older"], { older: "watch" });
+  const lamp = lampOf(list, "older");
+  assert.equal(lamp.className, "thread-status running");
+  assert.equal(lamp.title, "");
+});
+
+test("stopping keeps its lamp over a waiting chat", () => {
+  const list = makeList(rows, [], { older: "watch" });
+  list.context.stoppingThreadID = "older";
+  list.context.renderThreadListFromCache();
+  const lamp = lampOf(list, "older");
+  assert.equal(lamp.className, "thread-status stopping");
+  assert.equal(lamp.title, "Stopping");
+});
+
+test("a chat with only disabled watches has no waiting flag and stays idle", () => {
+  const list = makeList(rows, [], {});
+  assert.equal(lampOf(list, "older").className, "thread-status");
+  assert.equal(lampOf(list, "older").title, "");
+});
+
+test("toggling the watch flag redraws the lamp", () => {
+  const list = makeList(rows, [], {});
+  assert.equal(lampOf(list, "older").className, "thread-status");
+  list.context.threadsWaiting = { older: "watch" };
+  list.context.renderThreadListFromCache();
+  assert.equal(lampOf(list, "older").className, "thread-status waiting");
+  assert.equal(lampOf(list, "older").title, "Waiting for a watch");
+  list.context.threadsWaiting = {};
+  list.context.renderThreadListFromCache();
+  assert.equal(lampOf(list, "older").className, "thread-status");
+  assert.equal(lampOf(list, "older").title, "");
+});
+
+test("renderThreadList stores payload.waiting and resets it on each payload", () => {
+  const list = makeList(rows, [], {});
+  list.context.renderThreadList({ threads: rows, current: "newer", state: "idle", waiting: { older: "watch" } });
+  assert.equal(lampOf(list, "older").className, "thread-status waiting");
+  list.context.renderThreadList({ threads: rows, current: "newer", state: "idle" });
+  assert.equal(lampOf(list, "older").className, "thread-status");
+});
+
+test("a running chat while an agent is open stays running, not waiting", () => {
+  const list = makeList(rows, ["older"], { older: "watch" });
+  list.context.currentAgentInstanceID = "agent-1";
+  list.context.renderThreadListFromCache();
+  // The green lamp stays suppressed while an agent is open (existing behaviour),
+  // but a running chat never falls back to the waiting lamp.
+  assert.equal(lampOf(list, "older").className, "thread-status");
+  assert.equal(lampOf(list, "older").title, "");
 });
