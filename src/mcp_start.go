@@ -18,10 +18,8 @@ import (
 // The command often waits on a sign-in, so a short limit stops it too soon.
 const mcpScriptTimeout = 5 * time.Minute
 
-// mcpStartGate is process wide. Every workspace worker opens its own MCP
-// manager, but the MCP servers and their start hook are shared by the whole
-// process, so a successful start is reused instead of running again when
-// another workspace is opened.
+// mcpStartGate is process wide. MCP servers belong to the process, so a
+// successful start is reused instead of running again for another call.
 var mcpStartGate struct {
 	mu  sync.Mutex
 	cmd string

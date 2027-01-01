@@ -20,6 +20,10 @@ func TestMain(m *testing.M) {
 		fakeMCPServer()
 		os.Exit(0)
 	}
+	if os.Getenv("KEIMLING_FAKE_MCP") == "count" {
+		fakeCountingMCPServer()
+		os.Exit(0)
+	}
 	dir, err := os.MkdirTemp("", "keimling-test-data-")
 	if err != nil {
 		panic(err)

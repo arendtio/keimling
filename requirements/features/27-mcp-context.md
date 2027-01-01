@@ -82,3 +82,43 @@
 - **Fit criterion:** Turning a server off in MCP settings writes the name into config.json, not into the file that defines the server, and the list shows it as off. Its tools are absent from the next model request and a call to one of them does not run. Turning it on connects it again. The same two steps work for a plugin server, and that plugin's mcp.json is unchanged. The state is the same after a restart. Removing the server clears its recorded choice.
 - **Priority:** shall
 - **Status:** confirmed
+
+## REQ-MCP-10 One server instance per Keimling process
+
+- **Bin:** explicit requirement
+- **Statement:** Each configured MCP server shall exist once per Keimling process. In UI/server mode the host shall create and start one MCP manager when the process starts and share it with every workspace worker, agent-instance worker and definition-test worker. Opening or closing a workspace, starting an agent instance, switching the attached worker, evicting an idle worker or running a delegate or realtime call shall not start, close or reconnect an MCP server. The start script and the initial connect pass shall run once per process. The manager shall close once when the process ends.
+- **Origin:** User, 2027-01-01 (quote: "Keimling die STD IO Server immer nur in einer Instanz startet" and "nur weil irgendwo ein neuer Agent gestartet wird oder ein Workspace-Wechsel oder so, sollen ja nicht alle neu gestartet werden" and "jede MCP-Server-Instanz nur einmal geben").
+- **Rationale:** A server process belongs to the installation, not to one worker. Restarting it on every worker open or eviction drops sessions and costs startup time for no reason.
+- **Fit criterion:** With one configured stdio server, opening a second workspace, an agent instance and evicting a worker leave the same connected client and the process start count of the server at one. Each worker points at the host's manager. StopAll closes the manager once.
+- **Priority:** shall
+- **Status:** confirmed
+
+## REQ-MCP-11 Settings list every configured server with a status
+
+- **Bin:** explicit requirement
+- **Statement:** The MCP settings list and the side list shall contain every configured server from all sources, including disabled and plugin servers, at all times: before and while the start script runs, during the initial connect and later. Each entry shall carry a status: starting for an enabled server that is not connected yet, connected, error with its message, or disabled. The empty message shall appear only when no server is configured.
+- **Origin:** User, 2027-01-01 (quote: "in den Settings ich die MCP-Server gar nicht sehe, solange sie nicht gestartet sind" and "sollten die da immer aufgelistet sein, alle konfigurierten, dann vielleicht mit irgendwie einem Statusfeld, wo man sieht, der startet gerade noch").
+- **Rationale:** A server that is missing from the settings while it boots looks unconfigured. The user wants to see that it is still starting.
+- **Fit criterion:** With a configured server whose start script is still running, the list shows it as starting and the side list says it is starting. A disabled server shows as off and a connected server as before.
+- **Priority:** shall
+- **Status:** confirmed
+
+## REQ-MCP-12 Restart a server only on purpose
+
+- **Bin:** explicit requirement
+- **Statement:** Besides the process start, a server shall restart only on an explicit manual reload all, an explicit per-server reload, a configuration change of that one server, an OAuth token renewal, or a retry of a transient connect failure. Plugin changes, removing one server, CLI add or remove and saving the start script shall reconcile by diff: start added or changed servers, close removed ones and leave unchanged connected servers untouched.
+- **Origin:** User, 2027-01-01 (quote: "dass ein einzelner Server mal irgendwie durchgestartet wird, okay, aber alle Server neu starten finde ich äußerst irritierend" and "das Neustarten von einzelnen Services sollte auf Minimal begrenzt sein").
+- **Rationale:** A change to one server or a plugin must not interrupt every other connected server.
+- **Fit criterion:** Removing or changing one server leaves another connected server with the same client, no reload log line and no new process. The manual Reload all still replaces every server.
+- **Priority:** shall
+- **Status:** confirmed
+
+## REQ-MCP-13 Retry only transient connect failures
+
+- **Bin:** explicit requirement
+- **Statement:** A failed connect shall be classified before a retry is scheduled. Only transient failures shall be retried with the existing backoff: dial or connection errors, timeouts, refused or reset connections, a server process not ready or closed during the handshake, HTTP 5xx and 429 for remote servers. Permanent failures shall stay in error without an automatic retry until the user fixes the configuration or reloads: invalid configuration, command or executable not found, before-script failure, start-script failure (which the retry loop must not run again), sign-in required or authorization rejected without a usable refresh token, unsupported transport, other 4xx answers.
+- **Origin:** User, 2027-01-01 (quote: "Aber ansonsten sollte er eigentlich nur beim Start neu gestartet werden. Und wenn er auf einen Fehler läuft ... was für eine Kategorie von Fehler das ist.").
+- **Rationale:** Retrying a broken configuration or a failed script forever hides the real failure and repeats expensive setup work.
+- **Fit criterion:** A validation error, a missing executable, a failed before script and a failed start script schedule no retry and leave the start script running only once. A server answering 503 is retried and connects once it is up. A process that exits during the handshake is retried.
+- **Priority:** shall
+- **Status:** confirmed

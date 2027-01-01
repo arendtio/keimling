@@ -10971,6 +10971,7 @@
       var usable = s.status === "connected" && !s.error && !needs;
       if (s.status === "disabled") meta.textContent = "Off";
       else if (needs) meta.textContent = "Needs sign-in";
+      else if (s.status === "starting") meta.textContent = "Starting…";
       else if (usable) meta.textContent = "Usable";
       else meta.textContent = "Not usable";
       li.appendChild(name);
@@ -11020,7 +11021,7 @@
     else if (s.source === "config") from = " · config.json";
     else if (s.source === "plugin") from = " · plugin " + (s.source_name || "");
     return {
-      line: (s.transport || "") + " · " + (s.disabled ? "off" : (s.status || "")) + from + authNote +
+      line: (s.transport || "") + " · " + (s.disabled ? "off" : (s.status === "starting" ? "starting…" : (s.status || ""))) + from + authNote +
         (errText ? " — " + errText : "") +
         (s.tools && s.tools.length ? " · " + s.tools.length + " tools" : ""),
       errText: errText,
@@ -11042,7 +11043,7 @@
     if (!list || !s) return;
     if (title) title.textContent = s.name || "Details";
     var note = mcpServerNote(s);
-    if (meta) meta.textContent = (s.transport || "") + " · " + (s.status || "") + note.from + (note.errText ? " — " + note.errText : "");
+    if (meta) meta.textContent = (s.transport || "") + " · " + (s.status === "starting" ? "starting…" : (s.status || "")) + note.from + (note.errText ? " — " + note.errText : "");
     var before = document.getElementById("mcp-before");
     if (before && document.activeElement !== before) before.value = s.before || "";
     list.innerHTML = "";

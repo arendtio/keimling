@@ -9,7 +9,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"reflect"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +30,7 @@ type mcpToolRoute struct {
 type MCPServerStatus struct {
 	Name       string   `json:"name"`
 	Transport  string   `json:"transport"`
-	Status     string   `json:"status"` // connected | error | disabled
+	Status     string   `json:"status"` // starting | connected | error | disabled
 	Error      string   `json:"error,omitempty"`
 	Tools      []string `json:"tools,omitempty"`
 	Allow      []string `json:"allow,omitempty"`
@@ -60,15 +63,21 @@ type mcpSession struct {
 }
 
 // MCPManager holds backend MCP clients (stdio/HTTP/SSE). The browser never talks to MCP servers.
+// There is one manager per Keimling process: the host creates it at start and
+// hands the same pointer to every worker.
 type MCPManager struct {
 	mu          sync.RWMutex
 	sessions    map[string]*mcpSession
+	configured  map[string]MCPServerConfig
 	routes      map[string]mcpToolRoute
 	defs        []map[string]any
 	loaded      map[string]struct{}
 	sources     map[string]string
 	sourceNames map[string]string
 	logs        map[string]*mcpLogBuf
+	// connLocks serializes connect and close work for one server, so a
+	// reconcile cannot start the same server twice at once. Guarded by mu.
+	connLocks map[string]*sync.Mutex
 	// oauthMu guards oauthLocks. One refresh per server, so a rotated
 	// refresh token is not presented twice.
 	oauthMu    sync.Mutex
@@ -105,6 +114,85 @@ const (
 type mcpRetry struct {
 	Next  time.Time
 	Delay time.Duration
+}
+
+// mcpPermanentError marks a connect failure that must not be retried
+// automatically. The message stays what the user and the log see.
+type mcpPermanentError struct {
+	err error
+}
+
+func (e mcpPermanentError) Error() string {
+	if e.err == nil {
+		return ""
+	}
+	return e.err.Error()
+}
+
+func (e mcpPermanentError) Unwrap() error { return e.err }
+
+func permanentMCPError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return mcpPermanentError{err: err}
+}
+
+var mcpHTTPStatusPattern = regexp.MustCompile(`status (\d{3})`)
+
+func mcpHTTPStatus(msg string) (int, bool) {
+	m := mcpHTTPStatusPattern.FindStringSubmatch(msg)
+	if len(m) != 2 {
+		return 0, false
+	}
+	code, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, false
+	}
+	return code, true
+}
+
+// mcpConnectErrorRetryable decides whether a failed connect may be retried
+// automatically. Permanent failures (invalid config, missing executable, script
+// failure, sign-in required or rejected without a usable refresh token,
+// unsupported transport, other 4xx HTTP answers) stay in error until the user
+// acts. Transient failures (dial errors, timeouts, refused/reset connections,
+// a server not ready or closed during the handshake, HTTP 5xx/429) are retried
+// with the backoff in scheduleRetry.
+func mcpConnectErrorRetryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var perm mcpPermanentError
+	if errors.As(err, &perm) {
+		return false
+	}
+	if mcpAuthRejected(err) {
+		return false
+	}
+	var execErr *exec.Error
+	if errors.As(err, &execErr) || errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "unsupported transport") || strings.Contains(msg, "invalid url") {
+		return false
+	}
+	if code, ok := mcpHTTPStatus(err.Error()); ok {
+		return code == 429 || code >= 500
+	}
+	return true
+}
+
+func (m *MCPManager) setRetry(name string, retryable bool) {
+	if retryable {
+		m.scheduleRetry(name)
+		return
+	}
+	m.clearRetry(name)
 }
 
 func (m *MCPManager) scheduleRetry(name string) {
@@ -192,9 +280,71 @@ func (l *mcpLogBuf) String() string {
 
 func NewMCPManager() *MCPManager {
 	return &MCPManager{
-		sessions: map[string]*mcpSession{},
-		routes:   map[string]mcpToolRoute{},
+		sessions:   map[string]*mcpSession{},
+		configured: map[string]MCPServerConfig{},
+		routes:     map[string]mcpToolRoute{},
 	}
+}
+
+func (m *MCPManager) serverLock(name string) *sync.Mutex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.connLocks == nil {
+		m.connLocks = map[string]*sync.Mutex{}
+	}
+	if m.connLocks[name] == nil {
+		m.connLocks[name] = &sync.Mutex{}
+	}
+	return m.connLocks[name]
+}
+
+// closeServer closes one server's client and forgets its session and retry.
+func (m *MCPManager) closeServer(name string) {
+	if m == nil {
+		return
+	}
+	lock := m.serverLock(name)
+	lock.Lock()
+	defer lock.Unlock()
+	m.mu.Lock()
+	if s := m.sessions[name]; s != nil && s.client != nil {
+		_ = s.client.Close()
+	}
+	delete(m.sessions, name)
+	delete(m.retry, name)
+	m.mu.Unlock()
+}
+
+func copyMCPConfigs(in map[string]MCPServerConfig) map[string]MCPServerConfig {
+	out := make(map[string]MCPServerConfig, len(in))
+	for name, cfg := range in {
+		out[name] = cloneMCPConfig(cfg)
+	}
+	return out
+}
+
+func cloneMCPConfig(cfg MCPServerConfig) MCPServerConfig {
+	cfg.Args = append([]string(nil), cfg.Args...)
+	cfg.AllowTools = append([]string(nil), cfg.AllowTools...)
+	if cfg.Env != nil {
+		env := make(map[string]string, len(cfg.Env))
+		for k, v := range cfg.Env {
+			env[k] = v
+		}
+		cfg.Env = env
+	}
+	if cfg.Headers != nil {
+		h := make(map[string]string, len(cfg.Headers))
+		for k, v := range cfg.Headers {
+			h[k] = v
+		}
+		cfg.Headers = h
+	}
+	if cfg.OAuth != nil {
+		o := *cfg.OAuth
+		cfg.OAuth = &o
+	}
+	return cfg
 }
 
 func (m *MCPManager) Close() {
@@ -224,13 +374,16 @@ func (m *MCPManager) ReconnectOne(ctx context.Context, name string, cfg MCPServe
 	if m == nil {
 		return
 	}
+	lock := m.serverLock(name)
+	lock.Lock()
+	defer lock.Unlock()
 	m.logLine(name, "reload")
 	m.mu.Lock()
 	if s := m.sessions[name]; s != nil && s.client != nil {
 		_ = s.client.Close()
 		s.client = nil
 	}
-	delete(m.sessions, name)
+	m.sessions[name] = &mcpSession{name: name, cfg: cloneMCPConfig(cfg), status: "starting"}
 	m.mu.Unlock()
 	if !cfg.Disabled {
 		if err := m.runStart(ctx, false); err != nil {
@@ -241,6 +394,17 @@ func (m *MCPManager) ReconnectOne(ctx context.Context, name string, cfg MCPServe
 	}
 	m.connectOne(ctx, name, cfg)
 	m.rebuildIndex()
+}
+
+func (m *MCPManager) sessionSnapshotByName(name string) (*mcpSession, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s := m.sessions[name]
+	if s == nil {
+		return nil, false
+	}
+	cp := *s
+	return &cp, true
 }
 
 func (m *MCPManager) serverLog(name string) *mcpLogBuf {
@@ -288,25 +452,43 @@ func (m *MCPManager) connectAll(ctx context.Context, configs map[string]MCPServe
 	if m == nil {
 		return
 	}
-	startErr := m.runStart(ctx, forceStart)
+	m.setConfiguredServers(configs)
 	names := make([]string, 0, len(configs))
 	for name := range configs {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	// Every configured server is listed from the first moment, with the
+	// "starting" status until its connect pass decides connected or error.
+	m.mu.Lock()
+	for _, name := range names {
+		cfg := configs[name]
+		if s := m.sessions[name]; s == nil {
+			m.sessions[name] = &mcpSession{name: name, cfg: cloneMCPConfig(cfg), status: "starting"}
+		}
+	}
+	m.mu.Unlock()
+	startErr := m.runStart(ctx, forceStart)
 	for _, name := range names {
 		cfg := configs[name]
 		if !cfg.Disabled && startErr != nil {
 			m.noteBlocked(name, cfg, startErr)
 			continue
 		}
-		m.connectOne(ctx, name, cfg)
+		m.connectOneLocked(ctx, name, cfg)
 	}
 	m.rebuildIndex()
 }
 
+func (m *MCPManager) connectOneLocked(ctx context.Context, name string, cfg MCPServerConfig) {
+	lock := m.serverLock(name)
+	lock.Lock()
+	defer lock.Unlock()
+	m.connectOne(ctx, name, cfg)
+}
+
 func (m *MCPManager) noteBlocked(name string, cfg MCPServerConfig, err error) {
-	sess := &mcpSession{name: name, cfg: cfg, status: "error"}
+	sess := &mcpSession{name: name, cfg: cloneMCPConfig(cfg), status: "error"}
 	if err != nil {
 		sess.err = err.Error()
 		m.logLine(name, sess.err)
@@ -314,9 +496,9 @@ func (m *MCPManager) noteBlocked(name string, cfg MCPServerConfig, err error) {
 	m.mu.Lock()
 	m.sessions[name] = sess
 	m.mu.Unlock()
-	if !cfg.Disabled {
-		m.scheduleRetry(name)
-	}
+	// A blocked start is a permanent error and waits for a user action; the
+	// retry loop must not run the failed start script again.
+	m.clearRetry(name)
 }
 
 func (m *MCPManager) connectOne(ctx context.Context, name string, cfg MCPServerConfig) {
@@ -327,13 +509,14 @@ func (m *MCPManager) connectOne(ctx context.Context, name string, cfg MCPServerC
 		m.mu.Unlock()
 	}
 	fail := func(err error) {
+		sess.status = "error"
 		if err != nil {
 			sess.err = err.Error()
 			m.logLine(name, sess.err)
 		}
 		store()
 		if !sess.cfg.Disabled {
-			m.scheduleRetry(name)
+			m.setRetry(name, mcpConnectErrorRetryable(err))
 		}
 	}
 	if cfg.Disabled {
@@ -343,7 +526,7 @@ func (m *MCPManager) connectOne(ctx context.Context, name string, cfg MCPServerC
 		return
 	}
 	if err := cfg.validate(); err != nil {
-		fail(err)
+		fail(permanentMCPError(err))
 		return
 	}
 	if before := strings.TrimSpace(cfg.Before); before != "" {
@@ -353,14 +536,14 @@ func (m *MCPManager) connectOne(ctx context.Context, name string, cfg MCPServerC
 			return runShellCommand(ctx, before)
 		}()
 		if err != nil {
-			fail(fmt.Errorf("before script failed: %w", err))
+			fail(permanentMCPError(fmt.Errorf("before script failed: %w", err)))
 			return
 		}
 	}
 	cfg, err := prepareMCPConnection(ctx, name, cfg)
 	if err != nil {
 		sess.cfg = cfg
-		fail(err)
+		fail(permanentMCPError(err))
 		return
 	}
 	sess.cfg = cfg
@@ -383,7 +566,7 @@ func (m *MCPManager) connectOne(ctx context.Context, name string, cfg MCPServerC
 	if mcpAuthRejected(err) && oauthCanRefresh(cfg.OAuth) {
 		renewed, rerr := prepareMCPConnectionMode(cctx, name, cfg, true)
 		if rerr != nil {
-			fail(rerr)
+			fail(permanentMCPError(rerr))
 			return
 		}
 		cfg, sess.cfg = renewed, renewed
@@ -637,25 +820,27 @@ func sortedKeys(m map[string]string) []string {
 	return keys
 }
 
-func (m *MCPManager) Status() []MCPServerStatus {
-	if m == nil {
-		return nil
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	names := make([]string, 0, len(m.sessions))
-	for name := range m.sessions {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	out := make([]MCPServerStatus, 0, len(names))
-	for _, name := range names {
-		s := m.sessions[name]
-		st := MCPServerStatus{
+func (m *MCPManager) sessionStatusesLocked() map[string]MCPServerStatus {
+	out := make(map[string]MCPServerStatus, len(m.sessions))
+	for name, s := range m.sessions {
+		if s == nil {
+			continue
+		}
+		status := s.status
+		errText := s.err
+		if status == "starting" && s.cfg.Disabled {
+			status = "disabled"
+		}
+		var tools []string
+		for _, t := range s.tools {
+			tools = append(tools, mcpExposedName(name, t.Name))
+		}
+		out[name] = MCPServerStatus{
 			Name:       name,
 			Transport:  s.cfg.transportKind(),
-			Status:     s.status,
-			Error:      s.err,
+			Status:     status,
+			Error:      errText,
+			Tools:      tools,
 			Command:    s.cfg.Command,
 			Args:       append([]string(nil), s.cfg.Args...),
 			Cwd:        s.cfg.Cwd,
@@ -663,21 +848,92 @@ func (m *MCPManager) Status() []MCPServerStatus {
 			Before:     s.cfg.Before,
 			Note:       s.cfg.Note,
 			Disabled:   s.cfg.Disabled,
-			Grant:      mcpServerGrantID(name),
 			Auth:       s.cfg.authKind(),
 			OAuth:      s.cfg.oauthState(time.Now()),
-			Source:     m.sources[name],
-			SourceName: m.sourceNames[name],
+			EnvKeys:    sortedKeys(s.cfg.Env),
+			HeaderKeys: sortedKeys(s.cfg.Headers),
+			Allow:      append([]string(nil), s.cfg.AllowTools...),
 		}
-		for _, t := range s.tools {
-			st.Tools = append(st.Tools, mcpExposedName(name, t.Name))
-		}
-		st.EnvKeys = sortedKeys(s.cfg.Env)
-		st.HeaderKeys = sortedKeys(s.cfg.Headers)
-		st.Allow = append([]string(nil), s.cfg.AllowTools...)
-		out = append(out, st)
 	}
 	return out
+}
+
+func mergeMCPStatus(configured map[string]MCPServerConfig, sources, sourceNames map[string]string, sessions map[string]MCPServerStatus) []MCPServerStatus {
+	seen := map[string]bool{}
+	names := make([]string, 0, len(sessions)+len(configured))
+	for name := range sessions {
+		seen[name] = true
+		names = append(names, name)
+	}
+	for name := range configured {
+		if !seen[name] {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	out := make([]MCPServerStatus, 0, len(names))
+	for _, name := range names {
+		if st, ok := sessions[name]; ok {
+			st.Grant = mcpServerGrantID(name)
+			st.Source = sources[name]
+			st.SourceName = sourceNames[name]
+			out = append(out, st)
+			continue
+		}
+		cfg := configured[name]
+		status := "starting"
+		if cfg.Disabled {
+			status = "disabled"
+		}
+		out = append(out, MCPServerStatus{
+			Name:       name,
+			Transport:  cfg.transportKind(),
+			Status:     status,
+			Command:    cfg.Command,
+			Args:       append([]string(nil), cfg.Args...),
+			Cwd:        cfg.Cwd,
+			URL:        cfg.URL,
+			Before:     cfg.Before,
+			Note:       cfg.Note,
+			Disabled:   cfg.Disabled,
+			Grant:      mcpServerGrantID(name),
+			Auth:       cfg.authKind(),
+			OAuth:      cfg.oauthState(time.Now()),
+			Source:     sources[name],
+			SourceName: sourceNames[name],
+			EnvKeys:    sortedKeys(cfg.Env),
+			HeaderKeys: sortedKeys(cfg.Headers),
+			Allow:      append([]string(nil), cfg.AllowTools...),
+		})
+	}
+	return out
+}
+
+// Status lists the servers this manager knows: configured servers and sessions.
+func (m *MCPManager) Status() []MCPServerStatus {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	configured := m.configured
+	sources := m.sources
+	sourceNames := m.sourceNames
+	sessions := m.sessionStatusesLocked()
+	m.mu.RUnlock()
+	return mergeMCPStatus(configured, sources, sourceNames, sessions)
+}
+
+// StatusWith lists the given loaded configuration beside the manager's
+// sessions, so the settings list always shows every configured server without
+// touching the reconcile baseline in m.configured.
+func (m *MCPManager) StatusWith(configs map[string]MCPServerConfig, sources, sourceNames map[string]string) []MCPServerStatus {
+	if m == nil {
+		return mergeMCPStatus(configs, sources, sourceNames, nil)
+	}
+	m.mu.RLock()
+	sessions := m.sessionStatusesLocked()
+	m.mu.RUnlock()
+	return mergeMCPStatus(configs, sources, sourceNames, sessions)
 }
 
 // mcpCallTimeout is the harness limit for one MCP tool call. A server job may
@@ -888,7 +1144,43 @@ func (m *MCPManager) setServerSources(sources, names map[string]string) {
 	m.mu.Unlock()
 }
 
+// setConfigured records every loaded server beside where it came from and is
+// the baseline Reconcile diffs against.
+func (m *MCPManager) setConfigured(configs map[string]MCPServerConfig, sources, names map[string]string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.configured = copyMCPConfigs(configs)
+	m.sources = sources
+	m.sourceNames = names
+	m.mu.Unlock()
+}
+
+func (m *MCPManager) setConfiguredServers(configs map[string]MCPServerConfig) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.configured = copyMCPConfigs(configs)
+	m.mu.Unlock()
+}
+
 func (a *Agent) reloadMCP(ctx context.Context) {
+	if a == nil {
+		return
+	}
+	configs, sources, names := loadMCPServers(a.Cfg.ConfigPath)
+	m := a.ensureMCP()
+	m.setConfigured(configs, sources, names)
+	m.setStartScript(readMCPStart(a.Cfg.ConfigPath))
+	m.Reload(ctx, configs)
+}
+
+// reconcileMCP aligns the shared manager with the current configuration.
+// Unchanged connected servers keep their session; added or changed ones
+// reconnect; removed ones close.
+func (a *Agent) reconcileMCP(ctx context.Context) {
 	if a == nil {
 		return
 	}
@@ -896,18 +1188,18 @@ func (a *Agent) reloadMCP(ctx context.Context) {
 	m := a.ensureMCP()
 	m.setServerSources(sources, names)
 	m.setStartScript(readMCPStart(a.Cfg.ConfigPath))
-	m.Reload(ctx, configs)
+	m.Reconcile(ctx, configs)
 }
 
-// startMCP connects the servers when a worker opens. The start hook is process
-// wide, so opening another workspace reuses a start that already succeeded.
+// startMCP connects the servers in the CLI or oneshot process, where one agent
+// is the whole process. The host starts its shared manager once instead.
 func (a *Agent) startMCP(ctx context.Context) {
 	if a == nil {
 		return
 	}
 	configs, sources, names := loadMCPServers(a.Cfg.ConfigPath)
 	m := a.ensureMCP()
-	m.setServerSources(sources, names)
+	m.setConfigured(configs, sources, names)
 	m.setStartScript(readMCPStart(a.Cfg.ConfigPath))
 	m.beginStart()
 	defer m.finishStart()
@@ -997,13 +1289,69 @@ func (a *Agent) reconnectMCP(ctx context.Context, name string) {
 	}
 	configs, sources, names := loadMCPServers(a.Cfg.ConfigPath)
 	m := a.ensureMCP()
-	m.setServerSources(sources, names)
+	m.setConfigured(configs, sources, names)
 	m.setStartScript(readMCPStart(a.Cfg.ConfigPath))
 	cfg, ok := configs[name]
 	if !ok {
 		return
 	}
 	m.ReconnectOne(ctx, name, cfg)
+}
+
+// mcpConfigSameConnection compares the connection-relevant configuration of
+// two server entries. OAuth tokens are left out: a token refresh must not look
+// like a config change and restart a server.
+func mcpConfigSameConnection(a, b MCPServerConfig) bool {
+	a.OAuth = nil
+	b.OAuth = nil
+	return reflect.DeepEqual(a, b)
+}
+
+// Reconcile brings the manager in line with a loaded config snapshot:
+// newly added or changed servers connect, removed ones close, and unchanged
+// connected servers stay untouched (same client, no reload log line).
+func (m *MCPManager) Reconcile(ctx context.Context, configs map[string]MCPServerConfig) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	prev := m.configured
+	m.configured = copyMCPConfigs(configs)
+	m.mu.Unlock()
+	// Close servers that are no longer configured.
+	m.mu.RLock()
+	var sessionNames []string
+	for name := range m.sessions {
+		sessionNames = append(sessionNames, name)
+	}
+	m.mu.RUnlock()
+	sort.Strings(sessionNames)
+	for _, name := range sessionNames {
+		if _, ok := configs[name]; !ok {
+			m.closeServer(name)
+		}
+	}
+	// Start added or changed servers.
+	names := make([]string, 0, len(configs))
+	for name := range configs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		cfg := configs[name]
+		oldCfg, existed := prev[name]
+		_, hasSession := m.sessionSnapshotByName(name)
+		if !existed || !mcpConfigSameConnection(oldCfg, cfg) || !hasSession {
+			m.ReconnectOne(ctx, name, cfg)
+			continue
+		}
+		// A failed start script blocks every enabled server. Once a reconcile
+		// follows a successful start, those servers are tried again.
+		if s, ok := m.sessionSnapshotByName(name); ok && s.status == "error" && strings.Contains(s.err, "start script failed") {
+			m.ReconnectOne(ctx, name, cfg)
+		}
+	}
+	m.rebuildIndex()
 }
 
 // refreshMCPTokens renews access tokens that are about to lapse and

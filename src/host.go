@@ -83,6 +83,12 @@ type Host struct {
 	baseURL        string // http://127.0.0.1:port this process serves
 	searchMu       sync.Mutex
 	searchJobs     map[string]*overviewSearchJob
+	// mcp is the one MCP manager of this process. Every worker points at it;
+	// StopAll closes it once at process end.
+	mcp       *MCPManager
+	mcpCtx    context.Context
+	mcpCancel context.CancelFunc
+	mcpOnce   sync.Once
 }
 
 func newHost(secret, configPath string) (*Host, error) {
@@ -96,12 +102,38 @@ func newHost(secret, configPath string) (*Host, error) {
 	// Watch processes of the previous run are nobody's child now. Kill them
 	// before a resumed watch starts a second copy of the same command.
 	reapStaleWatches()
+	mcpCtx, mcpCancel := context.WithCancel(context.Background())
 	return &Host{
 		secret:     secret,
 		config:     configPath,
 		workers:    map[string]*hostWorker{},
 		searchJobs: map[string]*overviewSearchJob{},
+		mcp:        NewMCPManager(),
+		mcpCtx:     mcpCtx,
+		mcpCancel:  mcpCancel,
 	}, nil
+}
+
+// startMCP runs the start script and the initial connect pass once for the
+// process. Workers opened later share the connected manager instead of
+// starting the servers again.
+func (h *Host) startMCP(ctx context.Context) {
+	if h == nil || h.mcp == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	h.mcpOnce.Do(func() {
+		configs, sources, names := loadMCPServers(h.config)
+		h.mcp.setConfigured(configs, sources, names)
+		h.mcp.setStartScript(readMCPStart(h.config))
+		h.mcp.beginStart()
+		go func() {
+			defer h.mcp.finishStart()
+			h.mcp.ConnectAll(ctx, configs)
+		}()
+	})
 }
 
 func (h *Host) Secret() string { return h.secret }
@@ -195,7 +227,7 @@ func (h *Host) startWorkspace(workspaceID string) (*hostWorker, error) {
 	if err != nil {
 		return nil, err
 	}
-	agent, cancel, err := openRuntimeAgent(h.config, workspaceID, "")
+	agent, cancel, err := openRuntimeAgent(h.config, workspaceID, "", h.mcp)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +249,7 @@ func (h *Host) startAgent(instanceID string) (*hostWorker, error) {
 	if err != nil {
 		return nil, err
 	}
-	agent, cancel, err := openRuntimeAgent(h.config, "", instanceID)
+	agent, cancel, err := openRuntimeAgent(h.config, "", instanceID, h.mcp)
 	if err != nil {
 		return nil, err
 	}
@@ -238,9 +270,6 @@ func (h *Host) closeWorker(w *hostWorker) {
 		w.cancel()
 	}
 	if w.Agent != nil {
-		if w.Agent.MCP != nil {
-			w.Agent.MCP.Close()
-		}
 		if w.Agent.Journal != nil {
 			_ = w.Agent.Journal.Close()
 		}
@@ -439,6 +468,14 @@ func (h *Host) StopAll() {
 	h.mu.Unlock()
 	for _, w := range all {
 		h.closeWorker(w)
+	}
+	// The MCP manager belongs to the process, so it closes once here, not
+	// with each worker.
+	if h.mcpCancel != nil {
+		h.mcpCancel()
+	}
+	if h.mcp != nil {
+		h.mcp.Close()
 	}
 }
 

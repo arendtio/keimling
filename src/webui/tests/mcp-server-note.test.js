@@ -36,3 +36,12 @@ test("a connected server keeps its status and tool count", function () {
   });
   assert.equal(note.line, "streamableHttp · connected · 2 tools");
 });
+
+test("a server that is still starting says starting", function () {
+  const note = context.mcpServerNote({
+    name: "docs",
+    transport: "stdio",
+    status: "starting",
+  });
+  assert.equal(note.line, "stdio · starting…");
+});

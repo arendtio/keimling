@@ -8,10 +8,10 @@ import (
 )
 
 // openRuntimeAgent builds the agent for one workspace or one agent instance
-// inside this process. It does not change the process working directory.
-// MCP servers connect in the background so opening the workspace does not
-// wait on them. cancel stops that work.
-func openRuntimeAgent(configPath, workspaceID, agentInstanceID string) (*Agent, context.CancelFunc, error) {
+// inside this process. It does not change the process working directory. The
+// MCP manager is owned by the host and shared by every worker; nil is for
+// standalone callers that never connect servers. cancel stops session work.
+func openRuntimeAgent(configPath, workspaceID, agentInstanceID string, mcp *MCPManager) (*Agent, context.CancelFunc, error) {
 	configPath = strings.TrimSpace(configPath)
 	if configPath == "" {
 		return nil, nil, fmt.Errorf("config path required")
@@ -200,7 +200,7 @@ func openRuntimeAgent(configPath, workspaceID, agentInstanceID string) (*Agent, 
 	}
 	a := &Agent{
 		Cfg: cfg, Client: NewClient(key), Journal: journal, History: journal.History,
-		Shares: newFileShareHub(), Skills: LoadSkillRegistry(ws.Root), MCP: NewMCPManager(),
+		Shares: newFileShareHub(), Skills: LoadSkillRegistry(ws.Root), MCP: mcp,
 		Credentials: NewCredentialBroker(configPath),
 	}
 	a.Client.Spend = agentSpendHook(a)
@@ -224,9 +224,5 @@ func openRuntimeAgent(configPath, workspaceID, agentInstanceID string) (*Agent, 
 		return nil, nil, err
 	}
 	a.LastTaskMessage, a.ResumeAvailable = pendingTask(sessPath)
-	// Mark the start synchronously before the worker serves its first wake, so
-	// nothing reads an empty MCP list while the goroutine is still launching.
-	a.ensureMCP().beginStart()
-	go a.startMCP(sessionCtx)
 	return a, cancel, nil
 }

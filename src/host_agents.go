@@ -1049,7 +1049,7 @@ func (h *Host) handleDefinitionTestRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = deleteAgentInstance(inst.ID) }()
-	agent, cancel, err := openRuntimeAgent(h.config, "", inst.ID)
+	agent, cancel, err := openRuntimeAgent(h.config, "", inst.ID, h.mcp)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

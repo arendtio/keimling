@@ -19,7 +19,7 @@ func TestRuntimeAgentKeepsTranscriptionOffWithoutAVoiceModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, cancel, err := openRuntimeAgent(cfgPath, ws.ID, "")
+	agent, cancel, err := openRuntimeAgent(cfgPath, ws.ID, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestRuntimeAgentUsesASavedVoiceModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, cancel, err := openRuntimeAgent(cfgPath, ws.ID, "")
+	agent, cancel, err := openRuntimeAgent(cfgPath, ws.ID, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestRuntimeAgentLoadsDecisionModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, cancel, err := openRuntimeAgent(cfgPath, ws.ID, "")
+	agent, cancel, err := openRuntimeAgent(cfgPath, ws.ID, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

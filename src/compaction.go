@@ -171,9 +171,9 @@ func (a *Agent) checkpoint(next []json.RawMessage, level string) error {
 		return err
 	}
 	a.History = next
-	if a.MCP != nil {
-		a.MCP.clearLoaded()
-	}
+	// The MCP tool defs a chat loaded are kept per thread by this agent's
+	// mcpByThread set; clearing the manager's shared loaded map here would
+	// drop another chat's loaded tools.
 	// Only a schema whose call survived the compaction stays in the request.
 	a.retainBuiltinLoaded(next)
 	if a.Client != nil {
