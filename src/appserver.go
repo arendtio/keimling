@@ -83,6 +83,11 @@ type appServer struct {
 	// startPeerRun starts the run for a peer message. Tests replace it to
 	// observe the wake without a model call.
 	startPeerRun func(text, ws, threadID string, item AgentQueueItem) bool
+	// testRunFinished, set only by tests, is called when a run goroutine has
+	// fully finished: run map cleared, journal closed, wake settled, queue
+	// drained. A test waits on it so its temp home cleanup does not race the
+	// goroutine and leak writes into the next test's home.
+	testRunFinished func(threadID string)
 	// approvals is the question currently waiting on each thread of this worker.
 	// The sidebar reads it so a chat switch does not hide the question.
 	approvals map[string]map[string]any
