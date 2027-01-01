@@ -46,6 +46,6 @@ Clients (CLI or GUI) may use a **local** embedded agent or **connect** to a remo
 - **Priority:** shall
 - **Status:** confirmed
 
-## Update 2026-01-01 (otter-012): shared secret only for humans/UI/ops
+## Update 2027-01-01 (otter-012): shared secret only for humans/UI/ops
 
-The agent access secret (`Authorization: Bearer <secret>`, `X-Keimling-Access-Secret`, or `access_secret` on media/SSE URLs) keeps full rights for the UI and operators. Agent processes (instances and workspace workers) no longer receive the access secret in their environment and do not use it for internal host calls; each gets its own per-caller credential in `X-Keimling-Agent-Token`, which the host authorizes route by route against that instance's tool grants (see REQ-AG-51 in `03-agents.md`). Statements above that assume one shared secret for server and agents apply to the human/UI side only.
+The agent access secret (`Authorization: Bearer <secret>`, `X-Keimling-Access-Secret`, or `access_secret` on media/SSE URLs) keeps full rights for the UI and operators. Agent processes (instances and workspace workers) no longer receive the access secret in their environment and do not use it for internal host calls; each gets its own per-caller credential in `X-Keimling-Agent-Token`, which the host authorizes route by route against that instance's tool grants (see REQ-AG-53 in `03-agents.md`). Statements above that assume one shared secret for server and agents apply to the human/UI side only.
