@@ -8485,7 +8485,8 @@
       var openIndex = messages.indexOf(open);
       if (openIndex >= 0) messages.splice(openIndex, 1);
     }
-    if (!String(text).trim()) return;
+    var files = Array.isArray(payload.files) ? payload.files.filter(function (f) { return typeof f === "string" && f.trim(); }) : [];
+    if (!String(text).trim() && !files.length) return;
     if (role === "system" && String(text).trim() === "Stopped") {
       messages.forEach(function (m) {
         if (m.role === "tool_group" && m.pending) {
@@ -8496,9 +8497,11 @@
       });
     }
     if (role === "user") {
-      if (!showSentUserMessage({ role: "user", text: text, name: payload.name || "", collapsed: !!payload.collapsed })) return;
+      if (!showSentUserMessage({ role: "user", text: text, files: files, name: payload.name || "", collapsed: !!payload.collapsed })) return;
     } else {
-      messages.push({ role: role, text: text, name: payload.name || "", collapsed: !!payload.collapsed });
+      var row = { role: role, text: text, name: payload.name || "", collapsed: !!payload.collapsed };
+      if (files.length) row.files = files;
+      messages.push(row);
     }
     paintTranscript();
     if (role === "user") scrollTranscriptToEnd();
@@ -8507,15 +8510,33 @@
   }
 
   // A message the user just sent is shown here at once, and a run that starts in
-  // another chat also broadcasts it for the other windows. Keep one row.
-  function showSentUserMessage(row) {
+  // another chat also broadcasts it for the other windows. Keep one row. The
+  // server echo carries the same visible text and attachment names as reload.
+  // Attachment-only rows have no text to compare, so their files are the key.
+  function sentUserEchoKey(row) {
     var t = String((row && row.text) || "").trim();
-    if (!t) return false;
-    if (lastUserEchoText === t && Date.now() - lastUserEchoAt < 5000) {
+    if (t) return t;
+    var files = Array.isArray(row && row.files) ? row.files.filter(function (f) { return typeof f === "string" && f; }) : [];
+    return files.length ? "\u0000" + files.join("\u0000") : "";
+  }
+
+  function sameSentUserEcho(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    // The server can add live share frames (camera/screen) the composer did not
+    // list, so one file list may extend the other.
+    if (a.charAt(0) !== "\u0000" || b.charAt(0) !== "\u0000") return false;
+    return a.indexOf(b + "\u0000") === 0 || b.indexOf(a + "\u0000") === 0;
+  }
+
+  function showSentUserMessage(row) {
+    var key = sentUserEchoKey(row);
+    if (!key) return false;
+    if (sameSentUserEcho(lastUserEchoText, key) && Date.now() - lastUserEchoAt < 5000) {
       lastUserEchoText = "";
       return false;
     }
-    lastUserEchoText = t;
+    lastUserEchoText = key;
     lastUserEchoAt = Date.now();
     messages.push(row);
     return true;

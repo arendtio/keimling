@@ -34,17 +34,21 @@ func systemNoteText(s string) bool {
 
 // wakeSessionMessage classifies a wake or queued message for the transcript:
 // a watch result, a peer message, a collapsed system note, or else user text.
+// Like the reload path it splits a chat-file block off the visible text, so
+// the live echo of a message with attachments shows the same row as reload.
 func wakeSessionMessage(text string) sessionMessage {
 	if notice, ok := watchDisplayText(text); ok {
 		return sessionMessage{Role: "watch", Name: "Watch", Text: notice}
 	}
 	if name, body, ok := parsePeerUserText(text); ok {
-		return sessionMessage{Role: "peer", Name: "From " + name, Text: body}
+		shown, files := splitChatFiles(body)
+		return sessionMessage{Role: "peer", Name: "From " + name, Text: strings.TrimSpace(shown), Files: chatFileNames(files)}
 	}
 	if systemNoteText(text) {
 		return sessionMessage{Role: "system", Text: text, Collapsed: noticeCollapsed(text)}
 	}
-	return sessionMessage{Role: "user", Text: text}
+	body, files := splitChatFiles(text)
+	return sessionMessage{Role: "user", Text: strings.TrimSpace(body), Files: chatFileNames(files)}
 }
 
 func sessionGrowth(msgs []sessionMessage, usedPct float64) map[string]any {
@@ -130,17 +134,23 @@ func sessionMessagesWithTotal(history []json.RawMessage, limit int) (int, []sess
 					add(sessionMessage{Role: "watch", Name: "Watch", Text: shown, Event: ev})
 					continue
 				}
+				if name, body, ok := parsePeerUserText(s); ok {
+					shown, files := splitChatFiles(body)
+					add(sessionMessage{Role: "peer", Name: "From " + name, Text: strings.TrimSpace(shown), Files: chatFileNames(files), Event: ev})
+					continue
+				}
 				body, files := splitChatFiles(s)
 				s = strings.TrimSpace(body)
+				// Steering is an internal note for the model; the human row is
+				// the text they typed.
+				s = strings.TrimSpace(strings.TrimPrefix(s, "[User steering during ongoing task]"))
 				names := chatFileNames(files)
 				if s == "" && len(names) == 0 {
 					continue
 				}
 				if len(names) > 0 && !strings.HasPrefix(s, "[AUTOPILOT") && !strings.HasPrefix(s, "Continue the current plan") && !strings.HasPrefix(s, "<compacted_conversation_memory>") {
-					if _, _, peer := parsePeerUserText(s); !peer {
-						add(sessionMessage{Role: "user", Text: s, Files: names, Event: ev})
-						continue
-					}
+					add(sessionMessage{Role: "user", Text: s, Files: names, Event: ev})
+					continue
 				}
 				if s == "" {
 					continue
@@ -151,10 +161,6 @@ func sessionMessagesWithTotal(history []json.RawMessage, limit int) (int, []sess
 				}
 				if strings.HasPrefix(s, "<compacted_conversation_memory>") {
 					add(sessionMessage{Role: "system", Text: "Context compacted — earlier work is in chapters / history tools.", Event: ev})
-					continue
-				}
-				if name, body, ok := parsePeerUserText(s); ok {
-					add(sessionMessage{Role: "peer", Name: "From " + name, Text: body, Event: ev})
 					continue
 				}
 				add(sessionMessage{Role: "user", Text: s, Event: ev})

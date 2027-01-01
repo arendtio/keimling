@@ -71,13 +71,7 @@ func (m providerModel) nativeAudio() bool {
 	return *m.UseAudio
 }
 
-func splitChatFiles(text string) (string, []chatFile) {
-	i := strings.LastIndex(text, chatFileBegin)
-	if i < 0 || !strings.HasSuffix(text, chatFileEnd) {
-		return text, nil
-	}
-	body := text[:i]
-	raw := strings.TrimSuffix(text[i+len(chatFileBegin):], chatFileEnd)
+func parseChatFileBlock(raw string) []chatFile {
 	var files []chatFile
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
@@ -86,14 +80,62 @@ func splitChatFiles(text string) (string, []chatFile) {
 		}
 		var f chatFile
 		if json.Unmarshal([]byte(line), &f) != nil || strings.TrimSpace(f.Path) == "" {
-			return text, nil
+			return nil
 		}
 		files = append(files, f)
 	}
+	return files
+}
+
+func splitChatFiles(text string) (string, []chatFile) {
+	if !strings.HasSuffix(text, chatFileEnd) {
+		return text, nil
+	}
+	// An attachment-only message has no body before the block. Trimming the
+	// message can drop the blank lines joinChatFiles writes before the marker,
+	// so accept the block at the very start as well. The marker itself is
+	// unchanged, only its surrounding blank lines are optional.
+	const trimmedBegin = "<keimling_files>\n"
+	if strings.HasPrefix(text, trimmedBegin) {
+		files := parseChatFileBlock(strings.TrimSuffix(strings.TrimPrefix(text, trimmedBegin), chatFileEnd))
+		if len(files) == 0 {
+			return text, nil
+		}
+		return "", files
+	}
+	i := strings.LastIndex(text, chatFileBegin)
+	if i < 0 {
+		return text, nil
+	}
+	files := parseChatFileBlock(strings.TrimSuffix(text[i+len(chatFileBegin):], chatFileEnd))
 	if len(files) == 0 {
 		return text, nil
 	}
-	return body, files
+	return text[:i], files
+}
+
+// trimChatText trims surrounding whitespace from the visible text but keeps a
+// chat-file block intact, so an attachment-only message does not lose the
+// blank lines joinChatFiles puts before the marker.
+func trimChatText(text string) string {
+	body, files := splitChatFiles(text)
+	if len(files) == 0 {
+		return strings.TrimSpace(text)
+	}
+	return joinChatFiles(strings.TrimSpace(body), files)
+}
+
+// lineChatText is the one-line transcript form of a user message: the typed
+// text, or the first attachment name when the message carried only files.
+// The internal steering label stays in the journal for the model and is not
+// shown to the human.
+func lineChatText(text string) string {
+	body, files := splitChatFiles(text)
+	shown := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(body), "[User steering during ongoing task]"))
+	if shown == "" && len(files) > 0 {
+		shown = files[0].Name
+	}
+	return shown
 }
 
 func joinChatFiles(body string, files []chatFile) string {

@@ -182,7 +182,7 @@ func (s *appServer) handleMessage(w http.ResponseWriter, r *http.Request) {
 // keeps two open chats apart: the message lands where it was typed, not where
 // another window happens to point.
 func (s *appServer) acceptAgentText(text, from, kind, view string) (queued bool, err error) {
-	text = strings.TrimSpace(text)
+	text = trimChatText(text)
 	if text == "" {
 		return false, fmt.Errorf("text required")
 	}
@@ -268,7 +268,7 @@ func (s *appServer) wakePeerForChat(name, text, ws, threadID string) bool {
 func (s *appServer) queuePendingPeer(threadID, name, text string) {
 	threadID = strings.TrimSpace(threadID)
 	name = strings.TrimSpace(name)
-	text = strings.TrimSpace(text)
+	text = trimChatText(text)
 	if threadID == "" || name == "" || text == "" {
 		return
 	}
@@ -414,6 +414,9 @@ func (s *appServer) broadcastWakeMessage(text, threadID string) {
 	if m.Collapsed {
 		payload["collapsed"] = true
 	}
+	if len(m.Files) > 0 {
+		payload["files"] = m.Files
+	}
 	s.hub.Broadcast("message", payload)
 }
 
@@ -459,7 +462,7 @@ func (s *appServer) takeActiveWakes(a *Agent) []string {
 				_ = dropThreadWatch(ws, thread, it.WatchID)
 			}
 		}
-		text = strings.TrimSpace(text)
+		text = trimChatText(text)
 		if text == "" {
 			continue
 		}
@@ -524,7 +527,7 @@ func (s *appServer) startAgentRunWake(text, ws, threadID string, item AgentQueue
 	agent.Control = control
 	s.mu.Unlock()
 
-	s.hub.Broadcast("line", map[string]string{"text": "\n› " + text + "\n"})
+	s.hub.Broadcast("line", map[string]string{"text": "\n› " + lineChatText(text) + "\n"})
 	s.broadcastWakeMessage(text, agent.Cfg.ThreadID)
 	s.hub.Broadcast("status", map[string]string{"state": "running", "thread_id": agent.Cfg.ThreadID})
 

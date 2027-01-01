@@ -827,7 +827,7 @@ func agentInstanceDisplayName(id string) string {
 }
 
 func formatPeerUserText(name, text string) string {
-	return "[From " + strings.TrimSpace(name) + "] " + strings.TrimSpace(text)
+	return "[From " + strings.TrimSpace(name) + "] " + trimChatText(text)
 }
 
 func parsePeerUserText(s string) (name, body string, ok bool) {
@@ -860,15 +860,20 @@ func peerSentItem(peerName, text string) map[string]any {
 
 func (a *Agent) recordPeerSent(peerName, text string) {
 	peerName = strings.TrimSpace(peerName)
-	text = strings.TrimSpace(text)
+	text = trimChatText(text)
 	if a == nil || peerName == "" || text == "" {
 		return
 	}
-	a.emitJSON("message", map[string]any{
+	shown, files := splitChatFiles(text)
+	sentOut := map[string]any{
 		"role": "peer",
 		"name": "To " + peerName,
-		"text": text,
-	})
+		"text": strings.TrimSpace(shown),
+	}
+	if names := chatFileNames(files); len(names) > 0 {
+		sentOut["files"] = names
+	}
+	a.emitJSON("message", sentOut)
 	if a.Journal == nil {
 		return
 	}

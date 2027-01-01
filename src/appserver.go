@@ -964,8 +964,10 @@ func sessionTranscript(history []json.RawMessage, limit int) []string {
 		}
 		switch {
 		case item.Role == "user":
-			if s, ok := item.Content.(string); ok && strings.TrimSpace(s) != "" {
-				lines = append(lines, "› "+s)
+			if s, ok := item.Content.(string); ok {
+				if shown := lineChatText(s); shown != "" {
+					lines = append(lines, "› "+shown)
+				}
 			}
 		case item.Type == "message":
 			if text := messageText(item.Content); text != "" {

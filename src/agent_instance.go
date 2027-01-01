@@ -298,7 +298,7 @@ func stripResolvedMentions(text string, mentions []resolvedAgentMention) string 
 		}
 		b.WriteRune(runes[i])
 	}
-	return strings.TrimSpace(b.String())
+	return trimChatText(b.String())
 }
 
 func mentionNamePrefix(rest, name string) bool {

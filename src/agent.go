@@ -124,7 +124,7 @@ func (a *Agent) injectQueuedWakes() error {
 		return nil
 	}
 	for _, text := range a.TakeWakes() {
-		text = strings.TrimSpace(text)
+		text = trimChatText(text)
 		if text == "" {
 			continue
 		}

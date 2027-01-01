@@ -433,7 +433,7 @@ func (s *appServer) handleThreadDeliver(w http.ResponseWriter, r *http.Request) 
 	}
 	wsID := strings.TrimSpace(body.WorkspaceID)
 	threadID := strings.TrimSpace(body.ThreadID)
-	text := strings.TrimSpace(body.Text)
+	text := trimChatText(body.Text)
 	name := strings.TrimSpace(body.FromName)
 	if name == "" {
 		name = strings.TrimSpace(body.FromID)
@@ -472,12 +472,17 @@ func (s *appServer) handleThreadDeliver(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.agent.emitJSON("message", map[string]any{
+	shown, files := splitChatFiles(text)
+	peerOut := map[string]any{
 		"role":      "peer",
 		"name":      "From " + name,
-		"text":      text,
+		"text":      strings.TrimSpace(shown),
 		"thread_id": threadID,
-	})
+	}
+	if names := chatFileNames(files); len(names) > 0 {
+		peerOut["files"] = names
+	}
+	s.agent.emitJSON("message", peerOut)
 	// A peer message wakes the chat it names, whether or not any client shows
 	// it (REQ-AG-39). The item is stored already, so a wake that cannot start
 	// stays silent for the sender: no 5xx and no retry loop.

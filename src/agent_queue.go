@@ -39,7 +39,7 @@ func enqueueAgentMessage(instanceID, text, from, kind string) error {
 
 func enqueueAgentQueueItem(instanceID string, item AgentQueueItem) error {
 	instanceID = strings.TrimSpace(instanceID)
-	item.Text = strings.TrimSpace(item.Text)
+	item.Text = trimChatText(item.Text)
 	if instanceID == "" || item.Text == "" {
 		return fmt.Errorf("instance id and text required")
 	}
@@ -202,7 +202,7 @@ func enqueueThreadWake(workspaceID, threadID, text, watchID string, attempts int
 func enqueueThreadItem(workspaceID, threadID string, item AgentQueueItem) error {
 	workspaceID = strings.TrimSpace(workspaceID)
 	threadID = strings.TrimSpace(threadID)
-	item.Text = strings.TrimSpace(item.Text)
+	item.Text = trimChatText(item.Text)
 	if workspaceID == "" || threadID == "" || item.Text == "" {
 		return fmt.Errorf("workspace, thread, and text required")
 	}

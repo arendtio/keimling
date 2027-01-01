@@ -489,7 +489,7 @@ func (h *Host) handleAgentInstanceMessage(w http.ResponseWriter, r *http.Request
 		return
 	}
 	id := strings.TrimSpace(body.ID)
-	text := strings.TrimSpace(body.Text)
+	text := trimChatText(body.Text)
 	if id == "" || text == "" {
 		http.Error(w, "id and text required", http.StatusBadRequest)
 		return
