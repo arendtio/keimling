@@ -183,6 +183,8 @@
   var workspacesCache = [];
   var workspaceUndo = null;
   var threadsCache = [];
+  // Response-only watch flag of GET /api/threads: thread id -> "watch".
+  var threadsWaiting = {};
   var threadsListState = "idle";
   var threadsShowAll = false;
   var threadsSearchTimer = null;
@@ -4753,7 +4755,9 @@
     var sig = [
       query, currentThreadID, currentAgentInstanceID, runningThreadIDs.join(","), stoppingThreadID,
       callLive ? 1 : 0, threadsShowAll ? 1 : 0, threadsCache.length,
-      threads.map(function (th) { return th.id + "\t" + (th.title || ""); }).join("\n")
+      threads.map(function (th) {
+        return th.id + "\t" + (th.title || "") + "\t" + (threadsWaiting[th.id] || "");
+      }).join("\n")
     ].join("\u0001");
     if (sig === threadListDrawn && threadListEl.childElementCount) return;
     threadListDrawn = sig;
@@ -4777,8 +4781,11 @@
     threads.forEach(function (th) {
       var row = document.createElement("div");
       var isActive = !currentAgentInstanceID && th.id === currentThreadID;
-      var showRun = !currentAgentInstanceID && runningThreadIDs.indexOf(th.id) >= 0;
+      var isRunning = runningThreadIDs.indexOf(th.id) >= 0;
+      var showRun = !currentAgentInstanceID && isRunning;
       var showStop = stoppingThreadID && th.id === stoppingThreadID;
+      // Running beats waiting even while an agent view suppresses the green lamp.
+      var showWait = !showStop && !isRunning && !!threadsWaiting[th.id];
       row.className = "thread-item" + (isActive ? " active" : "");
       row.title = th.id;
 
@@ -4786,8 +4793,9 @@
       open.type = "button";
       open.className = "thread-open";
       var st = document.createElement("span");
-      st.className = "thread-status" + (showStop ? " stopping" : (showRun ? " running" : ""));
+      st.className = "thread-status" + (showStop ? " stopping" : (showRun ? " running" : (showWait ? " waiting" : "")));
       if (showStop) st.title = "Stopping";
+      else if (showWait) st.title = "Waiting for a watch";
       var title = document.createElement("span");
       title.className = "thread-title";
       title.textContent = th.title || th.id;
@@ -4822,13 +4830,15 @@
   function renderThreadList(payload) {
     payload = payload || {};
     threadsCache = payload.threads || [];
+    threadsWaiting = payload.waiting || {};
     threadsListState = payload.state || agentState || "idle";
     if (!currentThreadID && payload.current) currentThreadID = payload.current;
     threadsSearchActive = !!(payload.query && String(payload.query).trim());
     renderThreadListFromCache();
   }
 
-  function loadThreads(query) {
+  function loadThreads(query, opts) {
+    opts = opts || {};
     if (!connected) return Promise.resolve();
     var q = query == null
       ? (threadSearchEl ? String(threadSearchEl.value || "").trim() : "")
@@ -4851,6 +4861,7 @@
         });
       })
       .catch(function (err) {
+        if (opts.poll) return; // quiet background refresh
         appendLive("\n[threads] " + err + "\n");
       });
   }
@@ -5137,6 +5148,8 @@
     agentsPollTimer = setInterval(function () {
       if (!connected) return;
       loadAgents({ poll: true });
+      // Watches can be created, ended or expire while a chat sits idle.
+      loadThreads(null, { poll: true });
       if (sideTab === "agents" || sideTab === "now") loadAgentBoard();
       if (sideTab === "now") loadNowWatches();
       loadApprovals();
@@ -9518,6 +9531,8 @@
                     })
                     .catch(function () {});
                   refreshSideContext();
+                  // A run may have armed or ended watches; refresh the nav lamp.
+                  loadThreads(null, { poll: true });
                 } else if (otherView && (payload.state === "running" || payload.state === "compacting" || payload.state === "awaiting_approval")) {
                   backgroundBusy = true;
                   setState("idle");
@@ -13668,7 +13683,12 @@
   function setWatchState(id, patch) {
     return fetch(apiURL("/api/watches"), { method: "POST", headers: headers(), body: JSON.stringify(Object.assign({ id: id }, patch)) })
       .then(readAPIResult)
-      .then(loadNowWatches);
+      .then(function (j) {
+        loadNowWatches();
+        // The left nav lamp follows the chat's watches without a reload.
+        loadThreads(null, { poll: true });
+        return j;
+      });
   }
 
   var showInactiveWatches = false;

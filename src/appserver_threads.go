@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 )
 
 func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +54,7 @@ func (s *appServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 			"state":        state,
 			"query":        q,
 			"threads":      list,
+			"waiting":      threadWaitingMap(s.agent.Cfg.WorkspaceID, list, time.Now()),
 		})
 	case http.MethodPost:
 		if s.realtimeCallOpen() {
@@ -113,6 +115,7 @@ func (s *appServer) handleAgentInstanceThreads(w http.ResponseWriter, r *http.Re
 			"state":             state,
 			"query":             "",
 			"threads":           list,
+			"waiting":           instanceWaitingMap(instanceID, time.Now()),
 		})
 	case http.MethodPost:
 		http.Error(w, "agent instances use a fixed main thread", http.StatusBadRequest)

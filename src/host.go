@@ -822,6 +822,7 @@ func (h *Host) handleHostThreads(w http.ResponseWriter, r *http.Request) {
 			"state":        "idle",
 			"query":        q,
 			"threads":      list,
+			"waiting":      threadWaitingMap(wsID, list, time.Now()),
 		})
 	case http.MethodPost:
 		// Create thread on the workspace worker (not an attached agent).
