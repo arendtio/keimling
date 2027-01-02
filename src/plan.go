@@ -123,10 +123,10 @@ func buildPlanSteps(input []PlanStep, prefix string, start, depth int, total *in
 		if *total > planMaxNodes {
 			return nil, fmt.Errorf("plan has more than %d tasks", planMaxNodes)
 		}
-		if st == "in_progress" {
-			if len(input[i].Children) > 0 {
-				return nil, fmt.Errorf("task %s is in_progress but has subtasks; start a leaf task", id)
-			}
+		if st == "in_progress" && len(input[i].Children) == 0 {
+			// Only a leaf is the active task. An in_progress parent with
+			// subtasks is the ancestor state update_plan itself produces
+			// (start activates ancestors), so replace_plan must accept it.
 			if *active != "" {
 				return nil, fmt.Errorf("more than one task is in_progress (%s and %s)", *active, id)
 			}
@@ -488,7 +488,11 @@ func (a *Agent) runUpdatePlanTool(args string) string {
 		if node.Status == "dropped" {
 			return fmt.Sprintf("update_plan error: task %s is dropped", id)
 		}
-		if node.Status != "in_progress" {
+		// A parent whose subtasks are all terminal is complete by its
+		// subtasks; start refuses parents, so complete must not demand
+		// in_progress from it.
+		kidsDone := len(node.Children) > 0 && planAllTerminal(node.Children)
+		if node.Status != "in_progress" && !(node.Status == "pending" && kidsDone) {
 			return fmt.Sprintf("update_plan error: task %s is %s; start it before completing", id, node.Status)
 		}
 		if len(node.Children) > 0 && !planAllTerminal(node.Children) {
