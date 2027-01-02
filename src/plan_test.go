@@ -162,3 +162,43 @@ func TestPlanNudgeOnFailureAndIdleStreak(t *testing.T) {
 		t.Fatalf("finished plan needs no nudge: %q", got)
 	}
 }
+
+// A parent that is in_progress while one subtask runs is the state update_plan
+// itself produces (start activates ancestors), so replace_plan must accept it
+// and the parent must complete once its subtasks are terminal.
+func TestPlanParentCompleteRoundTrip(t *testing.T) {
+	a := &Agent{}
+	got := runPlanTool(t, a, "replace_plan", `{"reason":"","steps":[{"step":"parent","status":"in_progress","children":[{"step":"child","status":"in_progress","children":[]},{"step":"sibling","status":"done","children":[]}]}]}`)
+	if got != "plan replaced (revision 1)" {
+		t.Fatalf("replace_plan with in_progress parent: %q", got)
+	}
+	if a.ActivePlanID != "1.1" {
+		t.Fatalf("active leaf should be the in_progress subtask: %q", a.ActivePlanID)
+	}
+	if got := runPlanTool(t, a, "update_plan", `{"op":"complete","id":"1.1","tasks":[]}`); got != "task 1.1 done" {
+		t.Fatalf("complete subtask: %q", got)
+	}
+	if a.Plan[0].Status != "done" {
+		t.Fatalf("parent should auto-complete once subtasks are terminal: %+v", a.Plan[0])
+	}
+	// Two in_progress leaves stay rejected.
+	if _, err := buildPlanSteps([]PlanStep{
+		{Step: "a", Status: "in_progress"},
+		{Step: "b", Status: "in_progress"},
+	}, "", 1, 1, new(int), new(string)); err == nil {
+		t.Fatal("two in_progress leaves must be rejected")
+	}
+}
+
+// A pending parent whose subtasks are all terminal can be completed directly;
+// start refuses parents, so complete must not require in_progress there.
+func TestPlanCompleteParentWithDoneChildren(t *testing.T) {
+	a := &Agent{}
+	got := runPlanTool(t, a, "replace_plan", `{"reason":"","steps":[{"step":"parent","status":"pending","children":[{"step":"child","status":"done","children":[]}]}]}`)
+	if got != "plan replaced (revision 1)" {
+		t.Fatalf("replace_plan: %q", got)
+	}
+	if got := runPlanTool(t, a, "update_plan", `{"op":"complete","id":"1","tasks":[]}`); got != "task 1 done" {
+		t.Fatalf("complete parent with done children: %q", got)
+	}
+}
