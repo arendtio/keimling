@@ -122,6 +122,31 @@ findings survive. Facts, hypotheses, and unverified claims are never conflated.
 - Valid intermediate candidates are preserved so a later failed pass does not
   discard earlier progress.
 
+## Editing the charter
+
+The charter (Goal, Plan, Findings, Open questions, Constraints, Recent) is a
+durable index, not a transcript: every entry should name its source (path:line,
+event id, section id).
+
+- **`update_charter` tool** (grant group "Plan"): sets or replaces the fields
+  `goal`, `findings`, `constraints`, `open_questions` field-by-field. Each
+  provided field is replaced wholesale with `{text, source}` entries; `null`
+  leaves a field unchanged, an empty array is a deliberate clear. `recent`
+  (compression territory) and `plan` (plan tools) are rejected. Invalid
+  payloads are rejected before any write, so the charter is never half-updated.
+- **Explicit markers:** fields set via the tool or the user are recorded in
+  the charter's `explicit` map (`tool`/`user`) and persist in the charter JSON
+  file. Old charter files without the key load unchanged.
+- **Compression respects explicit fields:** the next `refreshCharter` folds
+  new material only into the fields nobody set explicitly; explicit fields and
+  their markers survive untouched.
+- **User override:** `POST /api/context` with `{"field": ..., "value": ...}`
+  sets one field (string for `goal`, entry array for the list fields) or
+  resets it with `null`. User writes are validated, marked `user`, and saved
+  atomically like the tool path. This is the escape hatch against charter
+  poisoning: anything a tool wrote stays overridable by the user, and user
+  overrides have priority.
+
 ## Background compaction
 
 - Automatic compaction starts before the limit is reached (around 70 % usage)

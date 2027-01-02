@@ -73,7 +73,9 @@ Do not invent facts. Keep findings terse. English. No markdown fences.`
 		a.reportCompaction("apply", "parse charter", applyStarted, true, err)
 		return fmt.Errorf("charter refresh parse: %w", err)
 	}
-	a.Charter = next
+	// Fields set explicitly by a tool or the user stay untouched; the model
+	// only folds into the rest.
+	a.Charter = mergeExplicitCharter(c, next)
 	if err := a.persistCharter(); err != nil {
 		a.reportCompaction("apply", "persist charter", applyStarted, true, err)
 		return err

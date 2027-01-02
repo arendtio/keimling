@@ -384,6 +384,10 @@ func threadWakeText(item AgentQueueItem) string {
 }
 
 func (s *appServer) handleContext(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		s.handleContextWrite(w, r)
+		return
+	}
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -398,6 +402,97 @@ func (s *appServer) handleContext(w http.ResponseWriter, r *http.Request) {
 		"markdown": c.RenderMarkdown(),
 		"budget":   b,
 		"raw":      raw,
+		"scope":    "chat",
+	})
+}
+
+// handleContextWrite is the user override path: the user sets or resets one
+// charter field (goal, findings, constraints, open_questions) over the
+// existing context endpoint. User writes are validated, marked explicit with
+// "user" priority, and saved atomically like saveCharter. This is the escape
+// hatch against charter poisoning: anything a tool wrote stays overridable.
+func (s *appServer) handleContextWrite(w http.ResponseWriter, r *http.Request) {
+	if s.agent == nil {
+		http.Error(w, "no agent", http.StatusServiceUnavailable)
+		return
+	}
+	var p struct {
+		Field string          `json:"field"`
+		Value json.RawMessage `json:"value"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		http.Error(w, "invalid body: expected {field, value}", http.StatusBadRequest)
+		return
+	}
+	if !isCharterField(p.Field) {
+		http.Error(w, fmt.Sprintf("unknown field %q; settable fields: goal, findings, constraints, open_questions", p.Field), http.StatusBadRequest)
+		return
+	}
+	viewID := s.requestThread(r)
+	value := bytes.TrimSpace(p.Value)
+	reset := len(value) == 0 || string(value) == "null"
+
+	// Resolve the target charter: the live run/agent charter when there is
+	// one, else the thread's persisted charter file.
+	var c *Charter
+	var persist func() error
+	if a := s.viewAgent(viewID); a != nil {
+		c = a.ensureCharter()
+		persist = a.persistCharter
+	} else {
+		path := threadSessionPath(s.agent.Cfg.WorkspaceID, viewID)
+		loaded, err := loadCharter(path)
+		if err != nil {
+			http.Error(w, "load charter: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		c = loaded
+		persist = func() error { return saveCharter(path, c) }
+	}
+
+	if reset {
+		if err := c.resetCharterField(p.Field); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	} else {
+		payload := &updateCharterPayload{Present: map[string]bool{p.Field: true}}
+		if p.Field == charterFieldGoal {
+			e, err := parseCharterEntry(value)
+			if err != nil {
+				http.Error(w, "goal: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			payload.Goal = []charterEntry{e}
+		} else {
+			entries, _, err := parseCharterEntryList(value)
+			if err != nil {
+				http.Error(w, p.Field+": "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			switch p.Field {
+			case charterFieldFindings:
+				payload.Findings = entries
+			case charterFieldConstraints:
+				payload.Constraints = entries
+			case charterFieldOpenQuestions:
+				payload.OpenQuestions = entries
+			}
+		}
+		if _, err := applyUpdateCharter(c, payload, charterExplicitUser); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	if err := persist(); err != nil {
+		http.Error(w, "persist charter: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"charter":  c,
+		"markdown": c.RenderMarkdown(),
 		"scope":    "chat",
 	})
 }

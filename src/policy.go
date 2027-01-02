@@ -99,7 +99,7 @@ func forceApproval(name, args string) (bool, string) {
 // cwd is the thread directory a relative path is resolved against. Empty root
 // uses the process working directory.
 func forceApprovalIn(name, args, root, cwd string) (bool, string) {
-	if name == "replace_plan" || name == "update_plan" || name == "finish_task" || name == "activate_skill" || name == "read_skill_file" || name == "search_skills" || name == "preview_skill" || name == "change_workspace" || name == "list_watches" || name == "cancel_watch" || name == "job_status" || name == "job_stop" || name == "list_agents" || name == "allow_peer" || name == "message_agent" || name == "stop_agent" || name == "list_credentials" || name == "tracing" || name == "trace_log" || name == "find_tools" || name == "mcp_tools" || name == "builtin_tools" || defineAgentTool(name) || (name == "create_watch" && watchIsTimeOnly(args)) {
+	if name == "replace_plan" || name == "update_plan" || name == "update_charter" || name == "finish_task" || name == "activate_skill" || name == "read_skill_file" || name == "search_skills" || name == "preview_skill" || name == "change_workspace" || name == "list_watches" || name == "cancel_watch" || name == "job_status" || name == "job_stop" || name == "list_agents" || name == "allow_peer" || name == "message_agent" || name == "stop_agent" || name == "list_credentials" || name == "tracing" || name == "trace_log" || name == "find_tools" || name == "mcp_tools" || name == "builtin_tools" || defineAgentTool(name) || (name == "create_watch" && watchIsTimeOnly(args)) {
 		return false, ""
 	}
 	if isMCPTool(name) {
@@ -497,7 +497,7 @@ func builtinToolNames() []string {
 		"exec", "read_file", "edit_file", "write_file", "share_file", "show_artifact",
 		"search_history", "read_history", "activate_skill", "read_skill_file",
 		"search_skills", "preview_skill", "install_skill",
-		"delegate", "replace_plan", "generate_image", "generate_video", "generate_audio", "update_plan", "finish_task", "web_search",
+		"delegate", "replace_plan", "generate_image", "generate_video", "generate_audio", "update_plan", "update_charter", "finish_task", "web_search",
 		"agent_instructions", "save_agent", "spawn_agent", "save_team", "spawn_team",
 		"list_agents", "message_agent", "stop_agent", "delete_agent", "escalate",
 		"create_watch", "list_watches", "cancel_watch", "job_status", "job_stop", "change_workspace",
@@ -523,7 +523,7 @@ func builtinToolChoices(saved map[string]bool) []map[string]any {
 
 func toolNeverAsks(name string) bool {
 	switch name {
-	case "web_search", "search_skills", "preview_skill", "replace_plan", "update_plan", "finish_task", "delegate", "change_workspace", "list_watches", "cancel_watch", "job_status", "job_stop", "list_agents", "allow_peer", "message_agent", "stop_agent", "escalate", "list_credentials", "tracing", "trace_log", "agent_instructions", "data_processing", "data_processing_help", "find_tools", "mcp_tools", "builtin_tools", "search_history", "read_history", "activate_skill", "read_skill_file", "screen_frame", "screen_annotate", "screen_click", "screen_scroll", "screen_key", "screen_type", "screen_actions", "camera_snapshot":
+	case "web_search", "search_skills", "preview_skill", "replace_plan", "update_plan", "update_charter", "finish_task", "delegate", "change_workspace", "list_watches", "cancel_watch", "job_status", "job_stop", "list_agents", "allow_peer", "message_agent", "stop_agent", "escalate", "list_credentials", "tracing", "trace_log", "agent_instructions", "data_processing", "data_processing_help", "find_tools", "mcp_tools", "builtin_tools", "search_history", "read_history", "activate_skill", "read_skill_file", "screen_frame", "screen_annotate", "screen_click", "screen_scroll", "screen_key", "screen_type", "screen_actions", "camera_snapshot":
 		return true
 	default:
 		return false

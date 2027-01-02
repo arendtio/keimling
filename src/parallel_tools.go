@@ -405,6 +405,8 @@ func (a *Agent) invokeTool(ctx context.Context, reader *bufio.Reader, message st
 		return a.runReplacePlanTool(item.Arguments), ""
 	case "update_plan":
 		return a.runUpdatePlanTool(item.Arguments), ""
+	case "update_charter":
+		return a.runUpdateCharterTool(item.Arguments), ""
 	case "finish_task":
 		var f struct {
 			Status  string `json:"status"`

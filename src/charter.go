@@ -26,6 +26,12 @@ type Charter struct {
 	OpenQuestions []string       `json:"open_questions,omitempty"`
 	Constraints   []string       `json:"constraints,omitempty"`
 	Recent        []string       `json:"recent,omitempty"` // short notes not yet folded into fields
+	// Explicit marks charter fields set deliberately by a tool or the user
+	// (update_charter or the context write path), keyed by field name with
+	// value "tool" or "user". refreshCharter preserves explicitly set fields
+	// and folds new material only into the rest. Old charter files without
+	// this key load normally (nil map).
+	Explicit map[string]string `json:"explicit,omitempty"`
 }
 
 // PlanRevision is the archived plan before an explicit replace_plan call.
@@ -195,6 +201,135 @@ func (c *Charter) AppendRecent(note string) {
 	}
 	c.Recent = append(c.Recent, note)
 	c.clamp()
+}
+
+// Charter fields that update_charter and the user write path may set.
+// "recent" is compression territory and "plan" belongs to the plan tools.
+const (
+	charterFieldGoal          = "goal"
+	charterFieldFindings      = "findings"
+	charterFieldConstraints   = "constraints"
+	charterFieldOpenQuestions = "open_questions"
+)
+
+// charterExplicitTool / charterExplicitUser are the Explicit marker values.
+const (
+	charterExplicitTool = "tool"
+	charterExplicitUser = "user"
+)
+
+// charterEntry is one charter entry with an optional source pointer
+// (path:line, event id, section id). The source travels as part of the
+// stored string so every renderer shows it without a parallel structure.
+type charterEntry struct {
+	Text   string
+	Source string
+}
+
+// String renders the entry with its source suffix when a source is present.
+func (e charterEntry) String() string {
+	text := strings.TrimSpace(e.Text)
+	source := strings.TrimSpace(e.Source)
+	if source == "" {
+		return text
+	}
+	return text + " (source: " + source + ")"
+}
+
+// isCharterField reports whether name is a field the update tools may set.
+func isCharterField(name string) bool {
+	switch name {
+	case charterFieldGoal, charterFieldFindings, charterFieldConstraints, charterFieldOpenQuestions:
+		return true
+	}
+	return false
+}
+
+// setCharterField replaces one charter field with the given entries and marks
+// it explicitly set (by = charterExplicitTool or charterExplicitUser). An
+// empty entry list clears the field but keeps the explicit marker, so a
+// deliberate clear survives the next compression refresh.
+func (c *Charter) setCharterField(name string, entries []charterEntry, by string) error {
+	if c == nil {
+		return fmt.Errorf("no charter")
+	}
+	if !isCharterField(name) {
+		return fmt.Errorf("unknown charter field %q", name)
+	}
+	lines := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if s := e.String(); s != "" {
+			lines = append(lines, s)
+		}
+	}
+	switch name {
+	case charterFieldGoal:
+		if len(lines) == 0 {
+			c.Goal = ""
+		} else {
+			c.Goal = lines[0]
+		}
+	case charterFieldFindings:
+		c.Findings = lines
+	case charterFieldConstraints:
+		c.Constraints = lines
+	case charterFieldOpenQuestions:
+		c.OpenQuestions = lines
+	}
+	if c.Explicit == nil {
+		c.Explicit = map[string]string{}
+	}
+	c.Explicit[name] = by
+	c.clamp()
+	return nil
+}
+
+// resetCharterField clears one charter field and removes its explicit marker,
+// returning the field to compression ownership.
+func (c *Charter) resetCharterField(name string) error {
+	if c == nil {
+		return fmt.Errorf("no charter")
+	}
+	if !isCharterField(name) {
+		return fmt.Errorf("unknown charter field %q", name)
+	}
+	switch name {
+	case charterFieldGoal:
+		c.Goal = ""
+	case charterFieldFindings:
+		c.Findings = nil
+	case charterFieldConstraints:
+		c.Constraints = nil
+	case charterFieldOpenQuestions:
+		c.OpenQuestions = nil
+	}
+	delete(c.Explicit, name)
+	return nil
+}
+
+// mergeExplicitCharter builds the refreshed charter on top of next but keeps
+// every field a tool or the user set explicitly from cur. The markers travel
+// with the values, so later refreshes keep protecting them.
+func mergeExplicitCharter(cur, next *Charter) *Charter {
+	if cur == nil || next == nil {
+		return next
+	}
+	for field := range cur.Explicit {
+		switch field {
+		case charterFieldGoal:
+			next.Goal = cur.Goal
+		case charterFieldFindings:
+			next.Findings = cur.Findings
+		case charterFieldConstraints:
+			next.Constraints = cur.Constraints
+		case charterFieldOpenQuestions:
+			next.OpenQuestions = cur.OpenQuestions
+		}
+	}
+	if len(cur.Explicit) > 0 {
+		next.Explicit = cur.Explicit
+	}
+	return next
 }
 
 func writePlanMarkdown(b *strings.Builder, nodes []PlanStep, activeID string, depth int) {
